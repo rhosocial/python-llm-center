@@ -5,8 +5,9 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 
 - Package: `rhosocial.llm_center` (PEP 420 namespace under `rhosocial/`), version
   `1.0.0.dev1`, `requires-python >= 3.10`, developed on Python 3.14.
-- App identity: `app_id="llm"`, permissions `llm.chat:invoke`, `llm.models:read`;
-  Keycloak client/audience default `llm-center`.
+- App identity: `app_id="llm"`, permissions `llm.chat:invoke`, `llm.models:read`,
+  `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`; Keycloak client/audience
+  default `llm-center`.
 - CLI entry points: `python -m rhosocial.llm_center` and console script
   `llm-center-demo` (both map to `cli/__main__.py:main`).
 - Knowledge base: `.claude/rules/`, `.claude/commands/`, `.claude/skills/`,
@@ -112,8 +113,16 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - Idempotency is one key per principal: duplicates are `conflict` (409), payload reuse is
   `invalid_request` (422), expired claims are recycled. The stored request id is the replay
   marker because responses are not stored.
-- Quota reservation/settlement is a later slice; do not half-implement counters inside the
-  usage repository.
+- Quota: fixed UTC window per principal; reserve before the provider call, settle real
+  usage after, release untouched on failure. Over-limit is `quota_exceeded` (429 +
+  `Retry-After`); an impossible reservation is `service_unavailable` (503, fail-closed).
+- Administration is an ActionSpec surface (`providers.upsert`, `models.upsert`,
+  `prices.upsert`, `usage.summary`) guarded by `llm.providers:admin`, `llm.models:admin`
+  and `llm.usage:read`. Without storage the actions answer 503; never let them pass.
+- Schema changes go through `LlmMigrator` and `llm-center-db migrate`; never ad-hoc DDL in a
+  request path. `provision()` is only for tests/bootstrap.
+- Response replay for idempotent retries is intentionally absent: it needs model output
+  retention, which the no-content default forbids. The stored request id is the marker.
 
 ## Commands
 

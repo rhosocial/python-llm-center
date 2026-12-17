@@ -31,7 +31,8 @@ cli/        (standalone lightweight CLI; sync track only)
 
 ## Domain boundaries
 
-- `app_id="llm"`; scopes `llm.chat:invoke`, `llm.models:read`.
+- `app_id="llm"`; scopes `llm.chat:invoke`, `llm.models:read`, `llm.providers:admin`,
+  `llm.models:admin`, `llm.usage:read`.
 - Auth: Keycloak-issued short-lived JWTs verified locally via JWKS
   (`AsyncKeycloakResolver`). Without issuer config, an empty in-memory directory rejects
   every token.
@@ -59,7 +60,16 @@ cli/        (standalone lightweight CLI; sync track only)
   domain errors keep `invalid_request` / `conflict`.
 - Idempotency is one key per principal with a TTL: duplicates are `conflict` (409),
   payload reuse `invalid_request` (422), expired claims recycled; the stored request id is
-  the replay marker because responses are not stored.
+  the replay marker because responses are not stored. Response replay needs content
+  retention and is not implemented.
+- Quota windows are fixed UTC windows per principal: reserve (429 + `Retry-After` when
+  over limit, 503 fail-closed when storage is down), settle real usage, release on
+  failure. Counter rows are locked with `FOR UPDATE` on PostgreSQL.
+- Schema changes run through `LlmMigrator`; the `llm-center-db` CLI is the deployment entry
+  (`migrate --create-schema`, `inspect`, `drop`). No ad-hoc DDL in request paths.
+- Administration is ActionSpec surfaces (`providers.upsert`, `models.upsert`,
+  `prices.upsert`, `usage.summary`) with explicit admin/read scopes; without storage they
+  answer 503 rather than silently succeeding.
 - The storage seam is async-only (async dispatch + async pool; the CLI has no DB). Do not
   add a sync twin for symmetry.
 

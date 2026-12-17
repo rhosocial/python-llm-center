@@ -1,0 +1,107 @@
+# src/rhosocial/llm_center/cli/database.py
+
+"""``llm-center-db``: migrate, inspect or drop the operational schema.
+
+This is the deployment-side CLI for the PostgreSQL operational state, not the
+lightweight chat demo. It reads ``LLM_CENTER_DB_*`` variables; the password is a
+secret and is never printed. The CLI assembles the same ``LlmStorageModule`` the
+service uses, so models resolve their connection exactly as in production.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable, Sequence
+from typing import Any
+
+from ..storage.module import LlmStorageModule
+from ..storage.schema import LlmSchema
+from ..storage.settings import PostgresSettings
+
+
+class DatabaseCli:
+    """Provisioning commands for the operational schema."""
+
+    PROG = "llm-center-db"
+
+    def __init__(
+        self,
+        backend_factory: Callable[[PostgresSettings], Any] | None = None,
+    ) -> None:
+        self._backend_factory = backend_factory
+
+    def build_parser(self) -> argparse.ArgumentParser:
+        parser = argparse.ArgumentParser(
+            prog=self.PROG,
+            description="Manage the LLM center PostgreSQL schema (LLM_CENTER_DB_* settings).",
+        )
+        sub = parser.add_subparsers(dest="command", required=True)
+
+        migrate = sub.add_parser("migrate", help="apply pending migrations")
+        migrate.add_argument(
+            "--create-schema",
+            action="store_true",
+            default=False,
+            help="create the application schema first",
+        )
+
+        sub.add_parser("inspect", help="report missing tables and applied versions")
+        sub.add_parser("drop", help="drop every operational table")
+
+        return parser
+
+    def backend_for(self, settings: PostgresSettings) -> Any:
+        """The PostgreSQL backend, or the injected one in tests."""
+        if self._backend_factory is not None:
+            return self._backend_factory(settings)
+        from rhosocial.activerecord.backend.impl.postgres.backend import (
+            AsyncPostgresBackend,
+        )
+
+        return AsyncPostgresBackend(settings.connection_config())
+
+    def main(self, argv: Sequence[str] | None = None) -> int:
+        args = self.build_parser().parse_args(list(argv) if argv is not None else None)
+        import asyncio
+
+        return int(asyncio.run(self.run(args)) or 0)
+
+    async def storage_for(self, settings: PostgresSettings) -> LlmStorageModule:
+        """One pool over the configured database; the caller closes it."""
+        return await LlmStorageModule.create(
+            lambda: self.backend_for(settings),
+            schema=settings.schema_name,
+        )
+
+    async def run(self, args: argparse.Namespace) -> int:
+        settings = PostgresSettings.from_env()
+        storage = await self.storage_for(settings)
+        try:
+            if args.command == "migrate":
+                if args.create_schema:
+                    async with storage.connection() as backend:
+                        await LlmSchema.create_schema(backend)
+                applied = await storage.migrate()
+                print(f"applied migrations: {list(applied)}")
+            elif args.command == "inspect":
+                state = await storage.inspect_schema()
+                versions = await storage.migration_versions()
+                print(f"missing tables: {list(state.missing_tables)}")
+                print(f"applied versions: {sorted(versions)}")
+            elif args.command == "drop":
+                await storage.drop()
+                print("dropped operational tables")
+            else:  # pragma: no cover - argparse refuses unknown commands
+                print(f"unknown command: {args.command}")
+                return 2
+        finally:
+            await storage.close()
+        return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    return DatabaseCli().main(argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

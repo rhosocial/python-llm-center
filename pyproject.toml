@@ -64,6 +64,7 @@ Repository = "https://github.com/rhosocial/python-llm-center"
 
 [project.scripts]
 llm-center-demo = "rhosocial.llm_center.cli.__main__:main"
+llm-center-db = "rhosocial.llm_center.cli.database:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

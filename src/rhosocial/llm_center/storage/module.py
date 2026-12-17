@@ -19,6 +19,7 @@ from rhosocial.agentplane.core.connection.async_ import DEFAULT_ACQUIRE_TIMEOUT_
 from rhosocial.agentplane.core.storage.async_ import AsyncStorageModule
 from rhosocial.agentplane.core.storage.base import SchemaState, TablePrefix
 
+from .migrations import LlmMigrator
 from .schema import LlmSchema
 
 
@@ -95,6 +96,19 @@ class LlmStorageModule(AsyncStorageModule):
         """Create tables and indexes; a deployment step, never a request path."""
         async with self._pool.connection() as backend:
             await LlmSchema.create_all(backend, create_schema=create_schema)
+            backend.introspector.clear_cache()
+
+    async def migrate(self) -> tuple[int, ...]:
+        """Apply pending migrations and refresh the schema snapshot."""
+        async with self._pool.connection() as backend:
+            applied = await LlmMigrator(backend, schema=self._schema).migrate()
+            self._schema_state = await LlmSchema.inspect(backend, schema=self._schema)
+        return applied
+
+    async def migration_versions(self) -> set[int]:
+        """Versions already recorded in this database's history table."""
+        async with self._pool.connection() as backend:
+            return await LlmMigrator(backend, schema=self._schema).applied_versions()
 
     async def drop(self) -> None:
         """Drop every table; tests and deliberate teardown only."""

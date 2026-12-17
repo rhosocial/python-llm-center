@@ -4,8 +4,9 @@
 
 The ports are async-only because the storage seam is async-only. Services stay
 provider- and database-neutral: a port implementation decides where a usage
-row or an idempotency claim goes, and the no-op implementations keep the
-no-database deployment (and the lightweight CLI) exactly as before.
+row, an idempotency claim or a quota reservation goes, and the no-op
+implementations keep the no-database deployment (and the lightweight CLI)
+exactly as before.
 """
 
 from __future__ import annotations
@@ -20,6 +21,29 @@ from ..contracts.models import (
     Usage,
 )
 from ..contracts.principal import PrincipalKey
+from ..contracts.quota import QuotaPolicy, QuotaReservation
+
+
+@runtime_checkable
+class AsyncQuotaPort(Protocol):
+    """Reserve before a provider call, then settle or release it."""
+
+    async def reserve(
+        self,
+        principal: PrincipalKey,
+        tokens: int,
+        price_version: str,
+        policy: QuotaPolicy,
+    ) -> QuotaReservation: ...
+
+    async def settle(
+        self,
+        reservation: QuotaReservation,
+        usage: Usage,
+        cost: Cost,
+    ) -> None: ...
+
+    async def release(self, reservation: QuotaReservation) -> None: ...
 
 
 @runtime_checkable
@@ -51,6 +75,30 @@ class AsyncIdempotencyPort(Protocol):
     async def complete(self, claim_id: int, request_id: int) -> None: ...
 
     async def abandon(self, claim_id: int) -> None: ...
+
+
+class AsyncNullQuota:
+    """The no-database quota: every reservation is a no-op."""
+
+    async def reserve(
+        self,
+        principal: PrincipalKey,
+        tokens: int,
+        price_version: str,
+        policy: QuotaPolicy,
+    ) -> QuotaReservation:
+        return QuotaReservation(principal=principal, tokens=tokens, price_version=price_version)
+
+    async def settle(
+        self,
+        reservation: QuotaReservation,
+        usage: Usage,
+        cost: Cost,
+    ) -> None:
+        return None
+
+    async def release(self, reservation: QuotaReservation) -> None:
+        return None
 
 
 class AsyncNullUsage:

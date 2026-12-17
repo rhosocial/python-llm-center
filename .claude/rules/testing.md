@@ -28,7 +28,9 @@
     catalog upserts and immutable price versions, provider key reference only, usage
     request + ledger rows, idempotency lifecycle (duplicate, payload reuse, completion,
     abandonment), fail-closed `service_unavailable` on a missing schema, and service
-    accounting for complete, successful stream and partial failed stream.
+    accounting for complete, successful stream and partial failed stream, quota
+    reserve/settle/release and rollover, cancellation settlement, migration history and
+    the `llm-center-db` CLI on SQLite, usage summaries and admin actions/scopes.
 - Storage tests use the real repositories against SQLite; PostgreSQL is the deployment
   backend and is not required locally. Keep each run bounded and never call remote DBs.
 - Do not duplicate business-core assertions in protocol tests beyond what is needed to

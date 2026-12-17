@@ -65,10 +65,26 @@ class LlmCenterManifest:
                     name=Scopes.MODELS_READ,
                     label={"en": "Read the model catalog"},
                 ),
+                PermissionDescriptor(
+                    name=Scopes.PROVIDERS_ADMIN,
+                    label={"en": "Manage provider accounts"},
+                ),
+                PermissionDescriptor(
+                    name=Scopes.MODELS_ADMIN,
+                    label={"en": "Manage the model catalog and prices"},
+                ),
+                PermissionDescriptor(
+                    name=Scopes.USAGE_READ,
+                    label={"en": "Read usage and cost summaries"},
+                ),
             ),
             capabilities={
                 "surfaces": ["rest", "mcp", "cli"],
                 "streaming": {"rest": "sse"},
+                "quota": {
+                    "window_kind": config.quota_window_kind,
+                    "enforced": config.quota_policy().enabled,
+                },
                 "chat": {
                     "content_parts": ["text"],
                     "tools": True,

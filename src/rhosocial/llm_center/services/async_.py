@@ -11,6 +11,7 @@ async-only and the lightweight CLI never touches the database.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import AsyncIterator
 
@@ -94,7 +95,7 @@ class AsyncChatService:
         selection = self._catalog.select(request)
         deadline = Deadline.start(request.deadline_ms)
         started_at = time.monotonic()
-        claim = await self._accounting.begin(request, principal)
+        claim = await self._accounting.begin(request, selection, principal)
         call = ProviderCall(
             request=request,
             model=selection.descriptor,
@@ -176,7 +177,7 @@ class AsyncChatService:
     ) -> AsyncIterator[StreamEvent]:
         assembler = StreamAssembler(request, selection, trace_id)
         started_at = time.monotonic()
-        claim = await self._accounting.begin(request, principal)
+        claim = await self._accounting.begin(request, selection, principal)
         try:
             call = ProviderCall(
                 request=request,
@@ -217,6 +218,20 @@ class AsyncChatService:
                 raise
             await self.fail(claim, request, selection, principal, assembler, started_at)
             yield ErrorEvent(error=ErrorBody.from_error(exc))
+        except asyncio.CancelledError:
+            # The caller went away: settle what was already produced. The
+            # settlement is shielded because this task is being cancelled.
+            try:
+                await asyncio.shield(
+                    self.fail(claim, request, selection, principal, assembler, started_at)
+                )
+            except asyncio.CancelledError:
+                pass
+            raise
+        except GeneratorExit:
+            # No await is allowed while an async generator is being closed;
+            # the reservation expires with its window and the claim with its TTL.
+            raise
 
     async def settle(
         self,

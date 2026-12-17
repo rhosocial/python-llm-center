@@ -11,11 +11,13 @@ fail-closed). Domain errors raised here keep their own codes.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any
 
 from rhosocial.agentplane.errors import ServiceUnavailable, StateConflict
 
-from ..contracts.errors import InvalidRequest
+from ..contracts.admin import UsageQuery, UsageSummary
+from ..contracts.errors import InvalidRequest, QuotaExceeded
 from ..contracts.models import (
     ChatRequest,
     ChatResponse,
@@ -28,12 +30,14 @@ from ..contracts.models import (
     Usage,
 )
 from ..contracts.principal import PrincipalKey
+from ..contracts.quota import QuotaPolicy, QuotaReservation
 from .module import LlmStorageModule
 from .records import (
     AsyncIdempotencyRecord,
     AsyncModelVersionRecord,
     AsyncPriceVersionRecord,
     AsyncProviderAccountRecord,
+    AsyncQuotaWindowRecord,
     AsyncRequestRecord,
     AsyncUsageLedgerRecord,
 )
@@ -59,6 +63,15 @@ class AsyncRepository:
         if query.backend().dialect.supports_for_update():
             return query.for_update()
         return query
+
+    @staticmethod
+    def as_utc(value: datetime | None) -> datetime | None:
+        """Normalize what a driver returned to an aware UTC moment."""
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
     @staticmethod
     def unavailable(message: str, exc: BaseException) -> ServiceUnavailable:
@@ -317,6 +330,46 @@ class AsyncUsageRepository(AsyncRepository):
         except Exception as exc:  # noqa: BLE001
             raise AsyncRepository.unavailable("usage storage unavailable", exc) from exc
 
+    async def summarize(self, query: UsageQuery) -> UsageSummary:
+        """Aggregate request metadata over the ledger's filters.
+
+        The aggregation runs in Python over the matching rows: the P0 window is
+        operational metadata, and a portable query beats a dialect-specific
+        aggregate. A future slice can push it into SQL without changing the
+        contract.
+        """
+        try:
+            async with self._storage.connection():
+                builder = AsyncRequestRecord.query()
+                if query.principal_issuer is not None:
+                    builder = builder.where(
+                        AsyncRequestRecord.c.principal_issuer == query.principal_issuer
+                    )
+                if query.principal_subject is not None:
+                    builder = builder.where(
+                        AsyncRequestRecord.c.principal_subject == query.principal_subject
+                    )
+                if query.since is not None:
+                    builder = builder.where(
+                        AsyncRequestRecord.c.created_at >= self.as_utc(query.since)
+                    )
+                if query.until is not None:
+                    builder = builder.where(
+                        AsyncRequestRecord.c.created_at <= self.as_utc(query.until)
+                    )
+                rows = await builder.all()
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("usage storage unavailable", exc) from exc
+        return UsageSummary(
+            requests=len(rows),
+            succeeded=sum(1 for row in rows if row.status == "succeeded"),
+            failed=sum(1 for row in rows if row.status == "failed"),
+            input_tokens=sum(row.input_tokens for row in rows),
+            output_tokens=sum(row.output_tokens for row in rows),
+            cost_total=sum((row.cost_amount for row in rows), Decimal("0")),
+            cost_currency=rows[0].cost_currency if rows else "USD",
+        )
+
 
 class AsyncIdempotencyRepository(AsyncRepository):
     """One key per principal: refuse concurrent duplicates and payload reuse."""
@@ -332,15 +385,6 @@ class AsyncIdempotencyRepository(AsyncRepository):
     @property
     def ttl_seconds(self) -> int:
         return self._ttl_seconds
-
-    @staticmethod
-    def as_utc(value: datetime | None) -> datetime | None:
-        """Normalize what a driver returned to an aware UTC moment."""
-        if value is None:
-            return None
-        if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
 
     async def claim(
         self,
@@ -430,3 +474,159 @@ class AsyncIdempotencyRepository(AsyncRepository):
                     await record.delete()
         except Exception as exc:  # noqa: BLE001
             raise AsyncRepository.unavailable("idempotency storage unavailable", exc) from exc
+
+
+class AsyncQuotaRepository(AsyncRepository):
+    """Fixed-window token counters with reserve, settle and release.
+
+    One row per principal, window kind and window start. Reserving locks the row
+    (on PostgreSQL), refuses over-limit requests with ``quota_exceeded`` and a
+    retry hint, and settles the real usage afterwards. A backend failure is
+    ``service_unavailable``: the call is refused rather than silently unmetered.
+    """
+
+    async def reserve(
+        self,
+        principal: PrincipalKey,
+        tokens: int,
+        price_version: str,
+        policy: QuotaPolicy,
+        *,
+        now: datetime | None = None,
+    ) -> QuotaReservation:
+        moment = now or datetime.now(timezone.utc)
+        window_start = policy.window_start(moment)
+        window_epoch = int(window_start.replace(tzinfo=timezone.utc).timestamp())
+        try:
+            async with self._storage.connection():
+                async with AsyncQuotaWindowRecord.transaction():
+                    window = await self.locked(
+                        AsyncQuotaWindowRecord.query()
+                        .where(AsyncQuotaWindowRecord.c.principal_issuer == principal.issuer)
+                        .where(AsyncQuotaWindowRecord.c.principal_subject == principal.subject)
+                        .where(AsyncQuotaWindowRecord.c.principal_type == principal.principal_type)
+                        .where(AsyncQuotaWindowRecord.c.window_kind == policy.window_kind)
+                        .where(AsyncQuotaWindowRecord.c.window_epoch == window_epoch)
+                    ).one()
+                    if window is None:
+                        window = AsyncQuotaWindowRecord(
+                            principal_issuer=principal.issuer,
+                            principal_subject=principal.subject,
+                            principal_type=principal.principal_type,
+                            window_kind=policy.window_kind,
+                            window_epoch=window_epoch,
+                            limit_tokens=policy.window_tokens,
+                        )
+                    elif window.limit_tokens != policy.window_tokens:
+                        window.limit_tokens = policy.window_tokens
+                    available = window.limit_tokens - window.used_tokens - window.reserved_tokens
+                    if tokens > available:
+                        raise QuotaExceeded(
+                            "quota window is exhausted",
+                            details={
+                                "window_kind": policy.window_kind,
+                                "window_start": window_start.isoformat(),
+                                "limit_tokens": window.limit_tokens,
+                                "used_tokens": window.used_tokens,
+                                "reserved_tokens": window.reserved_tokens,
+                                "requested_tokens": tokens,
+                            },
+                            retry_after=policy.retry_after(moment),
+                        )
+                    window.reserved_tokens += tokens
+                    await window.save()
+                    await AsyncUsageLedgerRecord(
+                        principal_issuer=principal.issuer,
+                        principal_subject=principal.subject,
+                        principal_type=principal.principal_type,
+                        entry_type="reserve",
+                        price_version=price_version,
+                    ).save()
+                    return QuotaReservation(
+                        principal=principal,
+                        window_id=window.id,
+                        window_kind=policy.window_kind,
+                        window_start=window_start,
+                        tokens=tokens,
+                        price_version=price_version,
+                    )
+        except QuotaExceeded:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("quota storage unavailable", exc) from exc
+
+    async def settle(
+        self,
+        reservation: QuotaReservation,
+        usage: Usage,
+        cost: Cost,
+    ) -> None:
+        """Release the reservation and charge the real token total."""
+        if not reservation.active:
+            return
+        try:
+            async with self._storage.connection():
+                async with AsyncQuotaWindowRecord.transaction():
+                    window = await self.locked(
+                        AsyncQuotaWindowRecord.query().where(
+                            AsyncQuotaWindowRecord.c.id == reservation.window_id
+                        )
+                    ).one()
+                    if window is not None:
+                        window.reserved_tokens = max(0, window.reserved_tokens - reservation.tokens)
+                        window.used_tokens += usage.input_tokens + usage.output_tokens
+                        await window.save()
+                    await AsyncUsageLedgerRecord(
+                        principal_issuer=(
+                            reservation.principal.issuer if reservation.principal else ""
+                        ),
+                        principal_subject=(
+                            reservation.principal.subject if reservation.principal else ""
+                        ),
+                        principal_type=(
+                            reservation.principal.principal_type
+                            if reservation.principal
+                            else "user"
+                        ),
+                        entry_type="settle",
+                        input_tokens=usage.input_tokens,
+                        output_tokens=usage.output_tokens,
+                        cost_amount=cost.amount,
+                        cost_currency=cost.currency,
+                        price_version=cost.price_version,
+                    ).save()
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("quota storage unavailable", exc) from exc
+
+    async def release(self, reservation: QuotaReservation) -> None:
+        """Give the reserved tokens back without charging anything."""
+        if not reservation.active:
+            return
+        try:
+            async with self._storage.connection():
+                async with AsyncQuotaWindowRecord.transaction():
+                    window = await self.locked(
+                        AsyncQuotaWindowRecord.query().where(
+                            AsyncQuotaWindowRecord.c.id == reservation.window_id
+                        )
+                    ).one()
+                    if window is not None:
+                        window.reserved_tokens = max(0, window.reserved_tokens - reservation.tokens)
+                        await window.save()
+                    await AsyncUsageLedgerRecord(
+                        principal_issuer=(
+                            reservation.principal.issuer if reservation.principal else ""
+                        ),
+                        principal_subject=(
+                            reservation.principal.subject if reservation.principal else ""
+                        ),
+                        principal_type=(
+                            reservation.principal.principal_type
+                            if reservation.principal
+                            else "user"
+                        ),
+                        entry_type="release",
+                        price_version=reservation.price_version,
+                    ).save()
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("quota storage unavailable", exc) from exc

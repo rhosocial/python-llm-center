@@ -45,6 +45,10 @@ PRINCIPALS = {
     "models": Principal("user-2", frozenset({"llm.models:read"})),
     "chat": Principal("user-3", frozenset({"llm.chat:invoke"})),
     "none": Principal("user-4", frozenset()),
+    "admin": Principal(
+        "admin-1",
+        frozenset({"llm.providers:admin", "llm.models:admin", "llm.usage:read"}),
+    ),
 }
 
 
@@ -329,7 +333,13 @@ def test_manifest_and_probes() -> None:
         "ready": "https://llm.example.test/readyz",
     }
     permissions = {item["name"] for item in payload["permissions"]}
-    assert permissions == {"llm.chat:invoke", "llm.models:read"}
+    assert permissions == {
+        "llm.chat:invoke",
+        "llm.models:read",
+        "llm.providers:admin",
+        "llm.models:admin",
+        "llm.usage:read",
+    }
     assert payload["identity"] == {
         "audience": "llm-center",
         "principal_types": ["user", "service"],
@@ -343,7 +353,14 @@ async def test_mcp_tools_and_invocation() -> None:
     app = build_app()
     server = app.mcp_server()
     tools = server._tool_manager._tools
-    assert set(tools) == {"llm_models_list", "llm_chat"}
+    assert set(tools) == {
+        "llm_models_list",
+        "llm_chat",
+        "llm_providers_upsert",
+        "llm_models_upsert",
+        "llm_prices_upsert",
+        "llm_usage_summary",
+    }
     chat_tool = tools["llm_chat"]
     assert chat_tool.annotations is not None
     assert chat_tool.annotations.open_world_hint is True
@@ -403,3 +420,27 @@ def test_agentplane_cli_shell_models_list() -> None:
     scoped = app.cli_shell(out=scope_out, err=scope_err)
     assert scoped.execute(["--token", "chat", "models", "list", "--json"]) == 3
     assert json.loads(scope_err.getvalue())["error"]["code"] == "forbidden"
+
+
+def test_admin_routes_require_scope_and_storage() -> None:
+    client = TestClient(build_app().fastapi())
+
+    forbidden = client.get("/v1/admin/usage", headers=auth("models"))
+    assert forbidden.status_code == 403
+
+    unavailable = client.get("/v1/admin/usage", headers=auth("admin"))
+    assert unavailable.status_code == 503
+    assert unavailable.json()["error"]["code"] == "service_unavailable"
+
+    account = client.post(
+        "/v1/admin/provider-accounts",
+        headers=auth("admin"),
+        json={
+            "provider": "openai-compatible",
+            "base_url": "https://api.example/v1",
+            "key_reference": "kms://llm/openai",
+            "key_fingerprint": "sha256:abcd",
+            "key_version": "1",
+        },
+    )
+    assert account.status_code == 503

@@ -24,7 +24,9 @@ from .records import (
     AsyncModelVersionRecord,
     AsyncPriceVersionRecord,
     AsyncProviderAccountRecord,
+    AsyncQuotaWindowRecord,
     AsyncRequestRecord,
+    AsyncSchemaMigrationRecord,
     AsyncUsageLedgerRecord,
 )
 
@@ -44,7 +46,9 @@ class LlmSchema:
         AsyncPriceVersionRecord,
         AsyncRequestRecord,
         AsyncUsageLedgerRecord,
+        AsyncQuotaWindowRecord,
         AsyncIdempotencyRecord,
+        AsyncSchemaMigrationRecord,
     )
 
     #: ``(table, index name, columns)`` -- enforced by the database, not by hope.
@@ -74,6 +78,17 @@ class LlmSchema:
             "llm_usage_ledger",
             "uq_llm_usage_ledger_idempotency",
             ("idempotency_key",),
+        ),
+        (
+            "llm_quota_windows",
+            "uq_llm_quota_windows_scope",
+            (
+                "principal_issuer",
+                "principal_subject",
+                "principal_type",
+                "window_kind",
+                "window_epoch",
+            ),
         ),
     )
 

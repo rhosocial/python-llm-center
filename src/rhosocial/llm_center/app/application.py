@@ -34,6 +34,16 @@ from rhosocial.agentplane.shell.rest.errors import error_payload, headers_for, s
 from rhosocial.agentplane.surfaces.async_ import arest_surface
 
 from .. import __version__
+from ..contracts.admin import (
+    ModelUpsertInput,
+    ModelVersionView,
+    PriceUpsertInput,
+    PriceView,
+    ProviderAccountInput,
+    ProviderAccountView,
+    UsageQuery,
+    UsageSummary,
+)
 from ..contracts.catalog import ModelCatalog
 from ..contracts.errors import InvalidRequest, UpstreamUnavailable
 from ..contracts.models import (
@@ -49,8 +59,21 @@ from ..providers.openai.async_ import AsyncOpenAICompatibleProvider
 from ..services.accounting import AsyncRequestAccounting
 from ..services.async_ import AsyncChatService
 from ..storage.module import LlmStorageModule
-from ..storage.repositories import AsyncIdempotencyRepository, AsyncUsageRepository
-from .actions import ChatCompleteAction, ListModelsAction, ListModelsInput
+from ..storage.repositories import (
+    AsyncCatalogRepository,
+    AsyncIdempotencyRepository,
+    AsyncQuotaRepository,
+    AsyncUsageRepository,
+)
+from .actions import (
+    ChatCompleteAction,
+    ListModelsAction,
+    ListModelsInput,
+    UpsertModelAction,
+    UpsertPriceAction,
+    UpsertProviderAccountAction,
+    UsageSummaryAction,
+)
 from .config import LlmCenterConfig
 from .manifest import LlmCenterManifest
 
@@ -143,11 +166,19 @@ class LlmCenterApp:
             accounting = AsyncRequestAccounting(
                 AsyncUsageRepository(storage),
                 AsyncIdempotencyRepository(storage),
+                quota=AsyncQuotaRepository(storage),
+                policy=settings.quota_policy(),
             )
         service = AsyncChatService(models, chat_provider, accounting)
         principal_resolver = resolver if resolver is not None else cls.default_resolver(settings)
         list_models = ListModelsAction(service)
         chat_complete = ChatCompleteAction(service)
+        catalog_repository = AsyncCatalogRepository(storage) if storage is not None else None
+        usage_repository = AsyncUsageRepository(storage) if storage is not None else None
+        upsert_provider = UpsertProviderAccountAction(catalog=catalog_repository)
+        upsert_model = UpsertModelAction(catalog=catalog_repository)
+        upsert_price = UpsertPriceAction(catalog=catalog_repository)
+        usage_summary = UsageSummaryAction(usage=usage_repository)
         application = AsyncApplication(
             title=settings.name,
             settings=None,
@@ -155,6 +186,10 @@ class LlmCenterApp:
             actions=(
                 AsyncMountedAction(spec=cls.models_spec(list_models), surface="api"),
                 AsyncMountedAction(spec=cls.chat_spec(chat_complete), surface="api"),
+                AsyncMountedAction(spec=cls.provider_account_spec(upsert_provider), surface="api"),
+                AsyncMountedAction(spec=cls.model_spec(upsert_model), surface="api"),
+                AsyncMountedAction(spec=cls.price_spec(upsert_price), surface="api"),
+                AsyncMountedAction(spec=cls.usage_spec(usage_summary), surface="api"),
             ),
             surfaces={
                 "api": arest_surface(
@@ -171,6 +206,104 @@ class LlmCenterApp:
             service=service,
             resolver=principal_resolver,
             application=application,
+        )
+
+    @classmethod
+    def provider_account_spec(cls, action: UpsertProviderAccountAction) -> ActionSpec:
+        return ActionSpec(
+            id="providers.upsert",
+            action=action,
+            track="async",
+            summary="Register or update a provider account using a secret reference",
+            input=ProviderAccountInput,
+            output=ProviderAccountView,
+            scopes=frozenset({Scopes.PROVIDERS_ADMIN}),
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"rest", "mcp", "cli"}),
+            rest=RestBinding(path="/v1/admin/provider-accounts", method="POST"),
+            cli=CliBinding(
+                command=("providers", "upsert"),
+                help="register or update a provider account",
+            ),
+            mcp=McpBinding(
+                tool="llm_providers_upsert",
+                title="Register LLM provider account",
+                description=(
+                    "Register or update a provider account. The secret itself stays in "
+                    "the deployment secret store; only its reference, fingerprint and "
+                    "version are stored."
+                ),
+                read_only_hint=False,
+            ),
+        )
+
+    @classmethod
+    def model_spec(cls, action: UpsertModelAction) -> ActionSpec:
+        return ActionSpec(
+            id="models.upsert",
+            action=action,
+            track="async",
+            summary="Register or update one model version and its price",
+            input=ModelUpsertInput,
+            output=ModelVersionView,
+            scopes=frozenset({Scopes.MODELS_ADMIN}),
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"rest", "mcp", "cli"}),
+            rest=RestBinding(path="/v1/admin/models", method="POST"),
+            cli=CliBinding(command=("models", "upsert"), help="register or update a model"),
+            mcp=McpBinding(
+                tool="llm_models_upsert",
+                title="Register LLM model version",
+                description="Register or update a model version with its capabilities and price.",
+                read_only_hint=False,
+            ),
+        )
+
+    @classmethod
+    def price_spec(cls, action: UpsertPriceAction) -> ActionSpec:
+        return ActionSpec(
+            id="prices.upsert",
+            action=action,
+            track="async",
+            summary="Capture one immutable price version",
+            input=PriceUpsertInput,
+            output=PriceView,
+            scopes=frozenset({Scopes.MODELS_ADMIN}),
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"rest", "mcp", "cli"}),
+            rest=RestBinding(path="/v1/admin/prices", method="POST"),
+            cli=CliBinding(command=("prices", "upsert"), help="capture a price version"),
+            mcp=McpBinding(
+                tool="llm_prices_upsert",
+                title="Capture LLM price version",
+                description="Capture an immutable price version used for cost accounting.",
+                read_only_hint=False,
+            ),
+        )
+
+    @classmethod
+    def usage_spec(cls, action: UsageSummaryAction) -> ActionSpec:
+        return ActionSpec(
+            id="usage.summary",
+            action=action,
+            track="async",
+            summary="Aggregate request metadata, tokens and cost",
+            input=UsageQuery,
+            output=UsageSummary,
+            scopes=frozenset({Scopes.USAGE_READ}),
+            effect="read",
+            surfaces=frozenset({"rest", "mcp", "cli"}),
+            rest=RestBinding(path="/v1/admin/usage", method="GET"),
+            cli=CliBinding(command=("usage", "summary"), help="summarize usage"),
+            mcp=McpBinding(
+                tool="llm_usage_summary",
+                title="Summarize LLM usage",
+                description="Aggregate requests, tokens and cost for a principal or time window.",
+                read_only_hint=True,
+            ),
         )
 
     @classmethod

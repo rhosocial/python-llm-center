@@ -16,6 +16,7 @@ from ..contracts.models import (
     ModelDescriptor,
     ModelPrice,
 )
+from ..contracts.quota import QuotaPolicy, WindowKind
 from ..providers.openai.settings import OpenAICompatibleSettings
 
 
@@ -45,6 +46,9 @@ class LlmCenterConfig(BaseModel):
     input_per_million: Decimal = Field(default=Decimal("0"), ge=0)
     output_per_million: Decimal = Field(default=Decimal("0"), ge=0)
     cached_input_per_million: Decimal | None = Field(default=None, ge=0)
+    quota_window_kind: WindowKind = "minute"
+    #: 0 disables quota enforcement; usage is still recorded.
+    quota_window_tokens: int = Field(default=0, ge=0)
     keycloak_issuer: str | None = None
     keycloak_audience: str = Field(default="llm-center", min_length=1, max_length=200)
     keycloak_jwks_uri: str | None = None
@@ -92,6 +96,8 @@ class LlmCenterConfig(BaseModel):
             "output_per_million": source.get("LLM_CENTER_OUTPUT_PRICE_PER_MILLION", "0"),
             "cached_input_per_million": source.get("LLM_CENTER_CACHED_INPUT_PRICE_PER_MILLION")
             or None,
+            "quota_window_kind": source.get("LLM_CENTER_QUOTA_WINDOW_KIND", "minute"),
+            "quota_window_tokens": source.get("LLM_CENTER_QUOTA_WINDOW_TOKENS", "0"),
             "keycloak_issuer": source.get("LLM_CENTER_KEYCLOAK_ISSUER") or None,
             "keycloak_audience": source.get("LLM_CENTER_KEYCLOAK_AUDIENCE", "llm-center"),
             "keycloak_jwks_uri": source.get("LLM_CENTER_KEYCLOAK_JWKS_URI") or None,
@@ -133,3 +139,10 @@ class LlmCenterConfig(BaseModel):
     def catalog(self) -> ModelCatalog:
         """The P0 catalog containing the configured model version."""
         return ModelCatalog((self.model_descriptor(),))
+
+    def quota_policy(self) -> QuotaPolicy:
+        """The fixed-window token allowance applied per principal."""
+        return QuotaPolicy(
+            window_kind=self.quota_window_kind,
+            window_tokens=self.quota_window_tokens,
+        )

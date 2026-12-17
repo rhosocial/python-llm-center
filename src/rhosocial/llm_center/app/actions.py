@@ -1,16 +1,28 @@
 # src/rhosocial/llm_center/app/actions.py
 
-"""Agentplane actions for the non-streaming REST and MCP surfaces."""
+"""Agentplane actions for the non-streaming REST, MCP and CLI surfaces."""
 
 from __future__ import annotations
 
 from rhosocial.agentplane.action.async_ import AsyncAction
 from rhosocial.agentplane.context import ActionContext
+from rhosocial.agentplane.errors import ServiceUnavailable
 
+from ..contracts.admin import (
+    ModelUpsertInput,
+    ModelVersionView,
+    PriceUpsertInput,
+    PriceView,
+    ProviderAccountInput,
+    ProviderAccountView,
+    UsageQuery,
+    UsageSummary,
+)
 from ..contracts.inputs import ContractInput
 from ..contracts.models import ChatRequest, ChatResponse, ModelCatalogResponse
 from ..contracts.principal import PrincipalKey
 from ..services.async_ import AsyncChatService
+from ..storage.repositories import AsyncCatalogRepository, AsyncUsageRepository
 
 
 class ListModelsInput(ContractInput):
@@ -42,3 +54,87 @@ class ChatCompleteAction(AsyncAction):
             trace_id=ctx.trace_id,
             principal=PrincipalKey.from_identity(identity),
         )
+
+
+class StorageBackedAction(AsyncAction):
+    """An administration action that refuses when no storage is configured."""
+
+    def __init__(
+        self,
+        catalog: AsyncCatalogRepository | None = None,
+        usage: AsyncUsageRepository | None = None,
+    ) -> None:
+        self._catalog = catalog
+        self._usage = usage
+
+    def require_catalog(self) -> AsyncCatalogRepository:
+        if self._catalog is None:
+            raise ServiceUnavailable("operational storage is not configured")
+        return self._catalog
+
+    def require_usage(self) -> AsyncUsageRepository:
+        if self._usage is None:
+            raise ServiceUnavailable("operational storage is not configured")
+        return self._usage
+
+
+class UpsertProviderAccountAction(StorageBackedAction):
+    """Register or update a provider account using a secret reference only."""
+
+    async def run(self, ctx: ActionContext) -> ProviderAccountView:
+        ctx.require_identity()
+        data = ProviderAccountInput.coerce(ctx.input)
+        account_id = await self.require_catalog().save_provider_account(
+            data.provider,
+            data.base_url,
+            data.key_reference,
+            data.key_fingerprint,
+            data.key_version,
+            region=data.region,
+        )
+        return ProviderAccountView(
+            id=account_id,
+            provider=data.provider,
+            region=data.region,
+            base_url=data.base_url,
+            key_reference=data.key_reference,
+            key_fingerprint=data.key_fingerprint,
+            key_version=data.key_version,
+        )
+
+
+class UpsertModelAction(StorageBackedAction):
+    """Register or update a model version and capture its price."""
+
+    async def run(self, ctx: ActionContext) -> ModelVersionView:
+        ctx.require_identity()
+        data = ModelUpsertInput.coerce(ctx.input)
+        repository = self.require_catalog()
+        price_id = await repository.save_price(
+            data.price,
+            effective_from=data.effective_from,
+        )
+        model_id = await repository.save_model(data.model)
+        return ModelVersionView(id=model_id, price_id=price_id, model=data.model)
+
+
+class UpsertPriceAction(StorageBackedAction):
+    """Capture one immutable price version."""
+
+    async def run(self, ctx: ActionContext) -> PriceView:
+        ctx.require_identity()
+        data = PriceUpsertInput.coerce(ctx.input)
+        price_id = await self.require_catalog().save_price(
+            data.price,
+            effective_from=data.effective_from,
+        )
+        return PriceView(id=price_id, price=data.price)
+
+
+class UsageSummaryAction(StorageBackedAction):
+    """Aggregate request metadata and cost over a filtered window."""
+
+    async def run(self, ctx: ActionContext) -> UsageSummary:
+        ctx.require_identity()
+        query = UsageQuery.coerce(ctx.input)
+        return await self.require_usage().summarize(query)

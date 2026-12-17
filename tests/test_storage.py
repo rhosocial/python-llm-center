@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from decimal import Decimal
 from pathlib import Path
@@ -11,21 +12,28 @@ from pathlib import Path
 import pytest
 from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
 from rhosocial.activerecord.backend.impl.sqlite.config import SQLiteConnectionConfig
-from rhosocial.agentplane.errors import ServiceUnavailable, StateConflict
+from rhosocial.agentplane.context import ActionContext
+from rhosocial.agentplane.errors import RateLimited, ServiceUnavailable, StateConflict
+from rhosocial.agentplane.security.base import Principal
 
+from rhosocial.llm_center.app.actions import ProviderAccountInput
+from rhosocial.llm_center.app.application import LlmCenterApp
 from rhosocial.llm_center.app.config import LlmCenterConfig
+from rhosocial.llm_center.cli.database import DatabaseCli
 from rhosocial.llm_center.contracts.cost import CostCalculator
-from rhosocial.llm_center.contracts.errors import InvalidRequest
+from rhosocial.llm_center.contracts.errors import InvalidRequest, QuotaExceeded
 from rhosocial.llm_center.contracts.models import (
     AssistantMessage,
     ChatRequest,
     ChatResponse,
+    Cost,
     ModelPrice,
     ModelSelection,
     TextPart,
     Usage,
 )
 from rhosocial.llm_center.contracts.principal import PrincipalKey
+from rhosocial.llm_center.contracts.quota import QuotaPolicy
 from rhosocial.llm_center.providers.base import (
     ProviderFinished,
     ProviderReply,
@@ -37,11 +45,14 @@ from rhosocial.llm_center.storage import (
     AsyncCatalogRepository,
     AsyncIdempotencyRecord,
     AsyncIdempotencyRepository,
+    AsyncQuotaRepository,
+    AsyncQuotaWindowRecord,
     AsyncRequestRecord,
     AsyncUsageLedgerRecord,
     AsyncUsageRepository,
     LlmStorageModule,
 )
+from rhosocial.llm_center.storage.settings import PostgresSettings
 
 CONFIG = LlmCenterConfig.from_env(
     {
@@ -218,6 +229,10 @@ async def test_storage_failure_is_fail_closed(tmp_path: Path) -> None:
             await AsyncCatalogRepository(module).list_models()
         with pytest.raises(ServiceUnavailable):
             await AsyncIdempotencyRepository(module).claim(PRINCIPAL, "k", "f")
+        with pytest.raises(ServiceUnavailable):
+            await AsyncQuotaRepository(module).reserve(
+                PRINCIPAL, 10, "v1", QuotaPolicy(window_tokens=100)
+            )
     finally:
         await module.close()
 
@@ -329,3 +344,278 @@ async def test_service_accounting_records_partial_stream_failure(
     assert len(requests) == 1
     assert requests[0].status == "failed"
     assert requests[0].usage_source == "estimated"
+
+
+async def test_quota_reserve_settle_release(storage: LlmStorageModule) -> None:
+    repository = AsyncQuotaRepository(storage)
+    policy = QuotaPolicy(window_kind="minute", window_tokens=100)
+    first = await repository.reserve(PRINCIPAL, 60, "v1", policy)
+    assert first.active
+    second = await repository.reserve(PRINCIPAL, 30, "v1", policy)
+    assert second.active
+
+    with pytest.raises(QuotaExceeded) as caught:
+        await repository.reserve(PRINCIPAL, 20, "v1", policy)
+    assert isinstance(caught.value, RateLimited)
+    assert caught.value.retry_after is not None
+    assert caught.value.retry_after > 0
+    assert caught.value.details["used_tokens"] == 0
+    assert caught.value.details["reserved_tokens"] == 90
+
+    await repository.settle(
+        first,
+        Usage(input_tokens=10, output_tokens=10, source="provider"),
+        Cost(currency="USD", amount=Decimal("0.00004"), price_version="v1"),
+    )
+    await repository.release(second)
+
+    async with storage.connection():
+        window = await AsyncQuotaWindowRecord.query().one()
+        ledger = await AsyncUsageLedgerRecord.query().all()
+    assert window is not None
+    assert window.reserved_tokens == 0
+    assert window.used_tokens == 20
+    assert [entry.entry_type for entry in ledger] == ["reserve", "reserve", "settle", "release"]
+
+
+async def test_quota_window_rolls_over(storage: LlmStorageModule) -> None:
+    from datetime import datetime, timezone
+
+    repository = AsyncQuotaRepository(storage)
+    policy = QuotaPolicy(window_kind="hour", window_tokens=10)
+    moment = datetime(2026, 12, 18, 10, 30, tzinfo=timezone.utc)
+    first = await repository.reserve(PRINCIPAL, 10, "v1", policy, now=moment)
+    assert first.active
+    with pytest.raises(QuotaExceeded):
+        await repository.reserve(PRINCIPAL, 1, "v1", policy, now=moment)
+    second = await repository.reserve(PRINCIPAL, 1, "v1", policy, now=moment.replace(hour=11))
+    assert second.active
+    assert second.window_start != first.window_start
+
+
+async def test_service_refuses_when_quota_is_exhausted(storage: LlmStorageModule) -> None:
+    accounting = AsyncRequestAccounting(
+        AsyncUsageRepository(storage),
+        AsyncIdempotencyRepository(storage),
+        quota=AsyncQuotaRepository(storage),
+        policy=QuotaPolicy(window_kind="minute", window_tokens=1),
+    )
+    provider = FakeProvider()
+    service = AsyncChatService(CONFIG.catalog(), provider, accounting)
+    with pytest.raises(QuotaExceeded):
+        await service.complete(chat_request(idempotency_key="key-q"), principal=PRINCIPAL)
+    assert provider.calls == 0
+    async with storage.connection():
+        claims = await AsyncIdempotencyRecord.query().all()
+    assert claims == []
+
+
+async def test_stream_cancellation_settles_partial_usage(storage: LlmStorageModule) -> None:
+    gate = asyncio.Event()
+
+    class BlockingProvider:
+        async def complete(self, call: object) -> object:
+            raise AssertionError("not used")
+
+        async def stream(self, call: object):
+            yield ProviderTextDelta(text="partial")
+            await gate.wait()
+            yield ProviderFinished(finish_reason="stop", usage=None)
+
+    accounting = AsyncRequestAccounting(
+        AsyncUsageRepository(storage),
+        AsyncIdempotencyRepository(storage),
+        quota=AsyncQuotaRepository(storage),
+        policy=QuotaPolicy(window_kind="minute", window_tokens=10_000),
+    )
+    service = AsyncChatService(CONFIG.catalog(), BlockingProvider(), accounting)
+    events = await service.stream(chat_request(stream=True), principal=PRINCIPAL)
+    assert (await anext(events)).type == "response_started"
+    assert (await anext(events)).type == "text_delta"
+    pending = asyncio.create_task(anext(events))
+    await asyncio.sleep(0.01)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    # Let the shielded settlement task run.
+    await asyncio.sleep(0.05)
+    async with storage.connection():
+        requests = await AsyncRequestRecord.query().all()
+        window = await AsyncQuotaWindowRecord.query().one()
+    assert len(requests) == 1
+    assert requests[0].status == "failed"
+    assert window is not None
+    assert window.reserved_tokens == 0
+    assert window.used_tokens > 0
+
+
+async def test_migrator_applies_once(tmp_path: Path) -> None:
+    database = tmp_path / "migrate.db"
+    module = await LlmStorageModule.create(
+        lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(database))),
+        schema=None,
+    )
+    try:
+        assert await module.migration_versions() == set()
+        assert await module.migrate() == (1,)
+        assert await module.migrate() == ()
+        assert await module.migration_versions() == {1}
+        state = await module.inspect_schema()
+        assert state.missing_tables == ()
+    finally:
+        await module.close()
+
+
+def test_postgres_settings_defaults_and_secret() -> None:
+    settings = PostgresSettings.from_env(
+        {
+            "LLM_CENTER_DB_PASSWORD": "s3cret-value",
+            "LLM_CENTER_DB_HOST": "db.example",
+            "LLM_CENTER_DB_SCHEMA": "llm",
+        }
+    )
+    assert settings.host == "db.example"
+    assert settings.search_path() == "llm,public"
+    assert "s3cret-value" not in repr(settings)
+    assert "s3cret-value" not in settings.model_dump_json()
+    config = settings.connection_config()
+    assert config.search_path == "llm,public"
+    assert config.default_schema == "llm"
+    assert config.password == "s3cret-value"
+
+
+def test_database_cli_parser() -> None:
+    parser = DatabaseCli().build_parser()
+    assert parser.parse_args(["migrate"]).create_schema is False
+    assert parser.parse_args(["migrate", "--create-schema"]).create_schema is True
+    assert parser.parse_args(["inspect"]).command == "inspect"
+    assert parser.parse_args(["drop"]).command == "drop"
+
+
+async def test_database_cli_migrates_and_drops_sqlite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "cli.db"
+    monkeypatch.setenv("LLM_CENTER_DB_SCHEMA", "main")
+    cli = DatabaseCli(
+        backend_factory=lambda settings: AsyncSQLiteBackend(
+            SQLiteConnectionConfig(database=str(database))
+        )
+    )
+    parser = cli.build_parser()
+    assert await cli.run(parser.parse_args(["migrate"])) == 0
+    assert await cli.run(parser.parse_args(["inspect"])) == 0
+
+    module = await LlmStorageModule.create(
+        lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(database))),
+        schema="main",
+    )
+    try:
+        assert await module.migration_versions() == {1}
+        assert (await module.inspect_schema()).missing_tables == ()
+    finally:
+        await module.close()
+
+    assert await cli.run(parser.parse_args(["drop"])) == 0
+
+
+async def test_usage_summary_filters_and_totals(storage: LlmStorageModule) -> None:
+    from rhosocial.llm_center.contracts.admin import UsageQuery
+
+    request = chat_request(idempotency_key="key-s1")
+    selection, response = response_for(request)
+    repository = AsyncUsageRepository(storage)
+    await repository.record_request(
+        request,
+        selection,
+        PRINCIPAL,
+        response,
+        status="succeeded",
+        finish_reason="stop",
+        usage=response.usage,
+        cost=response.cost,
+        latency_ms=5,
+    )
+    other = PrincipalKey(issuer="https://id.example", subject="user-2")
+    await repository.record_request(
+        chat_request(idempotency_key="key-s2"),
+        selection,
+        other,
+        None,
+        status="failed",
+        finish_reason="error",
+        usage=Usage(input_tokens=1, output_tokens=0, source="estimated"),
+        cost=response.cost,
+        latency_ms=9,
+    )
+
+    everything = await repository.summarize(UsageQuery())
+    assert everything.requests == 2
+    assert everything.succeeded == 1
+    assert everything.failed == 1
+    assert everything.input_tokens == 4
+    assert everything.output_tokens == 2
+    assert everything.cost_total == Decimal("0.000014")
+
+    mine = await repository.summarize(UsageQuery(principal_subject="user-1"))
+    assert mine.requests == 1
+    assert mine.succeeded == 1
+    assert mine.failed == 0
+
+
+async def test_admin_actions_require_storage_and_scopes(storage: LlmStorageModule) -> None:
+    app = LlmCenterApp.build(
+        config=CONFIG,
+        provider=FakeProvider(),
+        storage=storage,
+    )
+    admin = Principal(
+        "admin",
+        frozenset({"llm.providers:admin", "llm.models:admin", "llm.usage:read"}),
+        issuer="https://id.example",
+    )
+    view = await app.application.dispatch(
+        "providers.upsert",
+        ActionContext(
+            input=ProviderAccountInput(
+                provider="openai-compatible",
+                base_url="https://api.example/v1",
+                key_reference="kms://llm/openai",
+                key_fingerprint="sha256:abcd",
+                key_version="1",
+            ),
+            identity=admin,
+        ),
+    )
+    assert view.id > 0
+    assert view.key_reference == "kms://llm/openai"
+
+    summary = await app.application.dispatch(
+        "usage.summary", ActionContext(input={"principal_subject": "nobody"}, identity=admin)
+    )
+    assert summary.requests == 0
+
+    plain = Principal("plain", frozenset({"llm.chat:invoke"}), issuer="https://id.example")
+    from rhosocial.agentplane.errors import PermissionDenied
+
+    with pytest.raises(PermissionDenied):
+        await app.application.dispatch(
+            "providers.upsert",
+            ActionContext(
+                input=ProviderAccountInput(
+                    provider="openai-compatible",
+                    base_url="https://api.example/v1",
+                    key_reference="kms://llm/openai",
+                    key_fingerprint="sha256:abcd",
+                    key_version="1",
+                ),
+                identity=plain,
+            ),
+        )
+
+
+async def test_admin_actions_without_storage_fail_closed() -> None:
+    app = LlmCenterApp.build(config=CONFIG, provider=FakeProvider(), resolver=None)
+    admin = Principal("admin", frozenset({"llm.usage:read"}), issuer="https://id.example")
+    with pytest.raises(ServiceUnavailable):
+        await app.application.dispatch("usage.summary", ActionContext(input={}, identity=admin))

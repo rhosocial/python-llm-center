@@ -210,3 +210,45 @@ class AsyncIdempotencyRecord(_PrincipalFields, UtcTimestampMixin, AsyncActiveRec
     def table_name(cls) -> str:
         """The table this model maps (declared on the class)."""
         return cls.__table_name__
+
+
+class AsyncQuotaWindowRecord(_PrincipalFields, UtcTimestampMixin, AsyncActiveRecord):
+    """One counter window per principal and window kind, updated transactionally."""
+
+    __table_name__ = "llm_quota_windows"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    window_kind: Annotated[str, UseSqlType(VarCharType(length=16))] = "minute"
+    #: Unix seconds (UTC) of the window start: exact in every dialect.
+    window_epoch: int = 0
+    limit_tokens: int = 0
+    reserved_tokens: int = 0
+    used_tokens: int = 0
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncSchemaMigrationRecord(UtcTimestampMixin, AsyncActiveRecord):
+    """One applied schema migration; the history the migrator trusts."""
+
+    __table_name__ = "llm_schema_migrations"
+    __primary_key__ = "version"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    version: int = 0
+    name: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    applied_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__

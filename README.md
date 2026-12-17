@@ -11,9 +11,11 @@ and **not** part of `agentplane-console`.
 ## Status
 
 Provider-neutral core, OpenAI-compatible provider, agentplane application skeleton,
-lightweight CLI and the first PostgreSQL operational-state slice (catalog, provider key
-references, request metadata, usage ledger, idempotency claims). Quota reservation and
-settlement, content retention and admin surfaces are planned for later feature slices.
+lightweight CLI and the PostgreSQL operational-state slice: catalog, provider key
+references, request metadata, usage ledger, idempotency claims, per-principal quota
+reservation/settlement and administration actions (REST/MCP/CLI), plus versioned
+migrations and a `llm-center-db` CLI. Governed content retention and response replay for
+idempotent retries remain deliberately out of scope (see Roadmap).
 
 ## Layout
 
@@ -97,10 +99,16 @@ bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer,
 | REST SSE | `POST /v1/chat/stream` | scope `llm.chat:invoke`; `stream: true`; normalized SSE events |
 | MCP | `llm_models_list` | non-streaming catalog |
 | MCP | `llm_chat` | non-streaming completion; the center never executes tools |
+| REST admin | `POST /v1/admin/provider-accounts` | scope `llm.providers:admin`; key reference only |
+| REST admin | `POST /v1/admin/models` | scope `llm.models:admin`; model version + price |
+| REST admin | `POST /v1/admin/prices` | scope `llm.models:admin`; immutable price version |
+| REST admin | `GET /v1/admin/usage` | scope `llm.usage:read`; filtered usage/cost summary |
+| MCP admin | `llm_providers_upsert`, `llm_models_upsert`, `llm_prices_upsert`, `llm_usage_summary` | same actions over MCP |
 | Manifest | `GET /.well-known/agent-app.json` | `app_id="llm"`, permissions, capabilities |
 | Probes | `/livez`, `/readyz` | mounted by agentplane REST surface |
 
-App identity: `app_id="llm"`, scopes `llm.chat:invoke` and `llm.models:read`.
+App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.models:read`,
+`llm.providers:admin`, `llm.models:admin`, `llm.usage:read`.
 
 ### Chat contract (P0)
 
@@ -145,7 +153,9 @@ center = LlmCenterApp.build(storage=storage)
 | `llm_price_versions` | immutable captured prices (`numeric`, never float) |
 | `llm_requests` | request metadata: trace id, principal key, binding, usage, cost, latency |
 | `llm_usage_ledger` | append-only accounting entries tied to request and idempotency key |
+| `llm_quota_windows` | fixed-window counters: limit, reserved and used tokens |
 | `llm_idempotency_keys` | one key per principal, `in_progress` / `completed`, TTL |
+| `llm_schema_migrations` | applied migration versions (the migrator's history) |
 
 Guarantees and boundaries:
 
@@ -158,6 +168,16 @@ Guarantees and boundaries:
   request id is the replay marker; the response itself is not stored.
 - Storage failures are fail-closed: repositories raise `service_unavailable` (503) instead of
   silently skipping accounting.
+- Quota: a fixed UTC window per principal (`minute` / `hour` / `day`). A request reserves its
+  estimated input plus `max_output_tokens`; over-limit is `quota_exceeded` (429 with
+  `Retry-After`), and an impossible reservation (storage failure) is `service_unavailable`
+  (503). Settling charges the real usage; releasing returns the reservation untouched.
+- Idempotent retries return `conflict` (409) with the stored request id, because the response
+  body is not stored. Response replay would require retaining model output, which the
+  no-content default forbids; it is only meaningful together with the governed retention
+  feature.
+- Schema changes go through `LlmMigrator` (`llm-center-db migrate`), never ad-hoc DDL in a
+  request path. `provision()` remains a test/bootstrap helper.
 - The storage seam is async-only (the app dispatch and PostgreSQL pool are async; the
   lightweight CLI has no database), so it declares no sync twin.
 
@@ -171,7 +191,20 @@ Guarantees and boundaries:
 `LLM_CENTER_PRICE_VERSION`, `LLM_CENTER_CURRENCY`, `LLM_CENTER_INPUT_PRICE_PER_MILLION`,
 `LLM_CENTER_OUTPUT_PRICE_PER_MILLION`, `LLM_CENTER_CACHED_INPUT_PRICE_PER_MILLION`,
 `LLM_CENTER_KEYCLOAK_ISSUER`, `LLM_CENTER_KEYCLOAK_AUDIENCE`,
-`LLM_CENTER_KEYCLOAK_JWKS_URI`, `LLM_CENTER_PUBLIC_BASE_URL`.
+`LLM_CENTER_KEYCLOAK_JWKS_URI`, `LLM_CENTER_PUBLIC_BASE_URL`,
+`LLM_CENTER_QUOTA_WINDOW_KIND` (`minute` | `hour` | `day`),
+`LLM_CENTER_QUOTA_WINDOW_TOKENS` (0 disables quota enforcement).
+
+The database CLI reads `LLM_CENTER_DB_HOST`, `LLM_CENTER_DB_PORT`,
+`LLM_CENTER_DB_USERNAME`, `LLM_CENTER_DB_PASSWORD`, `LLM_CENTER_DB_NAME`,
+`LLM_CENTER_DB_SSLMODE`, `LLM_CENTER_DB_SSLROOTCERT`, `LLM_CENTER_DB_SCHEMA`,
+`LLM_CENTER_DB_POOL_MIN` and `LLM_CENTER_DB_POOL_MAX`.
+
+```powershell
+llm-center-db migrate --create-schema
+llm-center-db inspect
+llm-center-db drop
+```
 
 ## Development checks
 
