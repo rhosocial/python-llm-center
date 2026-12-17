@@ -47,7 +47,15 @@ PRINCIPALS = {
     "none": Principal("user-4", frozenset()),
     "admin": Principal(
         "admin-1",
-        frozenset({"llm.providers:admin", "llm.models:admin", "llm.usage:read"}),
+        frozenset(
+            {
+                "llm.providers:admin",
+                "llm.models:admin",
+                "llm.usage:read",
+                "llm.content:read",
+                "llm.content:admin",
+            }
+        ),
     ),
 }
 
@@ -339,6 +347,8 @@ def test_manifest_and_probes() -> None:
         "llm.providers:admin",
         "llm.models:admin",
         "llm.usage:read",
+        "llm.content:read",
+        "llm.content:admin",
     }
     assert payload["identity"] == {
         "audience": "llm-center",
@@ -431,6 +441,11 @@ def test_admin_routes_require_scope_and_storage() -> None:
     unavailable = client.get("/v1/admin/usage", headers=auth("admin"))
     assert unavailable.status_code == 503
     assert unavailable.json()["error"]["code"] == "service_unavailable"
+
+    content_forbidden = client.get("/v1/admin/content/1", headers=auth("models"))
+    assert content_forbidden.status_code == 403
+    content_unavailable = client.get("/v1/admin/content/1", headers=auth("admin"))
+    assert content_unavailable.status_code == 503
 
     account = client.post(
         "/v1/admin/provider-accounts",

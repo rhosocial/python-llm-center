@@ -11,29 +11,32 @@ and **not** part of `agentplane-console`.
 ## Status
 
 Provider-neutral core, OpenAI-compatible provider, agentplane application skeleton,
-lightweight CLI and the PostgreSQL operational-state slice: catalog, provider key
-references, request metadata, usage ledger, idempotency claims, per-principal quota
-reservation/settlement and administration actions (REST/MCP/CLI), plus versioned
-migrations and a `llm-center-db` CLI. Governed content retention and response replay for
-idempotent retries remain deliberately out of scope (see Roadmap).
+lightweight CLI and the persistent operational state: catalog, provider key references,
+request metadata, usage ledger, idempotency, per-principal quota reservation/settlement,
+administration actions (REST/MCP/CLI), versioned migrations and a `llm-center-db` CLI.
+Governed content retention (off by default) and exact idempotent replay are implemented on
+top of the same storage; the default deployment keeps no content.
 
 ## Layout
 
 ```
 src/rhosocial/llm_center/
 ├── contracts/          provider-neutral request/response/stream models, errors, catalog,
-│                       cost (Decimal), token estimation and deadline
+│                       cost (Decimal), tokens, deadline, quota, content policy, principal
 ├── providers/          provider boundary; openai/ holds the shared codec/SSE decoder and
 │                       sync + async httpx clients
 ├── services/           ChatService / AsyncChatService: selection, deadline, usage fallback,
-│                       cost and stream event assembly
+│                       cost, stream assembly, accounting ports
 ├── app/                agentplane AsyncApplication, manifest, config, REST/SSE/MCP/CLI mounting
-└── cli/                standalone lightweight chat CLI (no database, no center auth path)
+├── storage/            PostgreSQL operational state: records, schema, migrations, repositories,
+│                       governed content retention (cipher, keyrings, redaction)
+└── cli/                standalone lightweight chat CLI and the llm-center-db CLI
 ```
 
-Dependency direction: `app` → `services` → `contracts` / `providers`; `cli` uses the sync
-track of `contracts` / `providers` / `services`. The sync and async tracks never import each
-other.
+Dependency direction: `app` → `services` → `contracts` / `providers`; `storage` implements
+the accounting ports and depends on `contracts` (and ActiveRecord); `app` wires the two.
+`cli` is the edge: it uses the sync track for the demo and the storage layer for database
+commands. The sync and async tracks never import each other.
 
 ## Install for development
 
@@ -45,8 +48,9 @@ $env:NO_PROXY='127.0.0.1,localhost,::1'
 .\.venv3.14\Scripts\python.exe -m pip install -e ".[dev,server]" -i https://mirrors.aliyun.com/pypi/simple/
 ```
 
-`python-agentplane` is installed from the local sibling checkout. The project supports
-Python 3.10+ and is developed on Python 3.14.
+`python-agentplane`, `python-activerecord` and the PostgreSQL backend are installed from
+local sibling checkouts during development. The project supports Python 3.10+ and is
+developed on Python 3.14.
 
 ## Lightweight CLI
 
@@ -77,11 +81,13 @@ keys are never passed as command-line values and are never printed.
 
 ```python
 from rhosocial.llm_center.app.application import LlmCenterApp
+from rhosocial.llm_center.storage import LlmStorageModule
 
-center = LlmCenterApp.build()
+storage = await LlmStorageModule.create(lambda: AsyncPostgresBackend(connection_config))
+center = LlmCenterApp.build(storage=storage)
 fastapi_app = center.fastapi()          # REST + SSE + probes + manifest
-server = center.mcp_server()            # MCP tools: llm_models_list, llm_chat
-shell = center.cli_shell()              # agentplane CLI shell for catalog inspection
+server = center.mcp_server()            # MCP tools
+shell = center.cli_shell()              # agentplane CLI shell
 ```
 
 Deployment configuration is read from `LLM_CENTER_*` environment variables (see
@@ -103,12 +109,14 @@ bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer,
 | REST admin | `POST /v1/admin/models` | scope `llm.models:admin`; model version + price |
 | REST admin | `POST /v1/admin/prices` | scope `llm.models:admin`; immutable price version |
 | REST admin | `GET /v1/admin/usage` | scope `llm.usage:read`; filtered usage/cost summary |
+| REST admin | `GET /v1/admin/content/{request_id}` | scope `llm.content:read`; own content, `llm.content:admin` crosses principals |
 | MCP admin | `llm_providers_upsert`, `llm_models_upsert`, `llm_prices_upsert`, `llm_usage_summary` | same actions over MCP |
 | Manifest | `GET /.well-known/agent-app.json` | `app_id="llm"`, permissions, capabilities |
-| Probes | `/livez`, `/readyz` | mounted by agentplane REST surface |
+| Probes | `/livez`, `/readyz` | mounted by the agentplane REST surface |
 
 App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.models:read`,
-`llm.providers:admin`, `llm.models:admin`, `llm.usage:read`.
+`llm.providers:admin`, `llm.models:admin`, `llm.usage:read`, `llm.content:read`,
+`llm.content:admin`.
 
 ### Chat contract (P0)
 
@@ -128,7 +136,8 @@ App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.models:read`,
   `upstream_timeout`, `upstream_unavailable`, `content_filtered`, `deadline_exceeded`,
   `cancelled`, `quota_exceeded`, `not_entitled`.
 - Once any output has been produced, failures are terminal (no silent retry or model
-  switch). `content_filtered` is never rerouted or retried.
+  switch). `content_filtered` is never rerouted or retried. A completed idempotency key
+  replays the stored response when retention allows it, otherwise it answers `conflict`.
 
 ## Operational state
 
@@ -137,49 +146,74 @@ the independent schema `llm`; the deployment pins `search_path=llm,public` on th
 connection, so unqualified DDL lands in the application schema. Local tests run the same
 models on SQLite.
 
-```python
-from rhosocial.llm_center.storage import LlmStorageModule
-from rhosocial.llm_center.app.application import LlmCenterApp
-
-storage = await LlmStorageModule.create(lambda: AsyncPostgresBackend(connection_config))
-await storage.provision(create_schema=True)   # deployment step
-center = LlmCenterApp.build(storage=storage)
-```
-
 | Table | Holds |
 |---|---|
 | `llm_provider_accounts` | provider, base URL, key *reference*, fingerprint, version, region |
 | `llm_model_versions` | catalog model versions, capability snapshot, price version |
 | `llm_price_versions` | immutable captured prices (`numeric`, never float) |
-| `llm_requests` | request metadata: trace id, principal key, binding, usage, cost, latency |
+| `llm_requests` | request metadata: trace id, principal key/client, binding, usage, cost, latency |
 | `llm_usage_ledger` | append-only accounting entries tied to request and idempotency key |
 | `llm_quota_windows` | fixed-window counters: limit, reserved and used tokens |
 | `llm_idempotency_keys` | one key per principal, `in_progress` / `completed`, TTL |
+| `llm_content_records` | optional encrypted request/response content with TTL |
+| `llm_content_audit` | content reads and purges (never content) |
 | `llm_schema_migrations` | applied migration versions (the migrator's history) |
 
 Guarantees and boundaries:
 
 - Provider API keys never enter the database, logs or the catalog: only the KMS/secret-store
   reference, a fingerprint and a version.
-- Prompt and response content are never persisted; the idempotency fingerprint is a SHA-256
-  of the canonical request, not the request itself.
-- Idempotency: a duplicate completed or in-flight key is `conflict` (409), reusing a key with
-  a different request is `invalid_request` (422), an expired claim is recycled. The stored
-  request id is the replay marker; the response itself is not stored.
+- Request/response content is not persisted by default. It is stored only when a deployment
+  enables governed retention (below); the idempotency fingerprint is always a SHA-256 of the
+  canonical request, never the request itself.
+- Idempotency: one key per principal. A duplicate in-flight key is `conflict` (409); reusing
+  a key with a different request is `invalid_request` (422); an expired claim is recycled.
+  A completed key replays the stored response when retention is enabled, otherwise it is
+  `conflict` with the stored request id.
 - Storage failures are fail-closed: repositories raise `service_unavailable` (503) instead of
-  silently skipping accounting.
+  silently skipping accounting. A retention write is the one auxiliary exception: it is
+  logged and the served response is not lost.
 - Quota: a fixed UTC window per principal (`minute` / `hour` / `day`). A request reserves its
   estimated input plus `max_output_tokens`; over-limit is `quota_exceeded` (429 with
   `Retry-After`), and an impossible reservation (storage failure) is `service_unavailable`
   (503). Settling charges the real usage; releasing returns the reservation untouched.
-- Idempotent retries return `conflict` (409) with the stored request id, because the response
-  body is not stored. Response replay would require retaining model output, which the
-  no-content default forbids; it is only meaningful together with the governed retention
-  feature.
 - Schema changes go through `LlmMigrator` (`llm-center-db migrate`), never ad-hoc DDL in a
   request path. `provision()` remains a test/bootstrap helper.
 - The storage seam is async-only (the app dispatch and PostgreSQL pool are async; the
   lightweight CLI has no database), so it declares no sync twin.
+
+## Governed content retention
+
+Off by default. When enabled, kept payloads are redacted (optional), encrypted with
+AES-256-GCM under a versioned keyring and stored with a TTL in their own table. Content
+never enters the metadata tables, logs or error details, and key material never enters the
+database.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LLM_CENTER_CONTENT_RETENTION` | `off` | `off` / `response` (replay only) / `both` (request + response) |
+| `LLM_CENTER_CONTENT_TTL_SECONDS` | `604800` | Per-record expiry |
+| `LLM_CENTER_CONTENT_MAX_BYTES` | `1048576` | Larger payloads are refused and logged |
+| `LLM_CENTER_CONTENT_KEYS` | empty | `version:base64key[,version:base64key]` (`SecretStr`) |
+| `LLM_CENTER_CONTENT_ACTIVE_KEY` | empty | Version used for new writes |
+| `LLM_CENTER_CONTENT_REDACT_PATTERNS` | empty | Comma-separated regexes applied before encryption |
+
+Semantics:
+
+- Every content row carries the requester key `(issuer, subject, type)` plus the presenting
+  `client_id` and trace id as audit metadata. Reads are principal-scoped; cross-principal
+  reads need `llm.content:admin` and are audited. No usernames, emails or roles are stored.
+- Replay: a completed idempotency key returns the stored response without calling the
+  provider, recording a second request or billing again. Missing/expired content falls back
+  to `conflict`; a storage or decryption failure is `service_unavailable`, never a silent
+  re-execution.
+- The cipher binds ciphertext to `(request_id, kind, issuer, subject)`; a tampered row or a
+  wrong key version is refused.
+- Keyring: environment keys today, a KMS client behind the same `ContentKeyProvider`
+  protocol tomorrow. Rotation adds a version; old versions decrypt until their rows expire.
+- Purge: `llm-center-db purge-content` deletes expired rows and writes a count-only audit
+  entry. For very large volumes the content table is partition-ready; converting it to
+  monthly PostgreSQL partitions is an operator maintenance step.
 
 ### Configuration variables
 
@@ -193,7 +227,8 @@ Guarantees and boundaries:
 `LLM_CENTER_KEYCLOAK_ISSUER`, `LLM_CENTER_KEYCLOAK_AUDIENCE`,
 `LLM_CENTER_KEYCLOAK_JWKS_URI`, `LLM_CENTER_PUBLIC_BASE_URL`,
 `LLM_CENTER_QUOTA_WINDOW_KIND` (`minute` | `hour` | `day`),
-`LLM_CENTER_QUOTA_WINDOW_TOKENS` (0 disables quota enforcement).
+`LLM_CENTER_QUOTA_WINDOW_TOKENS` (0 disables quota enforcement), and the
+`LLM_CENTER_CONTENT_*` variables above.
 
 The database CLI reads `LLM_CENTER_DB_HOST`, `LLM_CENTER_DB_PORT`,
 `LLM_CENTER_DB_USERNAME`, `LLM_CENTER_DB_PASSWORD`, `LLM_CENTER_DB_NAME`,
@@ -203,6 +238,7 @@ The database CLI reads `LLM_CENTER_DB_HOST`, `LLM_CENTER_DB_PORT`,
 ```powershell
 llm-center-db migrate --create-schema
 llm-center-db inspect
+llm-center-db purge-content
 llm-center-db drop
 ```
 
@@ -217,22 +253,19 @@ llm-center-db drop
 ```
 
 Tests use fake providers and `httpx.MockTransport`; they never call real provider endpoints.
+Storage and content tests run the real repositories on an in-process SQLite database.
 
 ## Roadmap
 
-- **P0 remaining**: PostgreSQL operational state in independent schema `llm` (provider
-  accounts + key references/fingerprints/versions — plaintext keys stay in KMS/secret store;
-  model catalog/versions; price versions; request metadata without content; usage/cost
-  ledger; idempotency keys), quota reservation/settlement with 429 + `Retry-After` and
-  fail-closed 503 when reservation is impossible, real cancel handling, scope-protected admin
-  surfaces.
+- **Next**: background reclaim of quota reservations leaked by a hard disconnect, ledger
+  and content partitioning at production volume, a Web management surface if operators
+  need one, and BYOK/multi-key rotation.
 - **P1**: affinity routing, pre-first-output retry/fallback, capability-gated sampling
   parameters (`temperature`, `top_p`, `seed`, ...), structured output (`json_object` /
   `json_schema` strict), observability (TTFT, fallback count, cache hits), optional
   embeddings/rerank when a real consumer exists.
-- **P2**: optional governed content retention (off by default), BYOK and key rotation,
-  evaluation scores/quality feedback, richer principal/client quota policies, future
-  multi-tenant schema isolation if the platform adopts it.
+- **P2**: evaluation scores/quality feedback, richer principal/client quota policies,
+  future multi-tenant schema isolation if the platform adopts it.
 
 ## License
 

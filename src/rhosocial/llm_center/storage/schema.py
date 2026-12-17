@@ -8,9 +8,14 @@ application schema while extension objects stay reachable in ``public``.
 SQLite ignores the schema entirely, which is what makes the same models
 testable locally.
 
+Tables are grouped by the migration that introduced them: ``BASE_MODELS`` is
+the operational state (migration 1) and ``CONTENT_MODELS`` the optional
+governed content retention (migration 2). ``MODELS`` is the union used by
+bootstrap and tests.
+
 Uniqueness is part of the design, not an optimization: one catalog entry per
 ``(model_id, revision)``, one price per version, one idempotency key per
-principal, one ledger entry per idempotency key.
+principal, one content payload per request and kind.
 """
 
 from __future__ import annotations
@@ -20,6 +25,8 @@ from typing import Any
 from rhosocial.agentplane.core.storage.base import SchemaState
 
 from .records import (
+    AsyncContentAuditRecord,
+    AsyncContentRecord,
     AsyncIdempotencyRecord,
     AsyncModelVersionRecord,
     AsyncPriceVersionRecord,
@@ -33,14 +40,16 @@ from .records import (
 #: PostgreSQL schema holding every operational table.
 SCHEMA = "llm"
 
+Index = tuple[str, str, tuple[str, ...]]
+
 
 class LlmSchema:
     """Create, drop and inspect the tables this application owns."""
 
     SCHEMA = SCHEMA
 
-    # The records are dynamic ActiveRecord classes; the seam is their shared methods.
-    MODELS: tuple[Any, ...] = (
+    #: Migration 1: the operational state.
+    BASE_MODELS: tuple[Any, ...] = (
         AsyncProviderAccountRecord,
         AsyncModelVersionRecord,
         AsyncPriceVersionRecord,
@@ -51,8 +60,16 @@ class LlmSchema:
         AsyncSchemaMigrationRecord,
     )
 
+    #: Migration 2: governed content retention (off by default).
+    CONTENT_MODELS: tuple[Any, ...] = (
+        AsyncContentRecord,
+        AsyncContentAuditRecord,
+    )
+
+    MODELS: tuple[Any, ...] = BASE_MODELS + CONTENT_MODELS
+
     #: ``(table, index name, columns)`` -- enforced by the database, not by hope.
-    UNIQUE_INDEXES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    BASE_UNIQUE_INDEXES: tuple[Index, ...] = (
         (
             "llm_provider_accounts",
             "uq_llm_provider_accounts_provider",
@@ -92,8 +109,7 @@ class LlmSchema:
         ),
     )
 
-    #: ``(table, index name, columns)`` for the read paths.
-    SECONDARY_INDEXES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    BASE_SECONDARY_INDEXES: tuple[Index, ...] = (
         ("llm_requests", "ix_llm_requests_trace", ("trace_id",)),
         (
             "llm_requests",
@@ -103,10 +119,45 @@ class LlmSchema:
         ("llm_usage_ledger", "ix_llm_usage_ledger_request", ("request_id",)),
     )
 
+    CONTENT_UNIQUE_INDEXES: tuple[Index, ...] = (
+        (
+            "llm_content_records",
+            "uq_llm_content_records_request",
+            ("request_id", "content_kind"),
+        ),
+    )
+
+    CONTENT_SECONDARY_INDEXES: tuple[Index, ...] = (
+        (
+            "llm_content_records",
+            "ix_llm_content_records_principal",
+            ("principal_issuer", "principal_subject", "principal_type", "created_at"),
+        ),
+        ("llm_content_records", "ix_llm_content_records_expiry", ("expires_at",)),
+        (
+            "llm_content_audit",
+            "ix_llm_content_audit_request",
+            ("request_id", "created_at"),
+        ),
+    )
+
+    BASE_INDEXES: tuple[Index, ...] = BASE_UNIQUE_INDEXES + BASE_SECONDARY_INDEXES
+    CONTENT_INDEXES: tuple[Index, ...] = CONTENT_UNIQUE_INDEXES + CONTENT_SECONDARY_INDEXES
+    UNIQUE_INDEXES: tuple[Index, ...] = BASE_UNIQUE_INDEXES + CONTENT_UNIQUE_INDEXES
+    SECONDARY_INDEXES: tuple[Index, ...] = BASE_SECONDARY_INDEXES + CONTENT_SECONDARY_INDEXES
+
     @classmethod
     def table_names(cls) -> tuple[str, ...]:
         """Every table this application owns, in declaration order."""
         return tuple(model.table_name() for model in cls.MODELS)
+
+    @classmethod
+    def base_table_names(cls) -> tuple[str, ...]:
+        return tuple(model.table_name() for model in cls.BASE_MODELS)
+
+    @classmethod
+    def content_table_names(cls) -> tuple[str, ...]:
+        return tuple(model.table_name() for model in cls.CONTENT_MODELS)
 
     @classmethod
     async def create_schema(cls, backend: Any) -> None:
@@ -114,23 +165,29 @@ class LlmSchema:
         await backend.execute(f'CREATE SCHEMA IF NOT EXISTS "{cls.SCHEMA}"')
 
     @classmethod
-    async def create_tables(cls, backend: Any) -> None:
-        """Create every table from its model declaration."""
-        for model in cls.MODELS:
+    async def create_tables(
+        cls,
+        backend: Any,
+        models: tuple[Any, ...] | None = None,
+    ) -> None:
+        """Create each requested table from its model declaration."""
+        for model in models if models is not None else cls.MODELS:
             await model.create_table(backend=backend)
 
     @classmethod
-    async def create_indexes(cls, backend: Any) -> None:
-        """Create the unique and secondary indexes after the tables."""
-        for table, name, columns in cls.UNIQUE_INDEXES:
+    async def create_indexes(
+        cls,
+        backend: Any,
+        indexes: tuple[Index, ...] | None = None,
+    ) -> None:
+        """Create the requested indexes (all of them by default)."""
+        selected = indexes if indexes is not None else cls.BASE_INDEXES + cls.CONTENT_INDEXES
+        unique = {entry[:2] for entry in cls.UNIQUE_INDEXES}
+        for table, name, columns in selected:
             column_list = ", ".join(f'"{column}"' for column in columns)
+            keyword = "UNIQUE INDEX" if (table, name) in unique else "INDEX"
             await backend.execute(
-                f'CREATE UNIQUE INDEX IF NOT EXISTS "{name}" ON "{table}" ({column_list})'
-            )
-        for table, name, columns in cls.SECONDARY_INDEXES:
-            column_list = ", ".join(f'"{column}"' for column in columns)
-            await backend.execute(
-                f'CREATE INDEX IF NOT EXISTS "{name}" ON "{table}" ({column_list})'
+                f'CREATE {keyword} IF NOT EXISTS "{name}" ON "{table}" ({column_list})'
             )
 
     @classmethod

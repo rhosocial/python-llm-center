@@ -31,6 +31,12 @@
     accounting for complete, successful stream and partial failed stream, quota
     reserve/settle/release and rollover, cancellation settlement, migration history and
     the `llm-center-db` CLI on SQLite, usage summaries and admin actions/scopes.
+  - `tests/test_content.py`: keyring parsing/secrecy, AES-GCM round trip and AAD binding,
+    key rotation, KMS eager fetch, redaction of text and tool arguments, content store/load
+    with principal scoping, retention modes and size limit, expiry/purge/audit,
+    non-streaming and streaming replay (provider not called, one request row), conflict on
+    expired content, 503 on tampered ciphertext, content-read action scoping/audit, and
+    503 without storage.
 - Storage tests use the real repositories against SQLite; PostgreSQL is the deployment
   backend and is not required locally. Keep each run bounded and never call remote DBs.
 - Do not duplicate business-core assertions in protocol tests beyond what is needed to

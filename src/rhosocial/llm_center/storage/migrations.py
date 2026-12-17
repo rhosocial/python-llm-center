@@ -2,10 +2,11 @@
 
 """Versioned schema migrations for the ``llm`` operational state.
 
-Each migration is one immutable step: the tables it declares and the raw SQL it
-adds afterwards. The history table is the only source of truth about what has
-been applied, so a migration must stay append-only once shipped -- edit a new
-migration, never an applied one.
+Each migration is one immutable step: the tables it declares, the indexes that
+belong to them and the raw SQL it adds afterwards. The history table is the
+only source of truth about what has been applied, so a migration must stay
+append-only once deployed -- edit a new migration, never an applied one. (The
+current v1 predates its first deployment, so it may still be amended.)
 
 DDL in PostgreSQL is transactional; SQLite commits DDL eagerly, so a failed
 migration there can leave a partially created step. Re-running is safe because
@@ -20,7 +21,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .records import AsyncSchemaMigrationRecord
-from .schema import LlmSchema
+from .schema import Index, LlmSchema
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class Migration:
     version: int
     name: str
     tables: tuple[Any, ...] = ()
+    indexes: tuple[Index, ...] = field(default_factory=tuple)
     statements: tuple[str, ...] = field(default_factory=tuple)
 
 
@@ -40,7 +42,14 @@ class LlmMigrator:
         Migration(
             version=1,
             name="initial operational state",
-            tables=LlmSchema.MODELS,
+            tables=LlmSchema.BASE_MODELS,
+            indexes=LlmSchema.BASE_INDEXES,
+        ),
+        Migration(
+            version=2,
+            name="governed content retention",
+            tables=LlmSchema.CONTENT_MODELS,
+            indexes=LlmSchema.CONTENT_INDEXES,
         ),
     )
 
@@ -93,7 +102,7 @@ class LlmMigrator:
         return tuple(applied_now)
 
     async def apply(self, migration: Migration) -> None:
-        """Create the step's tables (if absent), then run its statements."""
+        """Create the step's tables (if absent), then its indexes and statements."""
         for model in migration.tables:
             exists = await self._backend.introspector.table_exists(
                 model.table_name(), schema=self._schema
@@ -101,6 +110,7 @@ class LlmMigrator:
             if not exists:
                 await model.create_table(backend=self._backend)
         self._backend.introspector.clear_cache()
+        if migration.indexes:
+            await LlmSchema.create_indexes(self._backend, migration.indexes)
         for statement in migration.statements:
             await self._backend.execute(statement)
-        await LlmSchema.create_indexes(self._backend)

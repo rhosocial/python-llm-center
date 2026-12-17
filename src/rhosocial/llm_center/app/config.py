@@ -11,6 +11,7 @@ from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from ..contracts.catalog import ModelCatalog
+from ..contracts.content import ContentPolicy, RetentionMode
 from ..contracts.models import (
     ModelCapabilities,
     ModelDescriptor,
@@ -49,6 +50,14 @@ class LlmCenterConfig(BaseModel):
     quota_window_kind: WindowKind = "minute"
     #: 0 disables quota enforcement; usage is still recorded.
     quota_window_tokens: int = Field(default=0, ge=0)
+    #: Content retention is off by default; 'both' keeps request and response.
+    content_retention: RetentionMode = "off"
+    content_ttl_seconds: int = Field(default=604_800, ge=60, le=31_536_000)
+    content_max_bytes: int = Field(default=1_048_576, ge=1_024)
+    #: ``version:base64key[,version:base64key]`` -- a SecretStr, never logged.
+    content_keys: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    content_active_key: str = Field(default="", max_length=64)
+    content_redact_patterns: tuple[str, ...] = ()
     keycloak_issuer: str | None = None
     keycloak_audience: str = Field(default="llm-center", min_length=1, max_length=200)
     keycloak_jwks_uri: str | None = None
@@ -98,6 +107,16 @@ class LlmCenterConfig(BaseModel):
             or None,
             "quota_window_kind": source.get("LLM_CENTER_QUOTA_WINDOW_KIND", "minute"),
             "quota_window_tokens": source.get("LLM_CENTER_QUOTA_WINDOW_TOKENS", "0"),
+            "content_retention": source.get("LLM_CENTER_CONTENT_RETENTION", "off"),
+            "content_ttl_seconds": source.get("LLM_CENTER_CONTENT_TTL_SECONDS", "604800"),
+            "content_max_bytes": source.get("LLM_CENTER_CONTENT_MAX_BYTES", "1048576"),
+            "content_keys": source.get("LLM_CENTER_CONTENT_KEYS", ""),
+            "content_active_key": source.get("LLM_CENTER_CONTENT_ACTIVE_KEY", ""),
+            "content_redact_patterns": tuple(
+                item.strip()
+                for item in source.get("LLM_CENTER_CONTENT_REDACT_PATTERNS", "").split(",")
+                if item.strip()
+            ),
             "keycloak_issuer": source.get("LLM_CENTER_KEYCLOAK_ISSUER") or None,
             "keycloak_audience": source.get("LLM_CENTER_KEYCLOAK_AUDIENCE", "llm-center"),
             "keycloak_jwks_uri": source.get("LLM_CENTER_KEYCLOAK_JWKS_URI") or None,
@@ -139,6 +158,15 @@ class LlmCenterConfig(BaseModel):
     def catalog(self) -> ModelCatalog:
         """The P0 catalog containing the configured model version."""
         return ModelCatalog((self.model_descriptor(),))
+
+    def content_policy(self) -> ContentPolicy:
+        """The retention policy; off unless a deployment opts in."""
+        return ContentPolicy(
+            mode=self.content_retention,
+            ttl_seconds=self.content_ttl_seconds,
+            max_bytes=self.content_max_bytes,
+            redact_patterns=self.content_redact_patterns,
+        )
 
     def quota_policy(self) -> QuotaPolicy:
         """The fixed-window token allowance applied per principal."""

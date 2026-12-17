@@ -43,6 +43,10 @@ dependencies = [
 postgres = [
     "rhosocial-activerecord-postgres>=1.0.0.dev17",
 ]
+# Governed content retention encrypts payloads with AES-256-GCM.
+content = [
+    "cryptography>=41",
+]
 server = [
     "uvicorn>=0.31",
 ]

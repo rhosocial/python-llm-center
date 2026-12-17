@@ -142,6 +142,7 @@ class AsyncRequestRecord(_PrincipalFields, UtcTimestampMixin, AsyncActiveRecord)
         None
     )
     trace_id: Annotated[str, UseSqlType(VarCharType(length=128))] = ""
+    principal_client_id: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     model_id: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     provider: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
     upstream_model: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
@@ -247,6 +248,68 @@ class AsyncSchemaMigrationRecord(UtcTimestampMixin, AsyncActiveRecord):
     version: int = 0
     name: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     applied_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncContentRecord(UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord):
+    """One encrypted content payload: the request or the response of a request.
+
+    The authorization key is copied from the request row so a read can be
+    scoped without joining; ``principal_client_id`` and ``trace_id`` are audit
+    metadata only. ``ciphertext`` is AES-256-GCM and the AAD binds it to
+    ``(request_id, content_kind, issuer, subject)``.
+    """
+
+    __table_name__ = "llm_content_records"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    request_id: int = 0
+    principal_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    principal_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    principal_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"
+    principal_client_id: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    trace_id: Annotated[str, UseSqlType(VarCharType(length=128))] = ""
+    content_kind: Annotated[str, UseSqlType(VarCharType(length=16))] = "response"
+    key_version: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    nonce: bytes = b""
+    ciphertext: bytes = b""
+    content_sha256: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    size_bytes: int = 0
+    expires_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncContentAuditRecord(UtcTimestampMixin, AsyncActiveRecord):
+    """Who read or purged which content, and with what outcome. Never content."""
+
+    __table_name__ = "llm_content_audit"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    actor_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    actor_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    actor_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"
+    action: Annotated[str, UseSqlType(VarCharType(length=16))] = "read"
+    request_id: int = 0
+    outcome: Annotated[str, UseSqlType(VarCharType(length=16))] = "ok"
+    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
 
     @classmethod
     def table_name(cls) -> str:

@@ -14,6 +14,8 @@ import argparse
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from ..app.config import LlmCenterConfig
+from ..storage.content import AsyncContentRepository, ContentCipher, EnvContentKeyProvider
 from ..storage.module import LlmStorageModule
 from ..storage.schema import LlmSchema
 from ..storage.settings import PostgresSettings
@@ -46,6 +48,7 @@ class DatabaseCli:
         )
 
         sub.add_parser("inspect", help="report missing tables and applied versions")
+        sub.add_parser("purge-content", help="delete expired retained content")
         sub.add_parser("drop", help="drop every operational table")
 
         return parser
@@ -88,6 +91,24 @@ class DatabaseCli:
                 versions = await storage.migration_versions()
                 print(f"missing tables: {list(state.missing_tables)}")
                 print(f"applied versions: {sorted(versions)}")
+            elif args.command == "purge-content":
+                config = LlmCenterConfig.from_env()
+                policy = config.content_policy()
+                if not policy.enabled:
+                    print("content retention is off; nothing to purge")
+                    return 0
+                repository = AsyncContentRepository(
+                    storage,
+                    ContentCipher(
+                        EnvContentKeyProvider.from_spec(
+                            config.content_keys.get_secret_value(),
+                            config.content_active_key,
+                        )
+                    ),
+                    policy,
+                )
+                deleted = await repository.purge()
+                print(f"purged content records: {deleted}")
             elif args.command == "drop":
                 await storage.drop()
                 print("dropped operational tables")

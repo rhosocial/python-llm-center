@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from rhosocial.agentplane.action.async_ import AsyncAction
 from rhosocial.agentplane.context import ActionContext
-from rhosocial.agentplane.errors import ServiceUnavailable
+from rhosocial.agentplane.errors import NotFound, PermissionDenied, ServiceUnavailable
 
 from ..contracts.admin import (
     ModelUpsertInput,
@@ -18,10 +18,13 @@ from ..contracts.admin import (
     UsageQuery,
     UsageSummary,
 )
+from ..contracts.content import ContentReadInput, ContentView
 from ..contracts.inputs import ContractInput
 from ..contracts.models import ChatRequest, ChatResponse, ModelCatalogResponse
 from ..contracts.principal import PrincipalKey
+from ..contracts.scopes import Scopes
 from ..services.async_ import AsyncChatService
+from ..storage.content import AsyncContentRepository
 from ..storage.repositories import AsyncCatalogRepository, AsyncUsageRepository
 
 
@@ -138,3 +141,50 @@ class UsageSummaryAction(StorageBackedAction):
         ctx.require_identity()
         query = UsageQuery.coerce(ctx.input)
         return await self.require_usage().summarize(query)
+
+
+class ReadContentAction(AsyncAction):
+    """Read retained content: own principal, or an audited admin read."""
+
+    def __init__(self, content: AsyncContentRepository | None) -> None:
+        self._content = content
+
+    def require_content(self) -> AsyncContentRepository:
+        if self._content is None:
+            raise ServiceUnavailable("operational storage is not configured")
+        return self._content
+
+    async def run(self, ctx: ActionContext) -> ContentView:
+        identity = ctx.require_identity()
+        data = ContentReadInput.coerce(ctx.input)
+        repository = self.require_content()
+        principal = PrincipalKey.from_identity(identity)
+        owner = await repository.owner_of(data.request_id)
+        if owner is None:
+            await repository.audit(
+                principal, action="read", request_id=data.request_id, outcome="missing"
+            )
+            raise NotFound(
+                "no retained content for this request",
+                details={"request_id": data.request_id},
+            )
+        cross_principal = identity.has_scope(Scopes.CONTENT_ADMIN)
+        if not owner.same_identity(principal) and not cross_principal:
+            await repository.audit(
+                principal, action="read", request_id=data.request_id, outcome="denied"
+            )
+            raise PermissionDenied(
+                "content belongs to another principal",
+                details={"request_id": data.request_id},
+            )
+        view = await repository.load(data.request_id, principal, cross_principal=True)
+        if view is None:
+            await repository.audit(
+                principal, action="read", request_id=data.request_id, outcome="expired"
+            )
+            raise NotFound(
+                "no retained content for this request",
+                details={"request_id": data.request_id},
+            )
+        await repository.audit(principal, action="read", request_id=data.request_id, outcome="ok")
+        return view

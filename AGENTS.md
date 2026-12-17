@@ -6,8 +6,8 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - Package: `rhosocial.llm_center` (PEP 420 namespace under `rhosocial/`), version
   `1.0.0.dev1`, `requires-python >= 3.10`, developed on Python 3.14.
 - App identity: `app_id="llm"`, permissions `llm.chat:invoke`, `llm.models:read`,
-  `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`; Keycloak client/audience
-  default `llm-center`.
+  `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`, `llm.content:read`,
+  `llm.content:admin`; Keycloak client/audience default `llm-center`.
 - CLI entry points: `python -m rhosocial.llm_center` and console script
   `llm-center-demo` (both map to `cli/__main__.py:main`).
 - Knowledge base: `.claude/rules/`, `.claude/commands/`, `.claude/skills/`,
@@ -34,9 +34,9 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   users `(issuer, subject)`, services `(issuer, client_id)`; principal types `user | service`.
 - Production storage: PostgreSQL in independent schema `llm` (`storage/`), behind
   `AsyncStorageModule`. Provider secrets live in KMS/secret store; the DB stores only
-  references/fingerprints/versions. Request/response content is never persisted; the
-  idempotency fingerprint is a SHA-256 of the canonical request. The default deployment
-  (and the lightweight CLI) still runs with no database at all.
+  references/fingerprints/versions. Request/response content is not persisted by default;
+  governed retention can store encrypted payloads with a TTL when enabled. The default
+  deployment (and the lightweight CLI) still runs with no database at all.
 - The storage seam is async-only on purpose: it is consumed only by async dispatch and
   the async PostgreSQL pool, and the CLI has no DB. Do not add a sync twin just for
   symmetry; document any new asymmetry in the class docstring.
@@ -68,9 +68,8 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - Usage: provider-reported counts are `source=provider`; when absent, estimate and mark
   `source=estimated`. Cost: `Decimal` only, computed against the price version captured at
   selection, serialized as a string. Never use float for money.
-- Quota rules (when persistence lands): quota exceeded → 429 + `Retry-After`; inability to
-  reserve quota (DB failure) → 503 fail-closed. Idempotency key windows prevent double
-  billing on retry.
+- Quota rules: quota exceeded → 429 + `Retry-After`; inability to reserve quota (DB
+  failure) → 503 fail-closed. Idempotency keys prevent double billing on retry.
 
 ## Security and secrecy
 
@@ -86,6 +85,10 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   user token is forwarded to downstream services; no app-to-app token forwarding design.
 - Tests must never call real provider endpoints or require real Keycloak; use fakes and
   `httpx.MockTransport`.
+- Content, when retained, is the most sensitive data this service holds: only the owning
+  principal or an `llm.content:admin` caller may read it, every read is audited, and the
+  lightweight CLI never touches it. Usernames, emails, roles and groups are never stored --
+  only the opaque principal key `(issuer, subject, type)` plus `client_id` audit metadata.
 
 ## Code style (project-specific summary; full rules in `.claude/rules/`)
 
@@ -117,12 +120,20 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   usage after, release untouched on failure. Over-limit is `quota_exceeded` (429 +
   `Retry-After`); an impossible reservation is `service_unavailable` (503, fail-closed).
 - Administration is an ActionSpec surface (`providers.upsert`, `models.upsert`,
-  `prices.upsert`, `usage.summary`) guarded by `llm.providers:admin`, `llm.models:admin`
-  and `llm.usage:read`. Without storage the actions answer 503; never let them pass.
+  `prices.upsert`, `usage.summary`, `content.read`) guarded by `llm.providers:admin`,
+  `llm.models:admin`, `llm.usage:read`, `llm.content:read` (plus `llm.content:admin` for
+  cross-principal reads). Without storage the actions answer 503; never let them pass.
 - Schema changes go through `LlmMigrator` and `llm-center-db migrate`; never ad-hoc DDL in a
   request path. `provision()` is only for tests/bootstrap.
-- Response replay for idempotent retries is intentionally absent: it needs model output
-  retention, which the no-content default forbids. The stored request id is the marker.
+- Content retention is governed and off by default (`LLM_CENTER_CONTENT_RETENTION=off`;
+  `response` or `both` when enabled). Payloads are AES-256-GCM encrypted with a versioned
+  keyring, bound by AAD to `(request_id, kind, issuer, subject)`, TTL-limited and stored in
+  `llm_content_records`; reads/purges are audited in `llm_content_audit`. Key material never
+  enters the database; only `key_version` does. Never log plaintext, keys or ciphertext.
+- Replay: a completed idempotency key returns the stored response only when retention is
+  enabled and the content is present and unexpired; otherwise it is `conflict` with the
+  request id. Storage or decryption failure is `service_unavailable`, never a silent
+  re-execution. Replays create no request row and no ledger entry.
 
 ## Commands
 

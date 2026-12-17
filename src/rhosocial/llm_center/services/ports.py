@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from ..contracts.idempotency import IdempotencyClaim
 from ..contracts.models import (
     ChatRequest,
     ChatResponse,
@@ -70,11 +71,33 @@ class AsyncUsagePort(Protocol):
 class AsyncIdempotencyPort(Protocol):
     """Claim, complete or abandon one idempotency key for a principal."""
 
-    async def claim(self, principal: PrincipalKey, key: str, fingerprint: str) -> int: ...
+    async def claim(
+        self, principal: PrincipalKey, key: str, fingerprint: str
+    ) -> IdempotencyClaim: ...
 
     async def complete(self, claim_id: int, request_id: int) -> None: ...
 
     async def abandon(self, claim_id: int) -> None: ...
+
+
+@runtime_checkable
+class AsyncContentPort(Protocol):
+    """Optional governed retention: store kept payloads, read a response back."""
+
+    async def store(
+        self,
+        request_id: int,
+        principal: PrincipalKey,
+        *,
+        request: ChatRequest | None = None,
+        response: ChatResponse | None = None,
+        trace_id: str = "",
+        client_id: str = "",
+    ) -> tuple[str, ...]: ...
+
+    async def load_response(
+        self, request_id: int, principal: PrincipalKey
+    ) -> ChatResponse | None: ...
 
 
 class AsyncNullQuota:
@@ -124,11 +147,30 @@ class AsyncNullUsage:
 class AsyncNullIdempotency:
     """The no-database idempotency guard: every key is accepted once."""
 
-    async def claim(self, principal: PrincipalKey, key: str, fingerprint: str) -> int:
-        return 0
+    async def claim(self, principal: PrincipalKey, key: str, fingerprint: str) -> IdempotencyClaim:
+        return IdempotencyClaim()
 
     async def complete(self, claim_id: int, request_id: int) -> None:
         return None
 
     async def abandon(self, claim_id: int) -> None:
+        return None
+
+
+class AsyncNullContent:
+    """The no-database content sink: nothing is stored or replayed."""
+
+    async def store(
+        self,
+        request_id: int,
+        principal: PrincipalKey,
+        *,
+        request: ChatRequest | None = None,
+        response: ChatResponse | None = None,
+        trace_id: str = "",
+        client_id: str = "",
+    ) -> tuple[str, ...]:
+        return ()
+
+    async def load_response(self, request_id: int, principal: PrincipalKey) -> ChatResponse | None:
         return None

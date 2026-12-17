@@ -96,6 +96,8 @@ class AsyncChatService:
         deadline = Deadline.start(request.deadline_ms)
         started_at = time.monotonic()
         claim = await self._accounting.begin(request, selection, principal)
+        if claim.replay is not None:
+            return claim.replay
         call = ProviderCall(
             request=request,
             model=selection.descriptor,
@@ -178,6 +180,10 @@ class AsyncChatService:
         assembler = StreamAssembler(request, selection, trace_id)
         started_at = time.monotonic()
         claim = await self._accounting.begin(request, selection, principal)
+        if claim.replay is not None:
+            for event in StreamAssembler.replay_events(claim.replay):
+                yield event
+            return
         try:
             call = ProviderCall(
                 request=request,

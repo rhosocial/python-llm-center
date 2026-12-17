@@ -1,6 +1,6 @@
 # src/rhosocial/llm_center/services/accounting.py
 
-"""Request accounting: claim idempotency, reserve quota, record usage.
+"""Request accounting: claim idempotency, reserve quota, record usage, retain.
 
 This is the only place protocols share accounting. A caller without an
 authenticated principal (the lightweight CLI, direct service tests) gets a
@@ -14,6 +14,7 @@ import logging
 import time
 
 from pydantic import BaseModel, ConfigDict
+from rhosocial.agentplane.errors import StateConflict
 
 from ..contracts.models import (
     ChatRequest,
@@ -26,6 +27,7 @@ from ..contracts.principal import PrincipalKey
 from ..contracts.quota import QuotaPolicy, QuotaReservation
 from ..contracts.tokens import TokenEstimator
 from .ports import (
+    AsyncContentPort,
     AsyncIdempotencyPort,
     AsyncNullQuota,
     AsyncQuotaPort,
@@ -36,17 +38,22 @@ logger = logging.getLogger(__name__)
 
 
 class RequestClaim(BaseModel):
-    """What one in-flight request holds: an idempotency claim and a reservation."""
+    """What one in-flight request holds: claim, reservation and maybe a replay."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     claim_id: int | None = None
     key: str | None = None
     reservation: QuotaReservation = QuotaReservation()
+    replay: ChatResponse | None = None
 
     @property
     def active(self) -> bool:
         return self.claim_id is not None
+
+    @property
+    def replayed(self) -> bool:
+        return self.replay is not None
 
 
 class AsyncRequestAccounting:
@@ -58,11 +65,13 @@ class AsyncRequestAccounting:
         idempotency: AsyncIdempotencyPort,
         quota: AsyncQuotaPort | None = None,
         policy: QuotaPolicy | None = None,
+        content: AsyncContentPort | None = None,
     ) -> None:
         self._usage = usage
         self._idempotency = idempotency
         self._quota = quota or AsyncNullQuota()
         self._policy = policy or QuotaPolicy()
+        self._content = content
 
     @property
     def policy(self) -> QuotaPolicy:
@@ -74,16 +83,37 @@ class AsyncRequestAccounting:
         selection: ModelSelection,
         principal: PrincipalKey | None,
     ) -> RequestClaim:
-        """Claim the idempotency key, then reserve the worst-case token budget."""
+        """Claim the key, replay when possible, then reserve the token budget."""
         if principal is None:
             return RequestClaim()
         claim_id: int | None = None
         if request.idempotency_key is not None:
-            claim_id = await self._idempotency.claim(
+            found = await self._idempotency.claim(
                 principal,
                 request.idempotency_key,
                 self.fingerprint(request),
             )
+            claim_id = found.claim_id
+            if found.completed:
+                replay = await self.replay(found.request_id, principal)
+                if replay is not None:
+                    return RequestClaim(
+                        claim_id=claim_id,
+                        key=request.idempotency_key,
+                        replay=replay,
+                    )
+                raise StateConflict(
+                    "idempotency key is already completed",
+                    details={
+                        "idempotency_key": request.idempotency_key,
+                        "request_id": found.request_id,
+                    },
+                )
+            if found.in_progress:
+                raise StateConflict(
+                    "idempotency key is in progress",
+                    details={"idempotency_key": request.idempotency_key},
+                )
         if not self._policy.enabled:
             return RequestClaim(claim_id=claim_id, key=request.idempotency_key)
         tokens = TokenEstimator.estimate_input(request) + request.max_output_tokens
@@ -103,6 +133,16 @@ class AsyncRequestAccounting:
             reservation=reservation,
         )
 
+    async def replay(
+        self,
+        request_id: int | None,
+        principal: PrincipalKey,
+    ) -> ChatResponse | None:
+        """The stored response for a completed key, when retention allows it."""
+        if self._content is None or request_id is None:
+            return None
+        return await self._content.load_response(request_id, principal)
+
     async def settle(
         self,
         claim: RequestClaim,
@@ -113,10 +153,12 @@ class AsyncRequestAccounting:
         *,
         started_at: float,
     ) -> int | None:
-        """Settle real usage, record the request and complete the claim.
+        """Settle usage, retain content, then complete the claim.
 
         A storage failure here is not swallowed: the request is accounted or
-        the caller sees ``service_unavailable`` (fail-closed).
+        the caller sees ``service_unavailable`` (fail-closed). Content retention
+        is auxiliary and is the one exception -- its failure is logged so a
+        served response is not lost, and the key simply stays non-replayable.
         """
         if claim.reservation.active:
             await self._quota.settle(claim.reservation, response.usage, response.cost)
@@ -134,9 +176,33 @@ class AsyncRequestAccounting:
                 latency_ms=self.latency_ms(started_at),
                 trace_id=response.trace_id,
             )
+            await self.retain(request_id, request, principal, response=response)
         if claim.claim_id is not None:
             await self._idempotency.complete(claim.claim_id, request_id or 0)
         return request_id
+
+    async def retain(
+        self,
+        request_id: int | None,
+        request: ChatRequest,
+        principal: PrincipalKey,
+        *,
+        response: ChatResponse | None = None,
+    ) -> None:
+        """Store kept content; failure is logged, never raised."""
+        if self._content is None or request_id is None:
+            return
+        try:
+            await self._content.store(
+                request_id,
+                principal,
+                request=request,
+                response=response,
+                trace_id=response.trace_id if response is not None else "",
+                client_id=principal.client_id,
+            )
+        except Exception:  # noqa: BLE001 - retention is auxiliary
+            logger.warning("failed to retain content for request %s", request_id, exc_info=True)
 
     async def release(self, claim: RequestClaim) -> None:
         """Give back an unfinished request: best effort, never masking its error.
@@ -180,7 +246,7 @@ class AsyncRequestAccounting:
             if claim.reservation.active:
                 await self._quota.settle(claim.reservation, usage, cost)
             if principal is not None:
-                await self._usage.record_request(
+                request_id = await self._usage.record_request(
                     request,
                     selection,
                     principal,
@@ -191,6 +257,7 @@ class AsyncRequestAccounting:
                     cost=cost,
                     latency_ms=self.latency_ms(started_at),
                 )
+                await self.retain(request_id, request, principal)
             await self.abandon(claim.claim_id)
         except Exception:  # noqa: BLE001 - never mask the stream error
             logger.warning(

@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import json
+
 from ..contracts.cost import CostCalculator
 from ..contracts.errors import Cancelled, ContentFiltered, UpstreamUnavailable
 from ..contracts.models import (
@@ -64,6 +66,38 @@ class StreamAssembler:
     @property
     def has_started(self) -> bool:
         return self._started
+
+    @classmethod
+    def replay_events(cls, response: ChatResponse) -> list[StreamEvent]:
+        """Re-emit the normalized event sequence of a stored response.
+
+        Replay is deterministic protocol output, not a second provider call:
+        no new request row, no new ledger entry, no billing.
+        """
+        events: list[StreamEvent] = [
+            ResponseStartedEvent(binding=response.binding, trace_id=response.trace_id)
+        ]
+        text = "".join(part.text for part in response.message.content)
+        if text:
+            events.append(TextDeltaEvent(delta=text))
+        for call in response.message.tool_calls:
+            events.append(ToolCallStartedEvent(id=call.id, name=call.name))
+            events.append(
+                ToolCallArgumentsDeltaEvent(
+                    id=call.id,
+                    delta=json.dumps(call.arguments, ensure_ascii=False),
+                )
+            )
+            events.append(
+                ToolCallFinishedEvent(
+                    id=call.id,
+                    name=call.name,
+                    arguments=call.arguments,
+                )
+            )
+        events.append(UsageEvent(usage=response.usage))
+        events.append(ResponseCompletedEvent(response=response))
+        return events
 
     @property
     def response(self) -> ChatResponse | None:

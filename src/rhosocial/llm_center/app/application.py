@@ -45,6 +45,7 @@ from ..contracts.admin import (
     UsageSummary,
 )
 from ..contracts.catalog import ModelCatalog
+from ..contracts.content import ContentReadInput, ContentView
 from ..contracts.errors import InvalidRequest, UpstreamUnavailable
 from ..contracts.models import (
     ChatRequest,
@@ -58,6 +59,7 @@ from ..providers.base import AsyncChatProvider
 from ..providers.openai.async_ import AsyncOpenAICompatibleProvider
 from ..services.accounting import AsyncRequestAccounting
 from ..services.async_ import AsyncChatService
+from ..storage.content import AsyncContentRepository, ContentCipher, EnvContentKeyProvider
 from ..storage.module import LlmStorageModule
 from ..storage.repositories import (
     AsyncCatalogRepository,
@@ -69,6 +71,7 @@ from .actions import (
     ChatCompleteAction,
     ListModelsAction,
     ListModelsInput,
+    ReadContentAction,
     UpsertModelAction,
     UpsertPriceAction,
     UpsertProviderAccountAction,
@@ -90,6 +93,7 @@ class LlmCenterApp:
         service: AsyncChatService,
         resolver: Any,
         application: AsyncApplication,
+        content: AsyncContentRepository | None = None,
     ) -> None:
         self._config = config
         self._catalog = catalog
@@ -97,6 +101,7 @@ class LlmCenterApp:
         self._service = service
         self._resolver = resolver
         self._application = application
+        self._content = content
         self._manifest = LlmCenterManifest.build(config)
 
     @property
@@ -122,6 +127,10 @@ class LlmCenterApp:
     @property
     def application(self) -> AsyncApplication:
         return self._application
+
+    @property
+    def content(self) -> AsyncContentRepository | None:
+        return self._content
 
     @property
     def manifest(self) -> Any:
@@ -161,6 +170,19 @@ class LlmCenterApp:
             if provider is not None
             else AsyncOpenAICompatibleProvider(settings.openai_settings())
         )
+        content: AsyncContentRepository | None = None
+        content_policy = settings.content_policy()
+        if storage is not None and content_policy.enabled:
+            content = AsyncContentRepository(
+                storage,
+                ContentCipher(
+                    EnvContentKeyProvider.from_spec(
+                        settings.content_keys.get_secret_value(),
+                        settings.content_active_key,
+                    )
+                ),
+                content_policy,
+            )
         accounting: AsyncRequestAccounting | None = None
         if storage is not None:
             accounting = AsyncRequestAccounting(
@@ -168,6 +190,7 @@ class LlmCenterApp:
                 AsyncIdempotencyRepository(storage),
                 quota=AsyncQuotaRepository(storage),
                 policy=settings.quota_policy(),
+                content=content,
             )
         service = AsyncChatService(models, chat_provider, accounting)
         principal_resolver = resolver if resolver is not None else cls.default_resolver(settings)
@@ -179,6 +202,7 @@ class LlmCenterApp:
         upsert_model = UpsertModelAction(catalog=catalog_repository)
         upsert_price = UpsertPriceAction(catalog=catalog_repository)
         usage_summary = UsageSummaryAction(usage=usage_repository)
+        read_content = ReadContentAction(content)
         application = AsyncApplication(
             title=settings.name,
             settings=None,
@@ -190,6 +214,7 @@ class LlmCenterApp:
                 AsyncMountedAction(spec=cls.model_spec(upsert_model), surface="api"),
                 AsyncMountedAction(spec=cls.price_spec(upsert_price), surface="api"),
                 AsyncMountedAction(spec=cls.usage_spec(usage_summary), surface="api"),
+                AsyncMountedAction(spec=cls.content_spec(read_content), surface="api"),
             ),
             surfaces={
                 "api": arest_surface(
@@ -206,6 +231,7 @@ class LlmCenterApp:
             service=service,
             resolver=principal_resolver,
             application=application,
+            content=content,
         )
 
     @classmethod
@@ -304,6 +330,21 @@ class LlmCenterApp:
                 description="Aggregate requests, tokens and cost for a principal or time window.",
                 read_only_hint=True,
             ),
+        )
+
+    @classmethod
+    def content_spec(cls, action: ReadContentAction) -> ActionSpec:
+        return ActionSpec(
+            id="content.read",
+            action=action,
+            track="async",
+            summary="Read retained request/response content for one request",
+            input=ContentReadInput,
+            output=ContentView,
+            scopes=frozenset({Scopes.CONTENT_READ}),
+            effect="read",
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(path="/v1/admin/content/{request_id}", method="GET"),
         )
 
     @classmethod

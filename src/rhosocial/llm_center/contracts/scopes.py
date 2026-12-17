@@ -14,5 +14,15 @@ class Scopes:
     PROVIDERS_ADMIN = "llm.providers:admin"
     MODELS_ADMIN = "llm.models:admin"
     USAGE_READ = "llm.usage:read"
+    CONTENT_READ = "llm.content:read"
+    CONTENT_ADMIN = "llm.content:admin"
 
-    ALL = (CHAT_INVOKE, MODELS_READ, PROVIDERS_ADMIN, MODELS_ADMIN, USAGE_READ)
+    ALL = (
+        CHAT_INVOKE,
+        MODELS_READ,
+        PROVIDERS_ADMIN,
+        MODELS_ADMIN,
+        USAGE_READ,
+        CONTENT_READ,
+        CONTENT_ADMIN,
+    )

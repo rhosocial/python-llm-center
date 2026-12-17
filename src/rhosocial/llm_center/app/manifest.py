@@ -77,6 +77,14 @@ class LlmCenterManifest:
                     name=Scopes.USAGE_READ,
                     label={"en": "Read usage and cost summaries"},
                 ),
+                PermissionDescriptor(
+                    name=Scopes.CONTENT_READ,
+                    label={"en": "Read own retained content"},
+                ),
+                PermissionDescriptor(
+                    name=Scopes.CONTENT_ADMIN,
+                    label={"en": "Read any principal's retained content"},
+                ),
             ),
             capabilities={
                 "surfaces": ["rest", "mcp", "cli"],
@@ -84,6 +92,10 @@ class LlmCenterManifest:
                 "quota": {
                     "window_kind": config.quota_window_kind,
                     "enforced": config.quota_policy().enabled,
+                },
+                "content_retention": {
+                    "mode": config.content_retention,
+                    "replay": config.content_policy().enabled,
                 },
                 "chat": {
                     "content_parts": ["text"],

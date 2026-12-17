@@ -73,6 +73,24 @@ cli/        (standalone lightweight CLI; sync track only)
 - The storage seam is async-only (async dispatch + async pool; the CLI has no DB). Do not
   add a sync twin for symmetry.
 
+## Content retention (governed, off by default)
+
+- `LLM_CENTER_CONTENT_RETENTION=off` by default; `response` keeps only what replay needs,
+  `both` keeps request and response. `LLM_CENTER_CONTENT_KEYS` is a `version:base64key`
+  keyring (`SecretStr`), `LLM_CENTER_CONTENT_ACTIVE_KEY` selects the write version.
+- Payloads are redacted (optional regexes) before AES-256-GCM encryption; AAD binds
+  `(request_id, kind, issuer, subject)`. `llm_content_records` stores nonce, ciphertext,
+  hash, size, `key_version`, principal key/client and TTL; key material never enters the DB.
+- Reads are principal-scoped; `llm.content:admin` crosses principals. `llm_content_audit`
+  records read/purge outcomes (never content), and content reads go through REST only.
+- Replay: a completed idempotency key returns the stored response when content exists and
+  is unexpired; otherwise `conflict`. Storage/decryption failure is `service_unavailable`,
+  never re-execution. Replay writes no request row and no ledger entry.
+- Retention write failure is logged and does not fail a served response; the claim is
+  completed without replayable content.
+- Keyring: `EnvContentKeyProvider` today, `KmsContentKeyProvider` (eager fetch through a
+  `ContentKeyClient`) for real KMS adapters. Rotation adds a version; old versions decrypt.
+
 ## Invariants
 
 - Core contract fields are either implemented or explicitly rejected; never silently

@@ -24,6 +24,16 @@ class PrincipalKey(BaseModel):
     issuer: str = Field(min_length=1, max_length=200)
     subject: str = Field(min_length=1, max_length=200)
     principal_type: PrincipalType = "user"
+    #: OAuth client that presented the credential; audit metadata, never access.
+    client_id: str = Field(default="", max_length=200)
+
+    def same_identity(self, other: PrincipalKey) -> bool:
+        """Whether two keys name the same principal (client id is metadata)."""
+        return (
+            self.issuer == other.issuer
+            and self.subject == other.subject
+            and self.principal_type == other.principal_type
+        )
 
     @classmethod
     def from_identity(cls, identity: Any) -> PrincipalKey:
@@ -47,4 +57,5 @@ class PrincipalKey(BaseModel):
             issuer=str(getattr(identity, "issuer", "") or claims.get("iss", "") or "unknown"),
             subject=subject,
             principal_type=principal_type,
+            client_id=str(getattr(identity, "client_id", "") or "")[:200],
         )

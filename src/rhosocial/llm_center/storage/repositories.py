@@ -14,10 +14,11 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
-from rhosocial.agentplane.errors import ServiceUnavailable, StateConflict
+from rhosocial.agentplane.errors import ServiceUnavailable
 
 from ..contracts.admin import UsageQuery, UsageSummary
 from ..contracts.errors import InvalidRequest, QuotaExceeded
+from ..contracts.idempotency import IdempotencyClaim
 from ..contracts.models import (
     ChatRequest,
     ChatResponse,
@@ -295,6 +296,7 @@ class AsyncUsageRepository(AsyncRepository):
                         principal_issuer=principal.issuer,
                         principal_subject=principal.subject,
                         principal_type=principal.principal_type,
+                        principal_client_id=principal.client_id,
                         trace_id=trace_id or (response.trace_id if response is not None else ""),
                         model_id=binding.model,
                         provider=binding.provider,
@@ -391,7 +393,7 @@ class AsyncIdempotencyRepository(AsyncRepository):
         principal: PrincipalKey,
         key: str,
         fingerprint: str,
-    ) -> int:
+    ) -> IdempotencyClaim:
         """Claim a key for this request, or refuse because it was already used.
 
         Returns the id of the claimed row. A completed or in-flight duplicate
@@ -418,19 +420,16 @@ class AsyncIdempotencyRepository(AsyncRepository):
                             record.request_id = None
                             record.expires_at = now + timedelta(seconds=self._ttl_seconds)
                             await record.save()
-                            return int(record.id or 0)
+                            return IdempotencyClaim(claim_id=record.id, state="claimed")
                         if record.request_fingerprint != fingerprint:
                             raise InvalidRequest(
                                 "idempotency key reused with a different request",
                                 details={"idempotency_key": key},
                             )
-                        raise StateConflict(
-                            f"idempotency key is already {record.state}",
-                            details={
-                                "idempotency_key": key,
-                                "state": record.state,
-                                "request_id": record.request_id,
-                            },
+                        return IdempotencyClaim(
+                            claim_id=record.id,
+                            state=record.state,
+                            request_id=record.request_id,
                         )
                     record = AsyncIdempotencyRecord(
                         principal_issuer=principal.issuer,
@@ -442,8 +441,8 @@ class AsyncIdempotencyRepository(AsyncRepository):
                         expires_at=now + timedelta(seconds=self._ttl_seconds),
                     )
                     await record.save()
-                    return int(record.id or 0)
-        except (InvalidRequest, StateConflict):
+                    return IdempotencyClaim(claim_id=record.id, state="claimed")
+        except InvalidRequest:
             raise
         except Exception as exc:  # noqa: BLE001
             raise AsyncRepository.unavailable("idempotency storage unavailable", exc) from exc

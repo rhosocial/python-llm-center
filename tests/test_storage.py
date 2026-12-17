@@ -190,32 +190,36 @@ async def test_usage_repository_records_request_and_ledger(storage: LlmStorageMo
 async def test_idempotency_claim_lifecycle(storage: LlmStorageModule) -> None:
     repository = AsyncIdempotencyRepository(storage)
     fingerprint = AsyncRequestAccounting.fingerprint(chat_request())
-    claim_id = await repository.claim(PRINCIPAL, "key-1", fingerprint)
-    assert claim_id > 0
+    claimed = await repository.claim(PRINCIPAL, "key-1", fingerprint)
+    assert claimed.claim_id is not None
+    assert claimed.state == "claimed"
 
-    with pytest.raises(StateConflict) as duplicate:
-        await repository.claim(PRINCIPAL, "key-1", fingerprint)
-    assert duplicate.value.details["state"] == "in_progress"
+    duplicate = await repository.claim(PRINCIPAL, "key-1", fingerprint)
+    assert duplicate.state == "in_progress"
+    assert duplicate.claim_id == claimed.claim_id
 
     with pytest.raises(InvalidRequest):
         await repository.claim(PRINCIPAL, "key-1", "different-fingerprint")
 
-    await repository.complete(claim_id, request_id=42)
-    with pytest.raises(StateConflict) as completed:
-        await repository.claim(PRINCIPAL, "key-1", fingerprint)
-    assert completed.value.details["state"] == "completed"
-    assert completed.value.details["request_id"] == 42
+    await repository.complete(claimed.claim_id, request_id=42)  # type: ignore[arg-type]
+    completed = await repository.claim(PRINCIPAL, "key-1", fingerprint)
+    assert completed.state == "completed"
+    assert completed.request_id == 42
 
     other_principal = PrincipalKey(issuer="https://id.example", subject="user-2")
-    assert await repository.claim(other_principal, "key-1", fingerprint) > 0
+    other = await repository.claim(other_principal, "key-1", fingerprint)
+    assert other.claim_id is not None
 
 
 async def test_idempotency_abandon_allows_retry(storage: LlmStorageModule) -> None:
     repository = AsyncIdempotencyRepository(storage)
     fingerprint = AsyncRequestAccounting.fingerprint(chat_request())
-    claim_id = await repository.claim(PRINCIPAL, "key-2", fingerprint)
-    await repository.abandon(claim_id)
-    assert await repository.claim(PRINCIPAL, "key-2", fingerprint) > 0
+    claimed = await repository.claim(PRINCIPAL, "key-2", fingerprint)
+    assert claimed.claim_id is not None
+    await repository.abandon(claimed.claim_id)
+    again = await repository.claim(PRINCIPAL, "key-2", fingerprint)
+    assert again.claim_id is not None
+    assert again.state == "claimed"
 
 
 async def test_storage_failure_is_fail_closed(tmp_path: Path) -> None:
@@ -457,9 +461,9 @@ async def test_migrator_applies_once(tmp_path: Path) -> None:
     )
     try:
         assert await module.migration_versions() == set()
-        assert await module.migrate() == (1,)
+        assert await module.migrate() == (1, 2)
         assert await module.migrate() == ()
-        assert await module.migration_versions() == {1}
+        assert await module.migration_versions() == {1, 2}
         state = await module.inspect_schema()
         assert state.missing_tables == ()
     finally:
@@ -511,7 +515,7 @@ async def test_database_cli_migrates_and_drops_sqlite(
         schema="main",
     )
     try:
-        assert await module.migration_versions() == {1}
+        assert await module.migration_versions() == {1, 2}
         assert (await module.inspect_schema()).missing_tables == ()
     finally:
         await module.close()
