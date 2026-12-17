@@ -42,10 +42,14 @@ from ..contracts.models import (
     ModelCatalogResponse,
     StreamEvent,
 )
+from ..contracts.principal import PrincipalKey
 from ..contracts.scopes import Scopes
 from ..providers.base import AsyncChatProvider
 from ..providers.openai.async_ import AsyncOpenAICompatibleProvider
+from ..services.accounting import AsyncRequestAccounting
 from ..services.async_ import AsyncChatService
+from ..storage.module import LlmStorageModule
+from ..storage.repositories import AsyncIdempotencyRepository, AsyncUsageRepository
 from .actions import ChatCompleteAction, ListModelsAction, ListModelsInput
 from .config import LlmCenterConfig
 from .manifest import LlmCenterManifest
@@ -120,8 +124,13 @@ class LlmCenterApp:
         catalog: ModelCatalog | None = None,
         provider: AsyncChatProvider | None = None,
         resolver: Any = None,
+        storage: LlmStorageModule | None = None,
     ) -> LlmCenterApp:
-        """Assemble the application. Sync callers supply their own async provider for tests."""
+        """Assemble the application. Sync callers supply their own async provider for tests.
+
+        ``storage`` is optional: without it the center serves requests with no
+        persistence, exactly like the standalone CLI.
+        """
         settings = config or LlmCenterConfig.from_env()
         models = catalog or settings.catalog()
         chat_provider: AsyncChatProvider = (
@@ -129,7 +138,13 @@ class LlmCenterApp:
             if provider is not None
             else AsyncOpenAICompatibleProvider(settings.openai_settings())
         )
-        service = AsyncChatService(models, chat_provider)
+        accounting: AsyncRequestAccounting | None = None
+        if storage is not None:
+            accounting = AsyncRequestAccounting(
+                AsyncUsageRepository(storage),
+                AsyncIdempotencyRepository(storage),
+            )
+        service = AsyncChatService(models, chat_provider, accounting)
         principal_resolver = resolver if resolver is not None else cls.default_resolver(settings)
         list_models = ListModelsAction(service)
         chat_complete = ChatCompleteAction(service)
@@ -259,7 +274,7 @@ class LlmCenterApp:
     async def chat_stream(self, request: Request) -> Response:
         """Custom SSE route reusing the same resolver, scope, contract and service."""
         try:
-            await self.authenticate_stream(request)
+            principal = await self.authenticate_stream(request)
             raw_body = await request.body()
             try:
                 raw = json.loads(raw_body) if raw_body else None
@@ -271,6 +286,7 @@ class LlmCenterApp:
             events = await self._service.stream(
                 chat_request,
                 trace_id=request.headers.get("x-request-id", ""),
+                principal=PrincipalKey.from_identity(principal),
             )
             try:
                 first = await anext(events)

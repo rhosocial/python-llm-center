@@ -1,0 +1,212 @@
+# src/rhosocial/llm_center/storage/records.py
+
+"""Persistent operational state: accounts, catalog, requests, usage, idempotency.
+
+Only the async twins are declared. The storage seam is async-only because it is
+consumed exclusively by the async agentplane dispatch and the async PostgreSQL
+pool; the lightweight CLI has no database at all, so a sync twin would be dead
+code. This asymmetry is deliberate and documented in ``AGENTS.md``.
+
+Rows never carry prompt or response content: request metadata, token counts,
+costs and hashed idempotency fingerprints only. Provider secrets are not
+stored here either -- only the key reference, fingerprint and version a
+deployment keeps in its secret store.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Annotated, Any, ClassVar
+
+from rhosocial.activerecord.backend.expression.types import (
+    DateTimeType,
+    DecimalType,
+    JsonType,
+    VarCharType,
+)
+from rhosocial.activerecord.base import (
+    FieldProxy,
+    IdentityAttribute,
+    UseColumnAttributes,
+    UseSqlType,
+)
+from rhosocial.activerecord.field import DefaultTimestampMixin, UtcTimestampMixin
+from rhosocial.activerecord.model import AsyncActiveRecord
+
+#: Money columns: exact decimal, never float.
+MONEY = DecimalType(precision=18, scale=6)
+
+
+class _PrincipalFields:
+    """Opaque principal key shared by every row that is scoped to a caller.
+
+    ``user`` principals are keyed by ``(issuer, subject)``; ``service``
+    principals by ``(issuer, client_id)`` stored in ``subject``. No tenant
+    column exists: the platform premise is single-tenant.
+    """
+
+    principal_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    principal_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    principal_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"
+
+
+class AsyncProviderAccountRecord(UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord):
+    """One provider account: endpoint plus a *reference* to its secret.
+
+    The API key itself lives in the deployment's KMS/secret store. This row
+    keeps only the reference, a fingerprint for rotation checks and a version.
+    """
+
+    __table_name__ = "llm_provider_accounts"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    provider: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    base_url: Annotated[str, UseSqlType(VarCharType(length=500))] = ""
+    key_reference: Annotated[str, UseSqlType(VarCharType(length=500))] = ""
+    key_fingerprint: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    key_version: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    region: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    is_active: bool = True
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncModelVersionRecord(UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord):
+    """One catalog model version with its capability snapshot and price version."""
+
+    __table_name__ = "llm_model_versions"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    model_id: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    provider: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    upstream_model: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    revision: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    display_name: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    capabilities: Annotated[dict[str, Any], UseSqlType(JsonType())] = {}
+    price_version: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    is_active: bool = True
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncPriceVersionRecord(UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord):
+    """One immutable price version; rows are captured, never rewritten in place."""
+
+    __table_name__ = "llm_price_versions"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    version: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    currency: Annotated[str, UseSqlType(VarCharType(length=3))] = "USD"
+    input_per_million: Annotated[Decimal, UseSqlType(MONEY)] = Decimal("0")
+    output_per_million: Annotated[Decimal, UseSqlType(MONEY)] = Decimal("0")
+    cached_input_per_million: Annotated[Decimal | None, UseSqlType(MONEY)] = None
+    effective_from: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncRequestRecord(_PrincipalFields, UtcTimestampMixin, AsyncActiveRecord):
+    """Metadata of one served request: binding, usage, cost, outcome. No content."""
+
+    __table_name__ = "llm_requests"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    trace_id: Annotated[str, UseSqlType(VarCharType(length=128))] = ""
+    model_id: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    provider: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    upstream_model: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    revision: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    price_version: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    finish_reason: Annotated[str, UseSqlType(VarCharType(length=32))] = ""
+    status: Annotated[str, UseSqlType(VarCharType(length=16))] = "succeeded"
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+    usage_source: Annotated[str, UseSqlType(VarCharType(length=16))] = "estimated"
+    cost_amount: Annotated[Decimal, UseSqlType(MONEY)] = Decimal("0")
+    cost_currency: Annotated[str, UseSqlType(VarCharType(length=3))] = "USD"
+    latency_ms: int = 0
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncUsageLedgerRecord(_PrincipalFields, UtcTimestampMixin, AsyncActiveRecord):
+    """Append-only accounting entries tied to a request and its idempotency key."""
+
+    __table_name__ = "llm_usage_ledger"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    request_id: int | None = None
+    entry_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "usage"
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_amount: Annotated[Decimal, UseSqlType(MONEY)] = Decimal("0")
+    cost_currency: Annotated[str, UseSqlType(VarCharType(length=3))] = "USD"
+    price_version: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    idempotency_key: Annotated[str | None, UseSqlType(VarCharType(length=256))] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncIdempotencyRecord(_PrincipalFields, UtcTimestampMixin, AsyncActiveRecord):
+    """One idempotency key per principal, guarding against double execution."""
+
+    __table_name__ = "llm_idempotency_keys"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    idempotency_key: Annotated[str, UseSqlType(VarCharType(length=256))] = ""
+    request_fingerprint: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    state: Annotated[str, UseSqlType(VarCharType(length=16))] = "in_progress"
+    request_id: int | None = None
+    expires_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__

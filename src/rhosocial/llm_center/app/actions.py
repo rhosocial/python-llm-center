@@ -9,6 +9,7 @@ from rhosocial.agentplane.context import ActionContext
 
 from ..contracts.inputs import ContractInput
 from ..contracts.models import ChatRequest, ChatResponse, ModelCatalogResponse
+from ..contracts.principal import PrincipalKey
 from ..services.async_ import AsyncChatService
 
 
@@ -34,6 +35,10 @@ class ChatCompleteAction(AsyncAction):
         self._service = service
 
     async def run(self, ctx: ActionContext) -> ChatResponse:
-        ctx.require_identity()
+        identity = ctx.require_identity()
         request = ChatRequest.coerce(ctx.input)
-        return await self._service.complete(request, trace_id=ctx.trace_id)
+        return await self._service.complete(
+            request,
+            trace_id=ctx.trace_id,
+            principal=PrincipalKey.from_identity(identity),
+        )

@@ -32,6 +32,7 @@ from rhosocial.llm_center.contracts import (
     ModelPrice,
     NamedToolChoice,
     NotEntitled,
+    PrincipalKey,
     QuotaExceeded,
     TextPart,
     TokenEstimator,
@@ -322,3 +323,29 @@ def test_deadline_expiry() -> None:
         deadline.remaining_for_provider()
     with pytest.raises(ValueError):
         Deadline(0)
+
+
+def test_principal_key_from_identity() -> None:
+    from rhosocial.agentplane.security.base import Principal
+
+    user = Principal(
+        "user-1",
+        frozenset(),
+        issuer="https://id.example",
+        claims={"iss": "https://id.example"},
+    )
+    key = PrincipalKey.from_identity(user)
+    assert key.issuer == "https://id.example"
+    assert key.subject == "user-1"
+    assert key.principal_type == "user"
+
+    service = Principal(
+        "service-account-1",
+        frozenset(),
+        issuer="https://id.example",
+        client_id="billing-client",
+        claims={"principal_type": "service"},
+    )
+    service_key = PrincipalKey.from_identity(service)
+    assert service_key.principal_type == "service"
+    assert service_key.subject == "billing-client"

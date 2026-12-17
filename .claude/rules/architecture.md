@@ -43,16 +43,25 @@ cli/        (standalone lightweight CLI; sync track only)
   user `(issuer, subject)`, service `(issuer, client_id)`; types `user | service`.
 - No cross-project imports of internal modules; no shared table writes.
 
-## Storage roadmap (not in first slice)
+## Storage (`storage/`)
 
-- PostgreSQL, independent schema `llm`.
-- Provider secrets stay in KMS/secret store; DB holds only references, fingerprints, key
-  versions. Request/response content is not persisted by default.
-- Data-plane tables: provider accounts, models/versions, price versions (effective windows),
-  route policies, quota limits/windows, usage ledger, request metadata (no content),
-  idempotency keys; control-plane tests must not need the data plane and vice versa.
-- Quota exceeded → 429 + `Retry-After`; cannot reserve quota (DB down) → 503 fail-closed.
-- Never store plaintext credentials in config dumps, logs, catalog or manifest.
+- PostgreSQL, independent schema `llm`; the deployment pins `search_path=llm,public`.
+  Local tests run the same records on in-process SQLite through `AsyncSQLiteBackend`.
+- `LlmStorageModule` implements agentplane's `AsyncStorageModule` over an
+  `AsyncBackendPool`; `provision()`/`drop()` are deployment or test steps, never request
+  paths; `inspect_schema()` runs once at startup and feeds readiness.
+- Tables: `llm_provider_accounts` (key reference/fingerprint/version only),
+  `llm_model_versions`, `llm_price_versions`, `llm_requests`, `llm_usage_ledger`,
+  `llm_idempotency_keys`. Never store plaintext credentials, prompt/response content or
+  user profile data.
+- Repositories own one unit of work: pooled connection, transaction for multi-row writes,
+  dialect-aware `FOR UPDATE`. Backend failures map to `service_unavailable` (fail-closed);
+  domain errors keep `invalid_request` / `conflict`.
+- Idempotency is one key per principal with a TTL: duplicates are `conflict` (409),
+  payload reuse `invalid_request` (422), expired claims recycled; the stored request id is
+  the replay marker because responses are not stored.
+- The storage seam is async-only (async dispatch + async pool; the CLI has no DB). Do not
+  add a sync twin for symmetry.
 
 ## Invariants
 

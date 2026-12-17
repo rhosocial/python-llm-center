@@ -24,6 +24,13 @@
   - `tests/test_lightweight_cli.py`: single prompt human/JSON/stream/NDJSON, interactive
     multi-turn history and commands, exit-code mapping, bad env, secret non-disclosure,
     settings from named env var and CLI overrides.
+  - `tests/test_storage.py`: provisioning/inspection/ping on a real in-process SQLite DB,
+    catalog upserts and immutable price versions, provider key reference only, usage
+    request + ledger rows, idempotency lifecycle (duplicate, payload reuse, completion,
+    abandonment), fail-closed `service_unavailable` on a missing schema, and service
+    accounting for complete, successful stream and partial failed stream.
+- Storage tests use the real repositories against SQLite; PostgreSQL is the deployment
+  backend and is not required locally. Keep each run bounded and never call remote DBs.
 - Do not duplicate business-core assertions in protocol tests beyond what is needed to
   verify the adapter mapping.
 - When adding a new protocol surface, core services must not change; otherwise the layering

@@ -1,0 +1,331 @@
+# tests/test_storage.py
+
+"""Operational-state storage tests over an in-process SQLite database."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
+from rhosocial.activerecord.backend.impl.sqlite.config import SQLiteConnectionConfig
+from rhosocial.agentplane.errors import ServiceUnavailable, StateConflict
+
+from rhosocial.llm_center.app.config import LlmCenterConfig
+from rhosocial.llm_center.contracts.cost import CostCalculator
+from rhosocial.llm_center.contracts.errors import InvalidRequest
+from rhosocial.llm_center.contracts.models import (
+    AssistantMessage,
+    ChatRequest,
+    ChatResponse,
+    ModelPrice,
+    ModelSelection,
+    TextPart,
+    Usage,
+)
+from rhosocial.llm_center.contracts.principal import PrincipalKey
+from rhosocial.llm_center.providers.base import (
+    ProviderFinished,
+    ProviderReply,
+    ProviderTextDelta,
+)
+from rhosocial.llm_center.services.accounting import AsyncRequestAccounting
+from rhosocial.llm_center.services.async_ import AsyncChatService
+from rhosocial.llm_center.storage import (
+    AsyncCatalogRepository,
+    AsyncIdempotencyRecord,
+    AsyncIdempotencyRepository,
+    AsyncRequestRecord,
+    AsyncUsageLedgerRecord,
+    AsyncUsageRepository,
+    LlmStorageModule,
+)
+
+CONFIG = LlmCenterConfig.from_env(
+    {
+        "LLM_CENTER_INPUT_PRICE_PER_MILLION": "1",
+        "LLM_CENTER_OUTPUT_PRICE_PER_MILLION": "2",
+    }
+)
+PRINCIPAL = PrincipalKey(issuer="https://id.example", subject="user-1")
+
+
+@pytest.fixture
+async def storage(tmp_path: Path) -> AsyncIterator[LlmStorageModule]:
+    database = tmp_path / "llm.db"
+    module = await LlmStorageModule.create(
+        lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(database))),
+        schema=None,
+    )
+    try:
+        await module.provision()
+        yield module
+    finally:
+        await module.close()
+
+
+def chat_request(**overrides: object) -> ChatRequest:
+    data: dict[str, object] = {
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
+    }
+    data.update(overrides)
+    return ChatRequest.from_protocol_data(data)
+
+
+def response_for(request: ChatRequest) -> tuple[ModelSelection, ChatResponse]:
+    selection = CONFIG.catalog().select(request)
+    usage = Usage(input_tokens=3, output_tokens=2, source="provider")
+    response = ChatResponse(
+        message=AssistantMessage(content=(TextPart(text="hello"),)),
+        finish_reason="stop",
+        usage=usage,
+        cost=CostCalculator.compute(usage, selection.descriptor.price),
+        binding=selection.binding,
+    )
+    return selection, response
+
+
+async def test_provision_inspect_and_ping(storage: LlmStorageModule) -> None:
+    state = await storage.inspect_schema()
+    assert state.missing_tables == ()
+    assert state.not_applicable is False
+    assert storage.schema_state() == state
+    assert await storage.ping() is True
+
+
+async def test_catalog_upsert_and_listing(storage: LlmStorageModule) -> None:
+    repository = AsyncCatalogRepository(storage)
+    descriptor = CONFIG.model_descriptor()
+    first_price = await repository.save_price(descriptor.price)
+    assert first_price > 0
+    assert await repository.save_price(descriptor.price) == first_price
+    first_model = await repository.save_model(descriptor)
+    assert await repository.save_model(descriptor) == first_model
+
+    listed = await repository.list_models()
+    assert [model.id for model in listed.models] == ["default"]
+    model = listed.models[0]
+    assert model.revision == "1"
+    assert model.capabilities.tool_calling is True
+    assert model.price.version == "v1"
+    assert model.price.input_per_million == Decimal("1")
+
+    assert (await repository.price_for("v1")) is not None
+    assert (await repository.price_for("missing")) is None
+
+    conflicting = ModelPrice(
+        version="v1",
+        currency="USD",
+        input_per_million=Decimal("9"),
+        output_per_million=Decimal("2"),
+    )
+    with pytest.raises(InvalidRequest):
+        await repository.save_price(conflicting)
+
+
+async def test_provider_account_stores_only_a_reference(storage: LlmStorageModule) -> None:
+    repository = AsyncCatalogRepository(storage)
+    account_id = await repository.save_provider_account(
+        "openai-compatible",
+        "https://api.example/v1",
+        "kms://llm/openai/primary",
+        "sha256:abcd",
+        "3",
+    )
+    assert account_id > 0
+    assert (
+        await repository.save_provider_account(
+            "openai-compatible",
+            "https://api.example/v2",
+            "kms://llm/openai/primary",
+            "sha256:efgh",
+            "4",
+        )
+        == account_id
+    )
+
+
+async def test_usage_repository_records_request_and_ledger(storage: LlmStorageModule) -> None:
+    request = chat_request(idempotency_key="key-1")
+    selection, response = response_for(request)
+    repository = AsyncUsageRepository(storage)
+    request_id = await repository.record_request(
+        request,
+        selection,
+        PRINCIPAL,
+        response,
+        status="succeeded",
+        finish_reason="stop",
+        usage=response.usage,
+        cost=response.cost,
+        latency_ms=12,
+    )
+    assert request_id > 0
+    async with storage.connection():
+        requests = await AsyncRequestRecord.query().all()
+        ledger = await AsyncUsageLedgerRecord.query().all()
+    assert len(requests) == 1
+    assert requests[0].principal_subject == "user-1"
+    assert requests[0].status == "succeeded"
+    assert requests[0].input_tokens == 3
+    assert str(requests[0].cost_amount) == "0.000007"
+    assert len(ledger) == 1
+    assert ledger[0].request_id == request_id
+    assert ledger[0].idempotency_key == "key-1"
+
+
+async def test_idempotency_claim_lifecycle(storage: LlmStorageModule) -> None:
+    repository = AsyncIdempotencyRepository(storage)
+    fingerprint = AsyncRequestAccounting.fingerprint(chat_request())
+    claim_id = await repository.claim(PRINCIPAL, "key-1", fingerprint)
+    assert claim_id > 0
+
+    with pytest.raises(StateConflict) as duplicate:
+        await repository.claim(PRINCIPAL, "key-1", fingerprint)
+    assert duplicate.value.details["state"] == "in_progress"
+
+    with pytest.raises(InvalidRequest):
+        await repository.claim(PRINCIPAL, "key-1", "different-fingerprint")
+
+    await repository.complete(claim_id, request_id=42)
+    with pytest.raises(StateConflict) as completed:
+        await repository.claim(PRINCIPAL, "key-1", fingerprint)
+    assert completed.value.details["state"] == "completed"
+    assert completed.value.details["request_id"] == 42
+
+    other_principal = PrincipalKey(issuer="https://id.example", subject="user-2")
+    assert await repository.claim(other_principal, "key-1", fingerprint) > 0
+
+
+async def test_idempotency_abandon_allows_retry(storage: LlmStorageModule) -> None:
+    repository = AsyncIdempotencyRepository(storage)
+    fingerprint = AsyncRequestAccounting.fingerprint(chat_request())
+    claim_id = await repository.claim(PRINCIPAL, "key-2", fingerprint)
+    await repository.abandon(claim_id)
+    assert await repository.claim(PRINCIPAL, "key-2", fingerprint) > 0
+
+
+async def test_storage_failure_is_fail_closed(tmp_path: Path) -> None:
+    database = tmp_path / "empty.db"
+    module = await LlmStorageModule.create(
+        lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(database))),
+        schema=None,
+    )
+    try:
+        with pytest.raises(ServiceUnavailable):
+            await AsyncCatalogRepository(module).list_models()
+        with pytest.raises(ServiceUnavailable):
+            await AsyncIdempotencyRepository(module).claim(PRINCIPAL, "k", "f")
+    finally:
+        await module.close()
+
+
+class FakeProvider:
+    """A provider that streams scripted deltas and can fail after output."""
+
+    def __init__(
+        self,
+        deltas: tuple[object, ...] = (),
+        error: Exception | None = None,
+    ) -> None:
+        self.deltas = deltas
+        self.error = error
+        self.calls = 0
+
+    async def complete(self, call: object) -> object:
+        self.calls += 1
+        return ProviderReply(
+            message=AssistantMessage(content=(TextPart(text="hello"),)),
+            finish_reason="stop",
+            usage=Usage(input_tokens=3, output_tokens=2, source="provider"),
+        )
+
+    async def stream(self, call: object):
+        self.calls += 1
+        for delta in self.deltas:
+            yield delta
+        if self.error is not None:
+            raise self.error
+
+
+async def test_service_accounting_records_usage_and_idempotency(
+    storage: LlmStorageModule,
+) -> None:
+    accounting = AsyncRequestAccounting(
+        AsyncUsageRepository(storage), AsyncIdempotencyRepository(storage)
+    )
+    provider = FakeProvider()
+    service = AsyncChatService(CONFIG.catalog(), provider, accounting)
+    request = chat_request(idempotency_key="key-1")
+
+    response = await service.complete(request, principal=PRINCIPAL)
+    assert str(response.cost.amount) == "0.000007"
+    with pytest.raises(StateConflict):
+        await service.complete(request, principal=PRINCIPAL)
+    assert provider.calls == 1
+
+    async with storage.connection():
+        requests = await AsyncRequestRecord.query().all()
+        ledger = await AsyncUsageLedgerRecord.query().all()
+        claim = await AsyncIdempotencyRecord.query().one()
+    assert len(requests) == 1
+    assert requests[0].status == "succeeded"
+    assert requests[0].trace_id == ""
+    assert len(ledger) == 1
+    assert ledger[0].idempotency_key == "key-1"
+    assert claim is not None
+    assert claim.state == "completed"
+    assert claim.request_id == requests[0].id
+
+
+async def test_service_accounting_stream_success(storage: LlmStorageModule) -> None:
+    accounting = AsyncRequestAccounting(
+        AsyncUsageRepository(storage), AsyncIdempotencyRepository(storage)
+    )
+    provider = FakeProvider(
+        deltas=(
+            ProviderTextDelta(text="he"),
+            ProviderTextDelta(text="llo"),
+            ProviderFinished(
+                finish_reason="stop",
+                usage=Usage(input_tokens=3, output_tokens=2, source="provider"),
+            ),
+        )
+    )
+    service = AsyncChatService(CONFIG.catalog(), provider, accounting)
+    events = [
+        event
+        async for event in await service.stream(chat_request(stream=True), principal=PRINCIPAL)
+    ]
+    assert events[-1].type == "response_completed"
+    async with storage.connection():
+        requests = await AsyncRequestRecord.query().all()
+    assert len(requests) == 1
+    assert requests[0].output_tokens == 2
+
+
+async def test_service_accounting_records_partial_stream_failure(
+    storage: LlmStorageModule,
+) -> None:
+    from rhosocial.llm_center.contracts.errors import UpstreamUnavailable
+
+    accounting = AsyncRequestAccounting(
+        AsyncUsageRepository(storage), AsyncIdempotencyRepository(storage)
+    )
+    provider = FakeProvider(
+        deltas=(ProviderTextDelta(text="partial output"),),
+        error=UpstreamUnavailable("down"),
+    )
+    service = AsyncChatService(CONFIG.catalog(), provider, accounting)
+    events = [
+        event
+        async for event in await service.stream(chat_request(stream=True), principal=PRINCIPAL)
+    ]
+    assert events[-1].type == "error"
+    async with storage.connection():
+        requests = await AsyncRequestRecord.query().all()
+    assert len(requests) == 1
+    assert requests[0].status == "failed"
+    assert requests[0].usage_source == "estimated"

@@ -27,3 +27,6 @@
   `ruff format` (it fights black's 100-column formatting).
 - Test code follows the same lint/format rules (ruff checks `src` and `tests`). Avoid
   `type: ignore`; prefer real typing in tests as well.
+- Storage seam exception: `storage/` is deliberately async-only (async dispatch and
+  async PostgreSQL pool; the CLI has no DB). Any new asymmetry must be written in the
+  class docstring and in `AGENTS.md`, never left implicit.

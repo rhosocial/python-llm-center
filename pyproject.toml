@@ -29,12 +29,20 @@ dependencies = [
     "pydantic>=2.7",
     "httpx>=0.27",
     "fastapi>=0.115",
+    # Operational state lives in the organization's ActiveRecord; the core
+    # package ships the SQLite backend used by tests.
+    "rhosocial-activerecord>=1.0.0.dev30",
     # Local agentplane is always installed explicitly in development; this
     # declaration gives the minimum contract this application is written for.
     "rhosocial-agentplane[mcp,pydantic]>=1.0.0.dev1",
 ]
 
 [project.optional-dependencies]
+# PostgreSQL backend for production deployments (installed from a local path
+# in development, like every sibling project).
+postgres = [
+    "rhosocial-activerecord-postgres>=1.0.0.dev17",
+]
 server = [
     "uvicorn>=0.31",
 ]
@@ -42,6 +50,8 @@ dev = [
     "pytest",
     "pytest-asyncio",
     "pytest-cov",
+    # Async SQLite backend used by the storage tests.
+    "aiosqlite",
     "ruff",
     "black",
     "isort",
@@ -92,12 +102,23 @@ disallow_untyped_defs = true
 disallow_incomplete_defs = true
 check_untyped_defs = true
 no_implicit_optional = true
+# ActiveRecord models subclass dynamically assembled base classes; the seam is
+# typed by its own modules, the MRO is not.
+disallow_subclassing_any = false
 warn_redundant_casts = true
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
 module = ["mcp.*", "rhosocial.agentplane.*"]
 ignore_missing_imports = true
+
+# ActiveRecord's models are assembled by metaclasses and mixins; following its
+# internals into strict mode reports its MRO details, not our mistakes. Our own
+# modules stay strictly checked.
+[[tool.mypy.overrides]]
+module = ["rhosocial.activerecord.*"]
+follow_imports = "skip"
+
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

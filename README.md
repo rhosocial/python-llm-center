@@ -10,10 +10,10 @@ and **not** part of `agentplane-console`.
 
 ## Status
 
-First slice only: provider-neutral core, OpenAI-compatible provider, agentplane application
-skeleton and lightweight CLI, with **no database yet**. PostgreSQL operational state
-(independent schema `llm`), KMS secret references, quota reservation/settlement, usage
-ledger and idempotency persistence are planned for the next feature slices.
+Provider-neutral core, OpenAI-compatible provider, agentplane application skeleton,
+lightweight CLI and the first PostgreSQL operational-state slice (catalog, provider key
+references, request metadata, usage ledger, idempotency claims). Quota reservation and
+settlement, content retention and admin surfaces are planned for later feature slices.
 
 ## Layout
 
@@ -121,6 +121,45 @@ App identity: `app_id="llm"`, scopes `llm.chat:invoke` and `llm.models:read`.
   `cancelled`, `quota_exceeded`, `not_entitled`.
 - Once any output has been produced, failures are terminal (no silent retry or model
   switch). `content_filtered` is never rerouted or retried.
+
+## Operational state
+
+`storage/` is the PostgreSQL operational state behind `AsyncStorageModule`. Tables live in
+the independent schema `llm`; the deployment pins `search_path=llm,public` on the
+connection, so unqualified DDL lands in the application schema. Local tests run the same
+models on SQLite.
+
+```python
+from rhosocial.llm_center.storage import LlmStorageModule
+from rhosocial.llm_center.app.application import LlmCenterApp
+
+storage = await LlmStorageModule.create(lambda: AsyncPostgresBackend(connection_config))
+await storage.provision(create_schema=True)   # deployment step
+center = LlmCenterApp.build(storage=storage)
+```
+
+| Table | Holds |
+|---|---|
+| `llm_provider_accounts` | provider, base URL, key *reference*, fingerprint, version, region |
+| `llm_model_versions` | catalog model versions, capability snapshot, price version |
+| `llm_price_versions` | immutable captured prices (`numeric`, never float) |
+| `llm_requests` | request metadata: trace id, principal key, binding, usage, cost, latency |
+| `llm_usage_ledger` | append-only accounting entries tied to request and idempotency key |
+| `llm_idempotency_keys` | one key per principal, `in_progress` / `completed`, TTL |
+
+Guarantees and boundaries:
+
+- Provider API keys never enter the database, logs or the catalog: only the KMS/secret-store
+  reference, a fingerprint and a version.
+- Prompt and response content are never persisted; the idempotency fingerprint is a SHA-256
+  of the canonical request, not the request itself.
+- Idempotency: a duplicate completed or in-flight key is `conflict` (409), reusing a key with
+  a different request is `invalid_request` (422), an expired claim is recycled. The stored
+  request id is the replay marker; the response itself is not stored.
+- Storage failures are fail-closed: repositories raise `service_unavailable` (503) instead of
+  silently skipping accounting.
+- The storage seam is async-only (the app dispatch and PostgreSQL pool are async; the
+  lightweight CLI has no database), so it declares no sync twin.
 
 ### Configuration variables
 

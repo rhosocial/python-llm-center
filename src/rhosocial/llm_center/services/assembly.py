@@ -59,10 +59,23 @@ class StreamAssembler:
         self._tool_calls: list[ToolCall] = []
         self._finish_reason: FinishReason | None = None
         self._usage: Usage | None = None
+        self._response: ChatResponse | None = None
 
     @property
     def has_started(self) -> bool:
         return self._started
+
+    @property
+    def response(self) -> ChatResponse | None:
+        """The completed response, once :meth:`finish` has produced it."""
+        return self._response
+
+    def partial_usage(self) -> Usage:
+        """Estimate usage from what has been assembled so far (no finish yet)."""
+        text = "".join(self._text_chunks)
+        content = (TextPart(text=text),) if text else ()
+        message = AssistantMessage(content=content, tool_calls=tuple(self._tool_calls))
+        return TokenEstimator.estimate_usage(self._request, message)
 
     def started_event(self) -> ResponseStartedEvent:
         return ResponseStartedEvent(
@@ -133,6 +146,7 @@ class StreamAssembler:
             binding=self._selection.binding,
             trace_id=self._trace_id,
         )
+        self._response = response
         events.append(UsageEvent(usage=usage))
         events.append(ResponseCompletedEvent(response=response))
         return events

@@ -31,10 +31,14 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   consumes typed interfaces, never `llm` tables directly.
 - Single-tenant premise: no `tenant_id` fields, no tenant claim. Principal keys are opaque:
   users `(issuer, subject)`, services `(issuer, client_id)`; principal types `user | service`.
-- Production storage (planned, not in the first slice): PostgreSQL in independent schema
-  `llm`; provider secrets live in KMS/secret store, DB stores only references/fingerprints/
-  versions; request/response content is not persisted by default. The first slice has no DB
-  dependency at all.
+- Production storage: PostgreSQL in independent schema `llm` (`storage/`), behind
+  `AsyncStorageModule`. Provider secrets live in KMS/secret store; the DB stores only
+  references/fingerprints/versions. Request/response content is never persisted; the
+  idempotency fingerprint is a SHA-256 of the canonical request. The default deployment
+  (and the lightweight CLI) still runs with no database at all.
+- The storage seam is async-only on purpose: it is consumed only by async dispatch and
+  the async PostgreSQL pool, and the CLI has no DB. Do not add a sync twin just for
+  symmetry; document any new asymmetry in the class docstring.
 
 ## Contract rules
 
@@ -96,6 +100,21 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - Tooling lives in the project `.venv3.14`: `ruff` (lint only — never `ruff format`),
   `black`, `isort` (profile black), `mypy --strict` on `src`.
 
+## Storage discipline
+
+- Tables live in schema `llm`; a deployment pins `search_path=llm,public`. Never store
+  plaintext credentials, prompt/response content or user profile data.
+- Repositories own their unit of work: one pooled connection, a transaction when they write
+  more than one row, and `FOR UPDATE` only where the dialect supports it (PostgreSQL locks;
+  SQLite serializes differently).
+- Backend failures map to `service_unavailable` (fail-closed) instead of being swallowed.
+  Domain errors (`invalid_request`, `conflict`) keep their own codes.
+- Idempotency is one key per principal: duplicates are `conflict` (409), payload reuse is
+  `invalid_request` (422), expired claims are recycled. The stored request id is the replay
+  marker because responses are not stored.
+- Quota reservation/settlement is a later slice; do not half-implement counters inside the
+  usage repository.
+
 ## Commands
 
 ```powershell
@@ -110,8 +129,9 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 ```
 
 Local test discipline: run targeted tests only, single command must finish within 180
-seconds, never depend on real network/provider/Keycloak. Full CI-scale runs belong to remote
-CI, not local sessions.
+seconds, never depend on real network/provider/Keycloak. Storage tests run the real
+repositories on an in-process SQLite database (PostgreSQL is the deployment backend, not a
+local test requirement). Full CI-scale runs belong to remote CI, not local sessions.
 
 ## Branching and local plan notes
 

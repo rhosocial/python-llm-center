@@ -54,6 +54,7 @@ from .models import (
     UsageEvent,
     UsageSource,
 )
+from .principal import PrincipalKey, PrincipalType
 from .scopes import Scopes
 from .tokens import TokenEstimator
 
@@ -85,6 +86,8 @@ __all__ = [
     "NamedToolChoice",
     "Need",
     "NotEntitled",
+    "PrincipalKey",
+    "PrincipalType",
     "QuotaExceeded",
     "ResponseCompletedEvent",
     "ResponseStartedEvent",
