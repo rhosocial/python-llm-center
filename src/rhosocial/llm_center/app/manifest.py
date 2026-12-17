@@ -1,0 +1,85 @@
+# src/rhosocial/llm_center/app/manifest.py
+
+"""The application manifest published at ``/.well-known/agent-app.json``."""
+
+from __future__ import annotations
+
+from rhosocial.agentplane.registry import (
+    AppManifest,
+    AppVersion,
+    OwnerDescriptor,
+    PermissionDescriptor,
+)
+
+from .. import __version__
+from ..contracts.scopes import Scopes
+from .config import LlmCenterConfig
+
+
+class LlmCenterManifest:
+    """Build the center's manifest from deployment configuration."""
+
+    PATH = "/.well-known/agent-app.json"
+    NAME = "LLM Center"
+    SOURCE = "https://github.com/rhosocial/python-llm-center"
+    LICENSE = "Apache-2.0"
+    LANGUAGES = ("en", "zh-CN", "ar", "fr", "ru", "es")
+    DEFAULT_LANGUAGE = "en"
+
+    @classmethod
+    def build(cls, config: LlmCenterConfig) -> AppManifest:
+        entry_points: dict[str, str] = {}
+        health: dict[str, str] = {}
+        if config.public_base_url:
+            base = config.public_base_url
+            entry_points = {
+                "rest": f"{base}/v1",
+                "mcp": f"{base}/mcp",
+                "manifest": f"{base}{cls.PATH}",
+            }
+            health = {
+                "live": f"{base}/livez",
+                "ready": f"{base}/readyz",
+            }
+        return AppManifest(
+            app_id=Scopes.APP_ID,
+            name=config.name,
+            version=AppVersion.parse(__version__),
+            languages=cls.LANGUAGES,
+            default_language=cls.DEFAULT_LANGUAGE,
+            source=cls.SOURCE,
+            license=cls.LICENSE,
+            owner=OwnerDescriptor(name="Rho Social", contact="dev@rhosocial.org"),
+            entry_points=entry_points,
+            health=health,
+            identity={
+                "audience": config.keycloak_audience,
+                "principal_types": ["user", "service"],
+            },
+            permissions=(
+                PermissionDescriptor(
+                    name=Scopes.CHAT_INVOKE,
+                    label={"en": "Invoke chat completions"},
+                ),
+                PermissionDescriptor(
+                    name=Scopes.MODELS_READ,
+                    label={"en": "Read the model catalog"},
+                ),
+            ),
+            capabilities={
+                "surfaces": ["rest", "mcp", "cli"],
+                "streaming": {"rest": "sse"},
+                "chat": {
+                    "content_parts": ["text"],
+                    "tools": True,
+                    "finish_reasons": [
+                        "stop",
+                        "length",
+                        "tool_calls",
+                        "content_filter",
+                        "cancelled",
+                        "error",
+                    ],
+                },
+            },
+        )

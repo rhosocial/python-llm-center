@@ -1,0 +1,343 @@
+# src/rhosocial/llm_center/contracts/models.py
+
+"""Provider-neutral chat contract, catalog descriptors and stream events.
+
+Only P0 capabilities are represented: text content parts, tool definitions and
+tool calls, explicit needs, and an explicit extensions escape hatch. Unknown
+fields are rejected; unsupported extensions and non-text content parts fail
+validation instead of being ignored.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Annotated, Any, Literal, TypeAlias
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .errors import ErrorBody
+from .inputs import ContractInput
+
+TOOL_NAME_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+
+Role: TypeAlias = Literal["system", "user", "assistant", "tool"]
+FinishReason: TypeAlias = Literal[
+    "stop",
+    "length",
+    "tool_calls",
+    "content_filter",
+    "cancelled",
+    "error",
+]
+UsageSource: TypeAlias = Literal["provider", "estimated"]
+Need: TypeAlias = Literal["tool_calling"]
+
+
+class TextPart(BaseModel):
+    """One text content part. P0 content is text only."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    type: Literal["text"] = "text"
+    text: str
+
+
+class ToolCall(BaseModel):
+    """A completed model tool call; arguments are already parsed JSON object."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(min_length=1, max_length=128)
+    name: str = Field(pattern=TOOL_NAME_PATTERN)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class Message(BaseModel):
+    """One input message with role-specific field rules."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    role: Role
+    content: tuple[TextPart, ...] = ()
+    tool_calls: tuple[ToolCall, ...] = ()
+    tool_call_id: str | None = None
+
+    @model_validator(mode="after")
+    def validate_role_fields(self) -> Message:
+        if self.role in {"system", "user"}:
+            if self.tool_calls or self.tool_call_id is not None:
+                raise ValueError(f"{self.role} message cannot carry tool fields")
+            if not self.content:
+                raise ValueError(f"{self.role} message requires content")
+        elif self.role == "assistant":
+            if self.tool_call_id is not None:
+                raise ValueError("assistant message cannot carry tool_call_id")
+            if not self.content and not self.tool_calls:
+                raise ValueError("assistant message requires content or tool_calls")
+            ids = [call.id for call in self.tool_calls]
+            if len(set(ids)) != len(ids):
+                raise ValueError("assistant tool_calls must have unique ids")
+        else:
+            if self.tool_calls:
+                raise ValueError("tool message cannot carry tool_calls")
+            if not self.tool_call_id:
+                raise ValueError("tool message requires tool_call_id")
+            if not self.content:
+                raise ValueError("tool message requires content")
+        return self
+
+
+class ToolDefinition(BaseModel):
+    """A caller-supplied tool schema. The center never executes tools."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(pattern=TOOL_NAME_PATTERN)
+    description: str = ""
+    input_schema: dict[str, Any]
+
+    @field_validator("input_schema")
+    @classmethod
+    def validate_object_schema(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if value.get("type") != "object":
+            raise ValueError("input_schema must be a JSON Schema object")
+        return value
+
+
+class NamedToolChoice(BaseModel):
+    """Force one declared tool by name."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(pattern=TOOL_NAME_PATTERN)
+
+
+ToolChoice: TypeAlias = Literal["auto", "none", "required"] | NamedToolChoice
+
+
+class ChatRequest(ContractInput):
+    """The provider-neutral P0 chat request."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    needs: tuple[Need, ...] = ()
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    messages: tuple[Message, ...] = Field(min_length=1)
+    tools: tuple[ToolDefinition, ...] = ()
+    tool_choice: ToolChoice = "auto"
+    max_output_tokens: int = Field(default=1024, ge=1, le=1_000_000)
+    stream: bool = False
+    deadline_ms: int = Field(default=30_000, ge=1, le=3_600_000)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
+    extensions: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_consistency(self) -> ChatRequest:
+        if len(set(self.needs)) != len(self.needs):
+            raise ValueError("needs must not contain duplicates")
+        names = [tool.name for tool in self.tools]
+        if len(set(names)) != len(names):
+            raise ValueError("tools must have unique names")
+        if isinstance(self.tool_choice, NamedToolChoice):
+            if self.tool_choice.name not in names:
+                raise ValueError("named tool_choice must refer to a declared tool")
+        elif self.tool_choice == "required" and not self.tools:
+            raise ValueError("tool_choice='required' requires tools")
+        if self.extensions:
+            keys = ", ".join(sorted(self.extensions))
+            raise ValueError(f"extensions are not supported in this build: {keys}")
+        return self
+
+    @field_validator("tools")
+    @classmethod
+    def validate_tool_count(cls, value: tuple[ToolDefinition, ...]) -> tuple[ToolDefinition, ...]:
+        if len(value) > 128:
+            raise ValueError("at most 128 tools are accepted")
+        return value
+
+
+class ModelCapabilities(BaseModel):
+    """Capabilities declared for one model version."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tool_calling: bool = False
+    context_window: int = Field(default=8192, ge=1)
+    max_output_tokens: int = Field(default=4096, ge=1)
+    modalities: tuple[Literal["text"], ...] = ("text",)
+
+    @model_validator(mode="after")
+    def validate_modalities(self) -> ModelCapabilities:
+        if not self.modalities:
+            raise ValueError("modalities must include at least text")
+        return self
+
+
+class ModelPrice(BaseModel):
+    """A captured price version. Money is Decimal and serialized as string."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    version: str = Field(min_length=1, max_length=64)
+    currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
+    input_per_million: Decimal = Field(ge=0)
+    output_per_million: Decimal = Field(ge=0)
+    cached_input_per_million: Decimal | None = Field(default=None, ge=0)
+
+
+class ModelDescriptor(BaseModel):
+    """One selectable model version in the catalog."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(min_length=1, max_length=200)
+    provider: str = Field(min_length=1, max_length=64)
+    upstream_model: str = Field(min_length=1, max_length=200)
+    revision: str = Field(min_length=1, max_length=64)
+    display_name: str = ""
+    capabilities: ModelCapabilities
+    price: ModelPrice
+
+
+class ModelBinding(BaseModel):
+    """What actually served a response, echoed to the caller."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: str
+    model: str
+    upstream_model: str
+    revision: str
+    price_version: str
+
+
+class ModelSelection(BaseModel):
+    """A captured descriptor snapshot plus the echoed binding."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    descriptor: ModelDescriptor
+    binding: ModelBinding
+
+
+class Usage(BaseModel):
+    """Token accounting; source distinguishes provider-reported from estimated."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    cached_tokens: int = Field(default=0, ge=0)
+    source: UsageSource
+
+    @model_validator(mode="after")
+    def validate_cached_tokens(self) -> Usage:
+        if self.cached_tokens > self.input_tokens:
+            raise ValueError("cached_tokens cannot exceed input_tokens")
+        return self
+
+
+class Cost(BaseModel):
+    """Computed cost against a captured price version; never float."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    amount: Decimal = Field(ge=0)
+    price_version: str = Field(min_length=1)
+
+
+class AssistantMessage(BaseModel):
+    """The model's normalized assistant message."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    content: tuple[TextPart, ...] = ()
+    tool_calls: tuple[ToolCall, ...] = ()
+
+
+class ChatResponse(BaseModel):
+    """A completed non-streaming chat call."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    message: AssistantMessage
+    finish_reason: FinishReason
+    usage: Usage
+    cost: Cost
+    binding: ModelBinding
+    trace_id: str = ""
+
+
+class ModelCatalogResponse(BaseModel):
+    """The catalog listing payload."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    models: tuple[ModelDescriptor, ...]
+
+
+class StreamEventBase(BaseModel):
+    """Common config of the normalized stream events."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ResponseStartedEvent(StreamEventBase):
+    type: Literal["response_started"] = "response_started"
+    binding: ModelBinding
+    trace_id: str = ""
+
+
+class TextDeltaEvent(StreamEventBase):
+    type: Literal["text_delta"] = "text_delta"
+    delta: str = Field(min_length=1)
+
+
+class ToolCallStartedEvent(StreamEventBase):
+    type: Literal["tool_call_started"] = "tool_call_started"
+    id: str = Field(min_length=1)
+    name: str = Field(pattern=TOOL_NAME_PATTERN)
+
+
+class ToolCallArgumentsDeltaEvent(StreamEventBase):
+    type: Literal["tool_call_arguments_delta"] = "tool_call_arguments_delta"
+    id: str = Field(min_length=1)
+    delta: str = Field(min_length=1)
+
+
+class ToolCallFinishedEvent(StreamEventBase):
+    type: Literal["tool_call_finished"] = "tool_call_finished"
+    id: str = Field(min_length=1)
+    name: str = Field(pattern=TOOL_NAME_PATTERN)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class UsageEvent(StreamEventBase):
+    type: Literal["usage"] = "usage"
+    usage: Usage
+
+
+class ResponseCompletedEvent(StreamEventBase):
+    type: Literal["response_completed"] = "response_completed"
+    response: ChatResponse
+
+
+class ErrorEvent(StreamEventBase):
+    """Terminal stream event carrying a normalized error."""
+
+    type: Literal["error"] = "error"
+    error: ErrorBody
+
+
+StreamEvent: TypeAlias = Annotated[
+    ResponseStartedEvent
+    | TextDeltaEvent
+    | ToolCallStartedEvent
+    | ToolCallArgumentsDeltaEvent
+    | ToolCallFinishedEvent
+    | UsageEvent
+    | ResponseCompletedEvent
+    | ErrorEvent,
+    Field(discriminator="type"),
+]

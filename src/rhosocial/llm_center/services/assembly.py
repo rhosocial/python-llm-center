@@ -1,0 +1,138 @@
+# src/rhosocial/llm_center/services/assembly.py
+
+"""Protocol-neutral assembly of provider deltas into public stream events."""
+
+from __future__ import annotations
+
+from ..contracts.cost import CostCalculator
+from ..contracts.errors import Cancelled, ContentFiltered, UpstreamUnavailable
+from ..contracts.models import (
+    AssistantMessage,
+    ChatRequest,
+    ChatResponse,
+    FinishReason,
+    ModelSelection,
+    ResponseCompletedEvent,
+    ResponseStartedEvent,
+    StreamEvent,
+    TextDeltaEvent,
+    TextPart,
+    ToolCall,
+    ToolCallArgumentsDeltaEvent,
+    ToolCallFinishedEvent,
+    ToolCallStartedEvent,
+    Usage,
+    UsageEvent,
+)
+from ..contracts.tokens import TokenEstimator
+from ..providers.base import (
+    ProviderDelta,
+    ProviderFinished,
+    ProviderTextDelta,
+    ProviderToolCallArgumentsDelta,
+    ProviderToolCallFinished,
+    ProviderToolCallStarted,
+)
+
+
+class StreamAssembler:
+    """Turn one attempt's provider deltas into the stable event sequence.
+
+    ``response_started`` is emitted once, before the first content event or the
+    successful completion, whichever comes first. A malformed or filtered finish
+    raises a normalized error; the service decides whether that is a terminal
+    ``error`` event (after output) or a protocol error (before output).
+    """
+
+    def __init__(
+        self,
+        request: ChatRequest,
+        selection: ModelSelection,
+        trace_id: str = "",
+    ) -> None:
+        self._request = request
+        self._selection = selection
+        self._trace_id = trace_id
+        self._started = False
+        self._finished = False
+        self._text_chunks: list[str] = []
+        self._tool_calls: list[ToolCall] = []
+        self._finish_reason: FinishReason | None = None
+        self._usage: Usage | None = None
+
+    @property
+    def has_started(self) -> bool:
+        return self._started
+
+    def started_event(self) -> ResponseStartedEvent:
+        return ResponseStartedEvent(
+            binding=self._selection.binding,
+            trace_id=self._trace_id,
+        )
+
+    def mark_started(self, events: list[StreamEvent]) -> None:
+        if self._started:
+            return
+        self._started = True
+        events.append(self.started_event())
+
+    def consume(self, delta: ProviderDelta) -> list[StreamEvent]:
+        events: list[StreamEvent] = []
+        if isinstance(delta, ProviderTextDelta):
+            self.mark_started(events)
+            self._text_chunks.append(delta.text)
+            events.append(TextDeltaEvent(delta=delta.text))
+        elif isinstance(delta, ProviderToolCallStarted):
+            self.mark_started(events)
+            events.append(ToolCallStartedEvent(id=delta.id, name=delta.name))
+        elif isinstance(delta, ProviderToolCallArgumentsDelta):
+            self.mark_started(events)
+            events.append(ToolCallArgumentsDeltaEvent(id=delta.id, delta=delta.delta))
+        elif isinstance(delta, ProviderToolCallFinished):
+            self.mark_started(events)
+            call = ToolCall.model_validate(
+                {"id": delta.id, "name": delta.name, "arguments": dict(delta.arguments)}
+            )
+            self._tool_calls.append(call)
+            events.append(
+                ToolCallFinishedEvent(
+                    id=call.id,
+                    name=call.name,
+                    arguments=call.arguments,
+                )
+            )
+        elif isinstance(delta, ProviderFinished):
+            self._finish_reason = delta.finish_reason
+            self._usage = delta.usage
+        return events
+
+    def finish(self) -> list[StreamEvent]:
+        if self._finished:
+            return []
+        self._finished = True
+        if self._finish_reason is None:
+            raise UpstreamUnavailable("provider stream ended without a finish_reason")
+        if self._finish_reason == "content_filter":
+            raise ContentFiltered("provider blocked the response by content policy")
+        if self._finish_reason == "cancelled":
+            raise Cancelled("provider reported a cancelled response")
+        if self._finish_reason == "error":
+            raise UpstreamUnavailable("provider reported an error finish_reason")
+        events: list[StreamEvent] = []
+        self.mark_started(events)
+        text = "".join(self._text_chunks)
+        content = (TextPart(text=text),) if text else ()
+        message = AssistantMessage(content=content, tool_calls=tuple(self._tool_calls))
+        usage = self._usage or TokenEstimator.estimate_usage(self._request, message)
+        cost = CostCalculator.compute(usage, self._selection.descriptor.price)
+        response = ChatResponse(
+            message=message,
+            finish_reason=self._finish_reason,
+            usage=usage,
+            cost=cost,
+            binding=self._selection.binding,
+            trace_id=self._trace_id,
+        )
+        events.append(UsageEvent(usage=usage))
+        events.append(ResponseCompletedEvent(response=response))
+        return events

@@ -1,0 +1,324 @@
+# tests/test_contracts.py
+
+"""Provider-neutral contract, catalog, cost and deadline tests."""
+
+from __future__ import annotations
+
+import time
+from decimal import Decimal
+
+import pytest
+from rhosocial.agentplane.errors import (
+    PermissionDenied,
+    RateLimited,
+    RequestTimeout,
+    ServiceUnavailable,
+    ValidationError,
+)
+
+from rhosocial.llm_center.contracts import (
+    AssistantMessage,
+    Cancelled,
+    ChatRequest,
+    ContentFiltered,
+    ContextLengthExceeded,
+    CostCalculator,
+    DeadlineExceeded,
+    ErrorBody,
+    InvalidRequest,
+    ModelCapabilities,
+    ModelCatalog,
+    ModelDescriptor,
+    ModelPrice,
+    NamedToolChoice,
+    NotEntitled,
+    QuotaExceeded,
+    TextPart,
+    TokenEstimator,
+    UpstreamRateLimited,
+    UpstreamTimeout,
+    UpstreamUnavailable,
+    Usage,
+)
+from rhosocial.llm_center.contracts.deadline import Deadline
+
+
+def make_descriptor(
+    model_id: str = "m1",
+    *,
+    tool_calling: bool = True,
+    max_output_tokens: int = 4096,
+    input_price: str = "1",
+    output_price: str = "2",
+) -> ModelDescriptor:
+    return ModelDescriptor(
+        id=model_id,
+        provider="test-provider",
+        upstream_model=f"upstream-{model_id}",
+        revision="1",
+        capabilities=ModelCapabilities(
+            tool_calling=tool_calling,
+            context_window=8192,
+            max_output_tokens=max_output_tokens,
+        ),
+        price=ModelPrice(
+            version="v1",
+            currency="USD",
+            input_per_million=Decimal(input_price),
+            output_per_million=Decimal(output_price),
+        ),
+    )
+
+
+def user_request(**overrides: object) -> dict[str, object]:
+    data: dict[str, object] = {
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "hello"}]}]
+    }
+    data.update(overrides)
+    return data
+
+
+def test_minimal_request_defaults() -> None:
+    request = ChatRequest.from_protocol_data(user_request())
+    assert request.model is None
+    assert request.stream is False
+    assert request.deadline_ms == 30_000
+    assert request.max_output_tokens == 1024
+    assert request.tool_choice == "auto"
+    assert request.extensions == {}
+
+
+def test_unknown_field_is_rejected() -> None:
+    with pytest.raises(InvalidRequest) as caught:
+        ChatRequest.from_protocol_data(user_request(unknown_field=True))
+    assert caught.value.code == "invalid_request"
+    assert caught.value.details["errors"][0]["type"] == "extra_forbidden"
+
+
+def test_non_text_content_part_is_rejected() -> None:
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [{"type": "image_url", "image_url": "https://x"}],
+                    }
+                ]
+            }
+        )
+
+
+def test_extensions_are_explicitly_rejected() -> None:
+    with pytest.raises(InvalidRequest) as caught:
+        ChatRequest.from_protocol_data(user_request(extensions={"vendor": {"x": 1}}))
+    assert caught.value.code == "invalid_request"
+    message = caught.value.details["errors"][0]["msg"]
+    assert "extensions are not supported" in message
+    assert "vendor" in message
+
+
+def test_role_specific_tool_field_rules() -> None:
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(
+            {
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": [{"type": "text", "text": "s"}],
+                        "tool_call_id": "c1",
+                    }
+                ]
+            }
+        )
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(
+            {"messages": [{"role": "tool", "content": [{"type": "text", "text": "r"}]}]}
+        )
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data({"messages": [{"role": "assistant"}]})
+
+    valid = ChatRequest.from_protocol_data(
+        {
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "call it"}]},
+                {
+                    "role": "assistant",
+                    "tool_calls": [{"id": "c1", "name": "lookup", "arguments": {"q": "x"}}],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "c1",
+                    "content": [{"type": "text", "text": "result"}],
+                },
+            ]
+        }
+    )
+    assert len(valid.messages) == 3
+    assert valid.messages[1].tool_calls[0].name == "lookup"
+
+
+def test_duplicate_assistant_tool_call_ids_rejected() -> None:
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(
+            {
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "tool_calls": [
+                            {"id": "c1", "name": "a", "arguments": {}},
+                            {"id": "c1", "name": "b", "arguments": {}},
+                        ],
+                    }
+                ]
+            }
+        )
+
+
+def test_tool_declarations_and_choice_consistency() -> None:
+    tools = [
+        {
+            "name": "lookup",
+            "description": "look up",
+            "input_schema": {"type": "object", "properties": {"q": {"type": "string"}}},
+        }
+    ]
+    request = ChatRequest.from_protocol_data(
+        user_request(tools=tools, tool_choice={"name": "lookup"})
+    )
+    assert isinstance(request.tool_choice, NamedToolChoice)
+    assert request.tool_choice.name == "lookup"
+
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(user_request(tools=tools, tool_choice={"name": "other"}))
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(user_request(tool_choice="required"))
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(user_request(tools=[tools[0], tools[0]]))
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(
+            user_request(
+                tools=[
+                    {
+                        "name": "x",
+                        "input_schema": {"type": "string"},
+                    }
+                ]
+            )
+        )
+
+
+def test_tool_count_limit() -> None:
+    tools = [{"name": f"tool_{index}", "input_schema": {"type": "object"}} for index in range(129)]
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(user_request(tools=tools))
+
+
+def test_usage_validation() -> None:
+    with pytest.raises(ValueError, match="cached_tokens"):
+        Usage(input_tokens=1, output_tokens=1, cached_tokens=2, source="provider")
+    with pytest.raises(ValueError):
+        Usage(input_tokens=-1, output_tokens=1, source="provider")
+
+
+def test_error_vocabulary_bases_and_body() -> None:
+    assert issubclass(InvalidRequest, ValidationError)
+    assert issubclass(ContextLengthExceeded, ValidationError)
+    assert issubclass(ContentFiltered, ValidationError)
+    assert issubclass(UpstreamTimeout, RequestTimeout)
+    assert issubclass(DeadlineExceeded, RequestTimeout)
+    assert issubclass(Cancelled, RequestTimeout)
+    assert issubclass(UpstreamUnavailable, ServiceUnavailable)
+    assert issubclass(UpstreamRateLimited, RateLimited)
+    assert issubclass(QuotaExceeded, RateLimited)
+    assert issubclass(NotEntitled, PermissionDenied)
+
+    error = UpstreamRateLimited("provider limited", details={"status": 429}, retry_after=2.5)
+    body = ErrorBody.from_error(error)
+    assert body.code == "rate_limited"
+    assert body.retry_after == 2.5
+    assert body.model_dump(mode="json")["details"] == {"status": 429}
+
+
+def test_catalog_selection_and_capability_guards() -> None:
+    catalog = ModelCatalog(
+        (
+            make_descriptor("cheap", tool_calling=False, max_output_tokens=1024),
+            make_descriptor("smart", tool_calling=True, max_output_tokens=4096),
+        )
+    )
+    plain = ChatRequest.from_protocol_data(user_request())
+    assert catalog.select(plain).descriptor.id == "cheap"
+
+    tools = [{"name": "lookup", "input_schema": {"type": "object"}}]
+    tool_request = ChatRequest.from_protocol_data(user_request(tools=tools))
+    selection = catalog.select(tool_request)
+    assert selection.descriptor.id == "smart"
+    assert selection.binding.model == "smart"
+    assert selection.binding.price_version == "v1"
+
+    pinned_cheap = ChatRequest.from_protocol_data(user_request(model="cheap", tools=tools))
+    with pytest.raises(InvalidRequest) as caught:
+        catalog.select(pinned_cheap)
+    assert caught.value.details["capability"] == "tool_calling"
+
+    with pytest.raises(InvalidRequest):
+        catalog.select(ChatRequest.from_protocol_data(user_request(model="missing")))
+    with pytest.raises(InvalidRequest):
+        catalog.select(ChatRequest.from_protocol_data(user_request(max_output_tokens=5000)))
+    pinned_small = ChatRequest.from_protocol_data(
+        user_request(model="cheap", max_output_tokens=2000)
+    )
+    with pytest.raises(InvalidRequest) as caught:
+        catalog.select(pinned_small)
+    assert caught.value.details["field"] == "max_output_tokens"
+    big = ChatRequest.from_protocol_data(user_request(max_output_tokens=2000))
+    assert catalog.select(big).descriptor.id == "smart"
+
+
+def test_cost_uses_decimal_and_cached_price() -> None:
+    descriptor = make_descriptor(input_price="1", output_price="2")
+    usage = Usage(input_tokens=3, output_tokens=2, source="provider")
+    cost = CostCalculator.compute(usage, descriptor.price)
+    assert cost.amount == Decimal("0.000007")
+    assert cost.currency == "USD"
+    assert cost.price_version == "v1"
+    assert cost.model_dump(mode="json")["amount"] == "0.000007"
+
+    cached_price = ModelPrice(
+        version="v2",
+        currency="USD",
+        input_per_million=Decimal("1"),
+        output_per_million=Decimal("2"),
+        cached_input_per_million=Decimal("0.5"),
+    )
+    cached_usage = Usage(
+        input_tokens=1_000_000,
+        output_tokens=0,
+        cached_tokens=500_000,
+        source="provider",
+    )
+    assert CostCalculator.compute(cached_usage, cached_price).amount == Decimal("0.75")
+
+
+def test_token_estimator_marks_estimated() -> None:
+    request = ChatRequest.from_protocol_data(user_request())
+    message = AssistantMessage(content=(TextPart(text="hello"),))
+    usage = TokenEstimator.estimate_usage(request, message)
+    assert usage.source == "estimated"
+    assert usage.input_tokens > 0
+    assert usage.output_tokens > 0
+
+
+def test_deadline_expiry() -> None:
+    deadline = Deadline(1)
+    assert deadline.remaining_for_provider() > 0
+    time.sleep(0.01)
+    assert deadline.expired()
+    with pytest.raises(DeadlineExceeded) as caught:
+        deadline.check()
+    assert caught.value.code == "deadline_exceeded"
+    with pytest.raises(DeadlineExceeded):
+        deadline.remaining_for_provider()
+    with pytest.raises(ValueError):
+        Deadline(0)

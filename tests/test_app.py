@@ -1,0 +1,405 @@
+# tests/test_app.py
+
+"""Agentplane application tests: REST, SSE, MCP, CLI shell, manifest and probes."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from mcp.server.auth.middleware.auth_context import auth_context_var
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from mcp.server.auth.provider import AccessToken
+from mcp.server.mcpserver.exceptions import ToolError
+from rhosocial.agentplane.security.async_ import AsyncInMemoryUserDirectory
+from rhosocial.agentplane.security.base import Principal
+
+from rhosocial.llm_center.app.application import LlmCenterApp
+from rhosocial.llm_center.app.config import LlmCenterConfig
+from rhosocial.llm_center.contracts.models import (
+    AssistantMessage,
+    ChatResponse,
+    ModelCatalogResponse,
+    TextPart,
+    Usage,
+)
+from rhosocial.llm_center.providers.base import (
+    ProviderCall,
+    ProviderDelta,
+    ProviderFinished,
+    ProviderReply,
+    ProviderTextDelta,
+)
+
+CHAT_BODY: dict[str, Any] = {
+    "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
+}
+
+PRINCIPALS = {
+    "full": Principal("user-1", frozenset({"llm.chat:invoke", "llm.models:read"})),
+    "models": Principal("user-2", frozenset({"llm.models:read"})),
+    "chat": Principal("user-3", frozenset({"llm.chat:invoke"})),
+    "none": Principal("user-4", frozenset()),
+}
+
+
+class FakeProvider:
+    def __init__(
+        self,
+        *,
+        reply: ProviderReply | None = None,
+        deltas: tuple[ProviderDelta, ...] | None = None,
+        error: Exception | None = None,
+        error_after: Exception | None = None,
+        delay: float = 0.0,
+    ) -> None:
+        self.reply = reply or ProviderReply(
+            message=AssistantMessage(content=(TextPart(text="hello"),)),
+            finish_reason="stop",
+            usage=Usage(input_tokens=3, output_tokens=2, source="provider"),
+        )
+        self.deltas = deltas
+        self.error = error
+        self.error_after = error_after
+        self.delay = delay
+        self.calls: list[ProviderCall] = []
+
+    async def complete(self, call: ProviderCall) -> ProviderReply:
+        self.calls.append(call)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.error is not None:
+            raise self.error
+        return self.reply
+
+    async def stream(self, call: ProviderCall) -> AsyncIterator[ProviderDelta]:
+        self.calls.append(call)
+        if self.error is not None:
+            raise self.error
+        if self.deltas is not None:
+            for delta in self.deltas:
+                yield delta
+        if self.error_after is not None:
+            raise self.error_after
+
+
+DEFAULT_DELTAS: tuple[ProviderDelta, ...] = (
+    ProviderTextDelta(text="he"),
+    ProviderTextDelta(text="llo"),
+    ProviderFinished(
+        finish_reason="stop",
+        usage=Usage(input_tokens=3, output_tokens=2, source="provider"),
+    ),
+)
+
+
+def build_app(provider: FakeProvider | None = None) -> LlmCenterApp:
+    config = LlmCenterConfig.from_env(
+        {
+            "LLM_CENTER_INPUT_PRICE_PER_MILLION": "1",
+            "LLM_CENTER_OUTPUT_PRICE_PER_MILLION": "2",
+            "LLM_CENTER_PUBLIC_BASE_URL": "https://llm.example.test/",
+        }
+    )
+    return LlmCenterApp.build(
+        config=config,
+        provider=provider or FakeProvider(deltas=DEFAULT_DELTAS),
+        resolver=AsyncInMemoryUserDirectory(PRINCIPALS),
+    )
+
+
+def auth(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def parse_sse(text: str) -> list[tuple[str, dict[str, Any]]]:
+    events: list[tuple[str, dict[str, Any]]] = []
+    for block in text.strip().split("\n\n"):
+        lines = block.splitlines()
+        event_name = lines[0].split(": ", 1)[1]
+        data = json.loads(lines[1].split(": ", 1)[1])
+        events.append((event_name, data))
+    return events
+
+
+def test_rest_models_auth_and_scope() -> None:
+    client = TestClient(build_app().fastapi())
+
+    missing = client.get("/v1/models")
+    assert missing.status_code == 401
+    assert missing.json()["error"]["code"] == "unauthorized"
+
+    invalid = client.get("/v1/models", headers=auth("unknown-token"))
+    assert invalid.status_code == 401
+
+    forbidden = client.get("/v1/models", headers=auth("chat"))
+    assert forbidden.status_code == 403
+    assert forbidden.json()["error"]["code"] == "forbidden"
+
+    allowed = client.get("/v1/models", headers=auth("models"))
+    assert allowed.status_code == 200
+    payload = ModelCatalogResponse.model_validate(allowed.json())
+    assert payload.models[0].id == "default"
+    assert payload.models[0].price.version == "v1"
+
+
+def test_rest_chat_completion_and_cost() -> None:
+    provider = FakeProvider()
+    client = TestClient(build_app(provider).fastapi())
+    response = client.post(
+        "/v1/chat",
+        headers={**auth("chat"), "x-request-id": "req-123"},
+        json=CHAT_BODY,
+    )
+    assert response.status_code == 200
+    parsed = ChatResponse.model_validate(response.json())
+    assert parsed.message.content[0].text == "hello"
+    assert parsed.usage.source == "provider"
+    assert str(parsed.cost.amount) == "0.000007"
+    assert parsed.cost.price_version == "v1"
+    assert parsed.binding.model == "default"
+    assert len(provider.calls) == 1
+
+
+def test_rest_chat_scope_and_validation_errors() -> None:
+    client = TestClient(build_app().fastapi())
+    forbidden = client.post("/v1/chat", headers=auth("models"), json=CHAT_BODY)
+    assert forbidden.status_code == 403
+
+    extended = client.post(
+        "/v1/chat",
+        headers=auth("chat"),
+        json={**CHAT_BODY, "extensions": {"vendor": {"x": 1}}},
+    )
+    assert extended.status_code == 422
+    error = extended.json()["error"]
+    assert error["code"] == "invalid_request"
+    assert error["details"]["errors"][0]["type"] == "value_error"
+
+    unknown = client.post("/v1/chat", headers=auth("chat"), json={**CHAT_BODY, "unexpected": True})
+    assert unknown.status_code == 422
+    assert unknown.json()["error"]["code"] == "invalid_request"
+
+    stream_flag = client.post("/v1/chat", headers=auth("chat"), json={**CHAT_BODY, "stream": True})
+    assert stream_flag.status_code == 422
+    assert stream_flag.json()["error"]["code"] == "invalid_request"
+
+
+def test_rest_chat_deadline_and_upstream_failure() -> None:
+    slow = TestClient(build_app(FakeProvider(delay=0.02)).fastapi())
+    deadline = slow.post(
+        "/v1/chat",
+        headers=auth("chat"),
+        json={**CHAT_BODY, "deadline_ms": 5},
+    )
+    assert deadline.status_code == 408
+    assert deadline.json()["error"]["code"] == "deadline_exceeded"
+
+    from rhosocial.llm_center.contracts.errors import UpstreamUnavailable
+
+    down = TestClient(build_app(FakeProvider(error=UpstreamUnavailable("down"))).fastapi())
+    failed = down.post("/v1/chat", headers=auth("chat"), json=CHAT_BODY)
+    assert failed.status_code == 503
+    assert failed.json()["error"]["code"] == "upstream_unavailable"
+
+
+def test_stream_endpoint_sse_sequence() -> None:
+    provider = FakeProvider(deltas=DEFAULT_DELTAS)
+    client = TestClient(build_app(provider).fastapi())
+    response = client.post(
+        "/v1/chat/stream",
+        headers={**auth("full"), "x-request-id": "req-stream"},
+        json={**CHAT_BODY, "stream": True},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = parse_sse(response.text)
+    assert [name for name, _ in events] == [
+        "response_started",
+        "text_delta",
+        "text_delta",
+        "usage",
+        "response_completed",
+    ]
+    assert events[0][1]["binding"]["model"] == "default"
+    assert events[0][1]["trace_id"] == "req-stream"
+    assert events[1][1]["delta"] == "he"
+    assert events[3][1]["usage"]["source"] == "provider"
+    completed = events[4][1]["response"]
+    assert completed["message"]["content"][0]["text"] == "hello"
+    assert completed["cost"]["amount"] == "0.000007"
+    assert len(provider.calls) == 1
+
+
+def test_stream_endpoint_auth_and_validation_errors_are_json() -> None:
+    client = TestClient(build_app().fastapi())
+    body = {**CHAT_BODY, "stream": True}
+
+    missing = client.post("/v1/chat/stream", json=body)
+    assert missing.status_code == 401
+    assert missing.json()["error"]["code"] == "unauthorized"
+
+    forbidden = client.post("/v1/chat/stream", headers=auth("models"), json=body)
+    assert forbidden.status_code == 403
+    assert forbidden.json()["error"]["code"] == "forbidden"
+
+    invalid_json = client.post(
+        "/v1/chat/stream",
+        headers={**auth("chat"), "content-type": "application/json"},
+        content=b"{not-json",
+    )
+    assert invalid_json.status_code == 422
+    assert invalid_json.json()["error"]["code"] == "invalid_request"
+
+    not_object = client.post(
+        "/v1/chat/stream",
+        headers={**auth("chat"), "content-type": "application/json"},
+        content=b"[]",
+    )
+    assert not_object.status_code == 422
+
+    extended = client.post(
+        "/v1/chat/stream",
+        headers=auth("chat"),
+        json={**body, "extensions": {"x": 1}},
+    )
+    assert extended.status_code == 422
+    assert extended.json()["error"]["code"] == "invalid_request"
+
+    non_stream = client.post(
+        "/v1/chat/stream",
+        headers=auth("chat"),
+        json={**CHAT_BODY, "stream": False},
+    )
+    assert non_stream.status_code == 422
+    assert non_stream.json()["error"]["code"] == "invalid_request"
+
+
+def test_stream_endpoint_pre_output_error_is_json() -> None:
+    from rhosocial.llm_center.contracts.errors import UpstreamUnavailable
+
+    client = TestClient(build_app(FakeProvider(error=UpstreamUnavailable("down"))).fastapi())
+    response = client.post(
+        "/v1/chat/stream",
+        headers=auth("chat"),
+        json={**CHAT_BODY, "stream": True},
+    )
+    assert response.status_code == 503
+    assert response.headers["content-type"].startswith("application/json")
+    assert response.json()["error"]["code"] == "upstream_unavailable"
+
+
+def test_stream_endpoint_filtered_finish_is_terminal_error_event() -> None:
+    provider = FakeProvider(
+        deltas=(
+            ProviderTextDelta(text="partial"),
+            ProviderFinished(finish_reason="content_filter", usage=None),
+        )
+    )
+    client = TestClient(build_app(provider).fastapi())
+    response = client.post(
+        "/v1/chat/stream",
+        headers=auth("chat"),
+        json={**CHAT_BODY, "stream": True},
+    )
+    assert response.status_code == 200
+    events = parse_sse(response.text)
+    assert events[-1][0] == "error"
+    assert events[-1][1]["error"]["code"] == "content_filtered"
+    assert all(name != "response_completed" for name, _ in events)
+    assert len(provider.calls) == 1
+
+
+def test_manifest_and_probes() -> None:
+    app = build_app()
+    client = TestClient(app.fastapi())
+    manifest = client.get("/.well-known/agent-app.json")
+    assert manifest.status_code == 200
+    payload = manifest.json()
+    assert payload["app_id"] == "llm"
+    assert payload["version"] == "1.0.0-dev1"
+    assert payload["entry_points"]["rest"] == "https://llm.example.test/v1"
+    assert payload["health"] == {
+        "live": "https://llm.example.test/livez",
+        "ready": "https://llm.example.test/readyz",
+    }
+    permissions = {item["name"] for item in payload["permissions"]}
+    assert permissions == {"llm.chat:invoke", "llm.models:read"}
+    assert payload["identity"] == {
+        "audience": "llm-center",
+        "principal_types": ["user", "service"],
+    }
+
+    assert client.get("/livez").status_code == 200
+    assert client.get("/readyz").status_code == 200
+
+
+async def test_mcp_tools_and_invocation() -> None:
+    app = build_app()
+    server = app.mcp_server()
+    tools = server._tool_manager._tools
+    assert set(tools) == {"llm_models_list", "llm_chat"}
+    chat_tool = tools["llm_chat"]
+    assert chat_tool.annotations is not None
+    assert chat_tool.annotations.open_world_hint is True
+    models_tool = tools["llm_models_list"]
+    assert models_tool.annotations is not None
+    assert models_tool.annotations.read_only_hint is True
+
+    token = auth_context_var.set(
+        AuthenticatedUser(AccessToken(token="t", client_id="c", scopes=["llm.models:read"]))
+    )
+    try:
+        listed = await models_tool.fn()
+    finally:
+        auth_context_var.reset(token)
+    assert listed["models"][0]["id"] == "default"
+
+    token = auth_context_var.set(
+        AuthenticatedUser(AccessToken(token="t", client_id="c", scopes=["llm.chat:invoke"]))
+    )
+    try:
+        result = await chat_tool.fn(**CHAT_BODY)
+        assert result["message"]["content"][0]["text"] == "hello"
+        with pytest.raises(ToolError) as caught:
+            await chat_tool.fn(**{**CHAT_BODY, "extensions": {"x": 1}})
+        assert "invalid_request" in str(caught.value)
+        with pytest.raises(ToolError):
+            await chat_tool.fn(**{**CHAT_BODY, "stream": True})
+    finally:
+        auth_context_var.reset(token)
+
+    token = auth_context_var.set(
+        AuthenticatedUser(AccessToken(token="t", client_id="c", scopes=[]))
+    )
+    try:
+        with pytest.raises(ToolError) as caught:
+            await models_tool.fn()
+        assert "forbidden" in str(caught.value)
+    finally:
+        auth_context_var.reset(token)
+
+
+def test_agentplane_cli_shell_models_list() -> None:
+    app = build_app()
+    out, err = io.StringIO(), io.StringIO()
+    shell = app.cli_shell(out=out, err=err)
+    code = shell.execute(["--token", "models", "models", "list", "--json"])
+    assert code == 0, err.getvalue()
+    payload = json.loads(out.getvalue())
+    assert payload["models"][0]["id"] == "default"
+
+    denied_out, denied_err = io.StringIO(), io.StringIO()
+    denied = app.cli_shell(out=denied_out, err=denied_err)
+    assert denied.execute(["models", "list", "--json"]) == 3
+    assert json.loads(denied_err.getvalue())["error"]["code"] == "unauthorized"
+
+    scope_out, scope_err = io.StringIO(), io.StringIO()
+    scoped = app.cli_shell(out=scope_out, err=scope_err)
+    assert scoped.execute(["--token", "chat", "models", "list", "--json"]) == 3
+    assert json.loads(scope_err.getvalue())["error"]["code"] == "forbidden"

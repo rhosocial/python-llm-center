@@ -1,0 +1,123 @@
+# python-llm-center — Agent Guide
+
+Independent private project: provider-neutral LLM access center. It is **not** part of
+`python-agentplane` framework core and **not** part of `agentplane-console`.
+
+- Package: `rhosocial.llm_center` (PEP 420 namespace under `rhosocial/`), version
+  `1.0.0.dev1`, `requires-python >= 3.10`, developed on Python 3.14.
+- App identity: `app_id="llm"`, permissions `llm.chat:invoke`, `llm.models:read`;
+  Keycloak client/audience default `llm-center`.
+- CLI entry points: `python -m rhosocial.llm_center` and console script
+  `llm-center-demo` (both map to `cli/__main__.py:main`).
+- Knowledge base: `.claude/rules/`, `.claude/commands/`, `.claude/skills/`,
+  `.claude/plan/` (plan is local-only, ignored by git).
+
+## Architecture boundaries
+
+- Four layers, one direction: `app` → `services` → `contracts` / `providers`.
+  `cli` uses the sync track (`ChatService` + `OpenAICompatibleProvider`). No module in
+  `contracts` / `providers` / `services` may import `app` or `cli`.
+- Sync/async tracks never import each other: `ChatService` lives in `services/chat.py`,
+  `AsyncChatService` in `services/async_.py`; providers in `providers/openai/sync.py` and
+  `providers/openai/async_.py`. Shared wire translation lives in `providers/openai/codec.py`.
+- Protocol adapters are thin: agentplane `ActionSpec`s (`app/application.py`) parse typed
+  inputs through `ContractInput.from_protocol_data` and call the async service. Validation
+  stays in Pydantic models, never in shells/controllers.
+- `POST /v1/chat/stream` is a custom FastAPI SSE route because agentplane's REST action
+  shell always returns `JSONResponse`. It performs the same bearer/scope check, typed
+  request parse and service call; it is not a separate business path.
+- The center is the only counter owner for usage/quota/rate: never add a second RBAC, never
+  store user profile/roles/groups, never query console or `python-user` tables. Console
+  consumes typed interfaces, never `llm` tables directly.
+- Single-tenant premise: no `tenant_id` fields, no tenant claim. Principal keys are opaque:
+  users `(issuer, subject)`, services `(issuer, client_id)`; principal types `user | service`.
+- Production storage (planned, not in the first slice): PostgreSQL in independent schema
+  `llm`; provider secrets live in KMS/secret store, DB stores only references/fingerprints/
+  versions; request/response content is not persisted by default. The first slice has no DB
+  dependency at all.
+
+## Contract rules
+
+- Provider-neutral core + explicit `extensions` escape hatch. Core fields must either be
+  implemented by contract or explicitly rejected — never silently ignored. In this slice,
+  non-empty `extensions` are rejected with `invalid_request`, as are unknown fields and
+  non-text content parts.
+- P0 capability: `chat` (text + tool calling + tool results) and model catalog.
+  REST streams via SSE; MCP is non-streaming. The center never executes tools and does not
+  read MCP tool lists.
+- Normalized error vocabulary: `invalid_request`, `context_length_exceeded`, `rate_limited`,
+  `upstream_timeout`, `upstream_unavailable`, `content_filtered`, `deadline_exceeded`,
+  `cancelled`, `quota_exceeded`, `not_entitled`. Errors inherit agentplane semantic bases so
+  REST/MCP/CLI shells map them without LLM-specific tables. Do not rename these classes
+  away from their wire codes.
+- Stream event vocabulary is fixed: `response_started`, `text_delta`, `tool_call_started`,
+  `tool_call_arguments_delta`, `tool_call_finished`, `usage`, `response_completed`, `error`.
+  After the first output event, failures become a terminal `error` event; never retry or
+  switch provider/model after output. `content_filtered` never reroutes. Before first
+  output, errors are raised as protocol errors (REST JSON error / MCP `ToolError` / CLI
+  exit code).
+- `deadline_ms` is an end-to-end budget: remaining time is passed to the provider call,
+  checked after non-streaming completion and after every stream delta; async streaming reads
+  each chunk under the remaining budget. Sync streaming relies on httpx timeouts plus the
+  per-delta check (no preemptive thread kill of a blocked sync read).
+- Usage: provider-reported counts are `source=provider`; when absent, estimate and mark
+  `source=estimated`. Cost: `Decimal` only, computed against the price version captured at
+  selection, serialized as a string. Never use float for money.
+- Quota rules (when persistence lands): quota exceeded → 429 + `Retry-After`; inability to
+  reserve quota (DB failure) → 503 fail-closed. Idempotency key windows prevent double
+  billing on retry.
+
+## Security and secrecy
+
+- Provider API keys are `SecretStr`; never print, log, serialize into catalog/manifest,
+  persist in the repo, or pass as CLI flag values. The lightweight CLI reads the key only
+  from an environment variable named by `--api-key-env` (default
+  `LLM_CENTER_PROVIDER_API_KEY`).
+- Lightweight CLI boundary: standalone sync demo for capability display and smoke checks;
+  it does **not** touch center database, auth, quota or audit paths; conversation state is
+  in memory only; it is not a production call path. Reuse the same contracts/service/provider
+  adapter so behavior does not drift.
+- Keycloak JWT verification is local via JWKS (`AsyncKeycloakResolver`). No credential or
+  user token is forwarded to downstream services; no app-to-app token forwarding design.
+- Tests must never call real provider endpoints or require real Keycloak; use fakes and
+  `httpx.MockTransport`.
+
+## Code style (project-specific summary; full rules in `.claude/rules/`)
+
+- Every `.py` file starts with `# src/...` or `# tests/...` path comment; line width 100;
+  LF ending; `from __future__ import annotations`; Python 3.10-compatible syntax/typing.
+- Typed I/O: Pydantic models on protocol boundaries; no raw dict plumbing in handlers.
+- Fully object-oriented, no module-level free functions, no global mutable state, no
+  `global`. Logic lives on classes (`@classmethod`/`@staticmethod`/instance methods) or small
+  value objects. Module-level `__all__`, constants and entry points (`main` in
+  `__main__.py`) are the allowed exceptions.
+- Sync/async parity for I/O classes with identical public method names; tracks do not
+  import each other.
+- Tooling lives in the project `.venv3.14`: `ruff` (lint only — never `ruff format`),
+  `black`, `isort` (profile black), `mypy --strict` on `src`.
+
+## Commands
+
+```powershell
+# targeted tests (never call real providers; keep each command <= 180 s)
+.\.venv3.14\Scripts\python.exe -m pytest tests -q
+
+# static checks
+.\.venv3.14\Scripts\ruff.exe check src tests
+.\.venv3.14\Scripts\black.exe --check src tests
+.\.venv3.14\Scripts\isort.exe --check-only src tests
+.\.venv3.14\Scripts\mypy.exe src
+```
+
+Local test discipline: run targeted tests only, single command must finish within 180
+seconds, never depend on real network/provider/Keycloak. Full CI-scale runs belong to remote
+CI, not local sessions.
+
+## Branching and local plan notes
+
+- Long-lived branches in the project root; `feature/*` and `fix/*` work happens in
+  `.worktree/<branch>` with its own `.venv3.14` (never develop feature branches directly in
+  the project root). Each worktree venv must reinstall the worktree package in editable
+  mode and point at local sibling `python-agentplane`.
+- Local plans live under `.claude/plan/YYYY-MM-DD/` and are git-ignored. Do not touch other
+  repositories' uncommitted changes.
