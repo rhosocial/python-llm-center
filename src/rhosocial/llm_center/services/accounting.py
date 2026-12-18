@@ -31,6 +31,7 @@ from ..contracts.models import (
 from ..contracts.principal import PrincipalKey
 from ..contracts.quota import QuotaPolicy, QuotaReservation
 from ..contracts.tokens import TokenEstimator
+from ..contracts.tracing import RequestProvenance
 from .ports import (
     AsyncContentPort,
     AsyncEmbeddingsUsagePort,
@@ -188,6 +189,7 @@ class AsyncRequestAccounting(RequestAccounting):
         *,
         started_at: float,
         attempts: tuple[RequestAttempt, ...] = (),
+        provenance: RequestProvenance | None = None,
     ) -> int | None:
         """Settle usage, retain content, then complete the claim.
 
@@ -213,6 +215,7 @@ class AsyncRequestAccounting(RequestAccounting):
                 latency_ms=self.latency_ms(started_at),
                 trace_id=response.trace_id,
                 attempts=attempts,
+                provenance=provenance,
             )
             await self.retain(request_id, request, principal, response=response)
         if claim.claim_id is not None:
@@ -275,6 +278,7 @@ class AsyncRequestAccounting(RequestAccounting):
         finish_reason: str,
         started_at: float,
         attempts: tuple[RequestAttempt, ...] = (),
+        provenance: RequestProvenance | None = None,
     ) -> None:
         """Settle a partial stream after output began; best effort by design.
 
@@ -297,6 +301,7 @@ class AsyncRequestAccounting(RequestAccounting):
                     cost=cost,
                     latency_ms=self.latency_ms(started_at),
                     attempts=attempts,
+                    provenance=provenance,
                 )
                 await self.retain(request_id, request, principal)
             await self.abandon(claim.claim_id)
@@ -317,6 +322,7 @@ class AsyncRequestAccounting(RequestAccounting):
         error: LlmCenterError,
         started_at: float,
         attempts: tuple[RequestAttempt, ...] = (),
+        provenance: RequestProvenance | None = None,
     ) -> None:
         """Persist a terminal pre-output failure as a failed request row.
 
@@ -345,6 +351,7 @@ class AsyncRequestAccounting(RequestAccounting):
                     cost=cost,
                     latency_ms=self.latency_ms(started_at),
                     attempts=attempts,
+                    provenance=provenance,
                 )
                 await self.retain(request_id, request, principal)
         except Exception:  # noqa: BLE001 - never mask the provider error

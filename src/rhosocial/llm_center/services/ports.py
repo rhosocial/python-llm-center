@@ -27,6 +27,7 @@ from ..contracts.models import (
 )
 from ..contracts.principal import PrincipalKey
 from ..contracts.quota import QuotaPolicy, QuotaReservation
+from ..contracts.tracing import RequestProvenance
 
 
 @runtime_checkable
@@ -96,6 +97,7 @@ class AsyncUsagePort(Protocol):
         trace_id: str = "",
         ttft_ms: int | None = None,
         attempts: tuple[RequestAttempt, ...] = (),
+        provenance: RequestProvenance | None = None,
     ) -> int: ...
 
 
@@ -193,6 +195,7 @@ class AsyncNullUsage:
         trace_id: str = "",
         ttft_ms: int | None = None,
         attempts: tuple[RequestAttempt, ...] = (),
+        provenance: RequestProvenance | None = None,
     ) -> int:
         return 0
 

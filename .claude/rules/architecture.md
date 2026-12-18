@@ -131,7 +131,8 @@ cli/        (standalone lightweight CLI; sync track only)
   `llm_price_versions`, `llm_requests`, `llm_usage_ledger`, `llm_quota_windows`,
   `llm_quota_policies`, `llm_idempotency_keys`, `llm_eval_scores`,
   `llm_content_records`, `llm_content_audit`, `llm_delegated_links`,
-  `llm_delegated_uses`, `llm_request_attempts`, `llm_schema_migrations`. Never store
+  `llm_delegated_uses`, `llm_request_attempts`, `llm_users`, `llm_user_audit`,
+  `llm_schema_migrations`. Never store
   plaintext credentials, prompt/response content or user profile data.
 - Key versions are the BYOK rotation unit: at most one `active` per account, enforced by
   the repository (retire the previous one in the same transaction); the account row keeps
@@ -164,6 +165,24 @@ cli/        (standalone lightweight CLI; sync track only)
   the delegated token in the request body/arguments is its whole authority.
 - The storage seam is async-only (async dispatch + async pool; the CLI has no DB). Do not
   add a sync twin for symmetry.
+
+## Local users and trace context
+
+- `llm_users` is one row per opaque principal key `(issuer, subject, principal_type)`
+  under a unique index; `llm_user_audit` records `provisioned` / `seen` / `disabled` with
+  the actor key. A local user is an identifier: client id, status and timestamps only, no
+  name/email/role/group. `AsyncUserRepository.provision()` is idempotent and race-safe
+  (unique constraint + `find_one_or_create`), touches `last_seen_at` and never re-enables
+  a disabled row.
+- The chat action and the SSE route admit the caller through `LocalUserGate` before the
+  service: a disabled user is `not_entitled` with `details.reason=user_disabled`. The
+  resolved `local_user_id` is stored on `llm_requests`.
+- `contracts/tracing.py` owns `TraceContext`: a valid inbound W3C `traceparent` is
+  continued as a new span (inbound span is the parent), an invalid one is ignored, and
+  `X-Request-Id` or a generated id fills `request_id`. REST and SSE responses echo
+  `X-Request-Id` and our `traceparent`; request rows keep `caller_app_id` and
+  `parent_request_id`. The response `trace_id` keeps its earlier semantics (W3C trace id >
+  inbound request id > generated request id).
 
 ## Content retention (governed, off by default)
 
