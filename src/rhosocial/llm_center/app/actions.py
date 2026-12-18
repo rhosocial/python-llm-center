@@ -15,6 +15,16 @@ from ..contracts.admin import (
     PriceView,
     ProviderAccountInput,
     ProviderAccountView,
+    ProviderKeyAddInput,
+    ProviderKeyListInput,
+    ProviderKeyStatusInput,
+    ProviderKeyVersionList,
+    ProviderKeyVersionView,
+    QuotaPolicyDisableInput,
+    QuotaPolicyList,
+    QuotaPolicyQuery,
+    QuotaPolicyUpsertInput,
+    QuotaPolicyView,
     UsageQuery,
     UsageSummary,
 )
@@ -25,7 +35,12 @@ from ..contracts.principal import PrincipalKey
 from ..contracts.scopes import Scopes
 from ..services.async_ import AsyncChatService
 from ..storage.content import AsyncContentRepository
-from ..storage.repositories import AsyncCatalogRepository, AsyncUsageRepository
+from ..storage.quota import AsyncQuotaPolicyRepository
+from ..storage.repositories import (
+    AsyncCatalogRepository,
+    AsyncProviderKeyRepository,
+    AsyncUsageRepository,
+)
 
 
 class ListModelsInput(ContractInput):
@@ -66,9 +81,13 @@ class StorageBackedAction(AsyncAction):
         self,
         catalog: AsyncCatalogRepository | None = None,
         usage: AsyncUsageRepository | None = None,
+        keys: AsyncProviderKeyRepository | None = None,
+        policies: AsyncQuotaPolicyRepository | None = None,
     ) -> None:
         self._catalog = catalog
         self._usage = usage
+        self._keys = keys
+        self._policies = policies
 
     def require_catalog(self) -> AsyncCatalogRepository:
         if self._catalog is None:
@@ -79,6 +98,16 @@ class StorageBackedAction(AsyncAction):
         if self._usage is None:
             raise ServiceUnavailable("operational storage is not configured")
         return self._usage
+
+    def require_keys(self) -> AsyncProviderKeyRepository:
+        if self._keys is None:
+            raise ServiceUnavailable("operational storage is not configured")
+        return self._keys
+
+    def require_policies(self) -> AsyncQuotaPolicyRepository:
+        if self._policies is None:
+            raise ServiceUnavailable("operational storage is not configured")
+        return self._policies
 
 
 class UpsertProviderAccountAction(StorageBackedAction):
@@ -104,6 +133,49 @@ class UpsertProviderAccountAction(StorageBackedAction):
             key_fingerprint=data.key_fingerprint,
             key_version=data.key_version,
         )
+
+
+class ListProviderKeysAction(StorageBackedAction):
+    """List an account's key versions (fingerprint, label, status only)."""
+
+    async def run(self, ctx: ActionContext) -> ProviderKeyVersionList:
+        ctx.require_identity()
+        data = ProviderKeyListInput.coerce(ctx.input)
+        return await self.require_keys().list_versions(data.account_id)
+
+
+class AddProviderKeyAction(StorageBackedAction):
+    """Add a key version; activating it rotates the account atomically."""
+
+    async def run(self, ctx: ActionContext) -> ProviderKeyVersionView:
+        ctx.require_identity()
+        data = ProviderKeyAddInput.coerce(ctx.input)
+        return await self.require_keys().add(
+            data.account_id,
+            data.key_reference,
+            data.key_fingerprint,
+            data.key_version,
+            weight=data.weight,
+            activate=data.activate,
+        )
+
+
+class ActivateProviderKeyAction(StorageBackedAction):
+    """Make one key version active, retiring the previous one."""
+
+    async def run(self, ctx: ActionContext) -> ProviderKeyVersionView:
+        ctx.require_identity()
+        data = ProviderKeyStatusInput.coerce(ctx.input)
+        return await self.require_keys().activate(data.account_id, data.key_version)
+
+
+class RetireProviderKeyAction(StorageBackedAction):
+    """Take one key version out of service."""
+
+    async def run(self, ctx: ActionContext) -> ProviderKeyVersionView:
+        ctx.require_identity()
+        data = ProviderKeyStatusInput.coerce(ctx.input)
+        return await self.require_keys().retire(data.account_id, data.key_version)
 
 
 class UpsertModelAction(StorageBackedAction):
@@ -141,6 +213,33 @@ class UsageSummaryAction(StorageBackedAction):
         ctx.require_identity()
         query = UsageQuery.coerce(ctx.input)
         return await self.require_usage().summarize(query)
+
+
+class ListQuotaPoliciesAction(StorageBackedAction):
+    """List stored quota policies, active only unless asked otherwise."""
+
+    async def run(self, ctx: ActionContext) -> QuotaPolicyList:
+        ctx.require_identity()
+        query = QuotaPolicyQuery.coerce(ctx.input)
+        return await self.require_policies().list(query)
+
+
+class UpsertQuotaPolicyAction(StorageBackedAction):
+    """Create or update the one policy of a scope tuple."""
+
+    async def run(self, ctx: ActionContext) -> QuotaPolicyView:
+        ctx.require_identity()
+        data = QuotaPolicyUpsertInput.coerce(ctx.input)
+        return await self.require_policies().upsert(data)
+
+
+class DisableQuotaPolicyAction(StorageBackedAction):
+    """Deactivate the policy of a scope tuple."""
+
+    async def run(self, ctx: ActionContext) -> QuotaPolicyView:
+        ctx.require_identity()
+        data = QuotaPolicyDisableInput.coerce(ctx.input)
+        return await self.require_policies().disable(data)
 
 
 class ReadContentAction(AsyncAction):

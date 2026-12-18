@@ -12,11 +12,17 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
-from rhosocial.agentplane.errors import ServiceUnavailable
+from rhosocial.agentplane.errors import NotFound, ServiceUnavailable
 
-from ..contracts.admin import UsageQuery, UsageSummary
+from ..contracts.admin import (
+    ProviderKeyStatus,
+    ProviderKeyVersionList,
+    ProviderKeyVersionView,
+    UsageQuery,
+    UsageSummary,
+)
 from ..contracts.errors import InvalidRequest, QuotaExceeded
 from ..contracts.idempotency import IdempotencyClaim
 from ..contracts.models import (
@@ -38,6 +44,7 @@ from .records import (
     AsyncModelVersionRecord,
     AsyncPriceVersionRecord,
     AsyncProviderAccountRecord,
+    AsyncProviderKeyVersionRecord,
     AsyncQuotaWindowRecord,
     AsyncRequestRecord,
     AsyncUsageLedgerRecord,
@@ -268,6 +275,271 @@ class AsyncCatalogRepository(AsyncRepository):
             raise
         except Exception as exc:  # noqa: BLE001
             raise self.unavailable("catalog storage unavailable", exc) from exc
+
+
+class AsyncProviderKeyRepository(AsyncRepository):
+    """Key versions of provider accounts, with at most one active per account.
+
+    ``active`` is an invariant, not a suggestion: every operation that makes a
+    row active first retires the account's other active rows in the same
+    transaction. The provider-account row keeps mirroring the active version
+    (reference, fingerprint, label) for consumers that predate versions; when
+    no version is active its key fields are cleared.
+
+    Only references and fingerprints are stored or returned. Listing a key
+    version never includes the reference at all, and no output ever carries
+    secret material.
+    """
+
+    ACTIVE = "active"
+    RETIRED = "retired"
+    REVOKED = "revoked"
+
+    @classmethod
+    def status_rank(cls, status: str) -> int:
+        """Listing order: active first, then retired, then revoked."""
+        if status == cls.ACTIVE:
+            return 0
+        if status == cls.RETIRED:
+            return 1
+        return 2
+
+    @classmethod
+    def view(cls, record: AsyncProviderKeyVersionRecord) -> ProviderKeyVersionView:
+        """Project a stored row onto the public view (no reference)."""
+        return ProviderKeyVersionView(
+            id=int(record.id or 0),
+            account_id=record.account_id,
+            key_version=record.key_version,
+            key_fingerprint=record.key_fingerprint,
+            status=cast(ProviderKeyStatus, record.status),
+            weight=record.weight,
+            created_at=AsyncRepository.as_utc(record.created_at),
+        )
+
+    @classmethod
+    def sorted_for_listing(
+        cls, records: list[AsyncProviderKeyVersionRecord]
+    ) -> list[AsyncProviderKeyVersionRecord]:
+        """Active first, then weight (highest first), then newest first."""
+        return sorted(
+            records,
+            key=lambda record: (
+                cls.status_rank(record.status),
+                -record.weight,
+                -int(record.id or 0),
+            ),
+        )
+
+    async def account(self, account_id: int, *, lock: bool = False) -> AsyncProviderAccountRecord:
+        """The account a key version belongs to, or ``not_found``.
+
+        Mutations lock the account row on dialects that support it: every key
+        change of one account is then serialized, which is what keeps the
+        single-active invariant true under concurrency.
+        """
+        query = AsyncProviderAccountRecord.query().where(
+            AsyncProviderAccountRecord.c.id == account_id
+        )
+        record = await (self.locked(query) if lock else query).one()
+        if record is None:
+            raise NotFound(
+                "provider account does not exist",
+                details={"account_id": account_id},
+            )
+        return cast(AsyncProviderAccountRecord, record)
+
+    async def active_records(self, account_id: int) -> list[AsyncProviderKeyVersionRecord]:
+        """Every ``active`` row of an account, best candidate first."""
+        records = (
+            await AsyncProviderKeyVersionRecord.query()
+            .where(AsyncProviderKeyVersionRecord.c.account_id == account_id)
+            .all()
+        )
+        active = [record for record in records if record.status == self.ACTIVE]
+        return sorted(active, key=lambda record: (-record.weight, -int(record.id or 0)))
+
+    async def mirror_account(
+        self,
+        account: AsyncProviderAccountRecord,
+        record: AsyncProviderKeyVersionRecord | None,
+    ) -> None:
+        """Point the compatibility columns at the active version (or clear)."""
+        account.key_reference = record.key_reference if record is not None else ""
+        account.key_fingerprint = record.key_fingerprint if record is not None else ""
+        account.key_version = record.key_version if record is not None else ""
+        await account.save()
+
+    async def retire_other_active(
+        self,
+        account_id: int,
+        keep: str | None = None,
+    ) -> None:
+        """Retire every active row except *keep*; the invariant's enforcement."""
+        for record in await self.active_records(account_id):
+            if keep is not None and record.key_version == keep:
+                continue
+            record.status = self.RETIRED
+            await record.save()
+
+    async def add(
+        self,
+        account_id: int,
+        key_reference: str,
+        key_fingerprint: str,
+        key_version: str,
+        *,
+        weight: int = 100,
+        activate: bool = True,
+    ) -> ProviderKeyVersionView:
+        """Add a version; activating it rotates the account in one transaction."""
+        try:
+            async with self._storage.connection():
+                async with AsyncProviderKeyVersionRecord.transaction():
+                    account = await self.account(account_id, lock=True)
+                    existing = (
+                        await AsyncProviderKeyVersionRecord.query()
+                        .where(AsyncProviderKeyVersionRecord.c.account_id == account_id)
+                        .where(AsyncProviderKeyVersionRecord.c.key_version == key_version)
+                        .one()
+                    )
+                    if existing is not None:
+                        raise InvalidRequest(
+                            "key version already exists for this account",
+                            details={"account_id": account_id, "key_version": key_version},
+                        )
+                    if activate:
+                        await self.retire_other_active(account_id)
+                    record = AsyncProviderKeyVersionRecord(
+                        account_id=account_id,
+                        key_reference=key_reference,
+                        key_fingerprint=key_fingerprint,
+                        key_version=key_version,
+                        status=self.ACTIVE if activate else self.RETIRED,
+                        weight=weight,
+                    )
+                    await record.save()
+                    if activate:
+                        await self.mirror_account(account, record)
+                    return self.view(record)
+        except (InvalidRequest, NotFound):
+            raise
+        except Exception as exc:  # noqa: BLE001 - mapped to the normalized envelope
+            raise self.unavailable("provider key storage unavailable", exc) from exc
+
+    async def activate(self, account_id: int, key_version: str) -> ProviderKeyVersionView:
+        """Make one version active, retiring the previous one in the transaction."""
+        try:
+            async with self._storage.connection():
+                async with AsyncProviderKeyVersionRecord.transaction():
+                    account = await self.account(account_id, lock=True)
+                    record = (
+                        await AsyncProviderKeyVersionRecord.query()
+                        .where(AsyncProviderKeyVersionRecord.c.account_id == account_id)
+                        .where(AsyncProviderKeyVersionRecord.c.key_version == key_version)
+                        .one()
+                    )
+                    if record is None:
+                        raise NotFound(
+                            "key version does not exist for this account",
+                            details={"account_id": account_id, "key_version": key_version},
+                        )
+                    if record.status == self.REVOKED:
+                        raise InvalidRequest(
+                            "a revoked key version cannot be activated",
+                            details={"account_id": account_id, "key_version": key_version},
+                        )
+                    await self.retire_other_active(account_id, keep=key_version)
+                    record.status = self.ACTIVE
+                    await record.save()
+                    await self.mirror_account(account, record)
+                    return self.view(record)
+        except (InvalidRequest, NotFound):
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("provider key storage unavailable", exc) from exc
+
+    async def retire(self, account_id: int, key_version: str) -> ProviderKeyVersionView:
+        """Take one version out of service; the account mirrors the survivor."""
+        try:
+            async with self._storage.connection():
+                async with AsyncProviderKeyVersionRecord.transaction():
+                    account = await self.account(account_id, lock=True)
+                    record = (
+                        await AsyncProviderKeyVersionRecord.query()
+                        .where(AsyncProviderKeyVersionRecord.c.account_id == account_id)
+                        .where(AsyncProviderKeyVersionRecord.c.key_version == key_version)
+                        .one()
+                    )
+                    if record is None:
+                        raise NotFound(
+                            "key version does not exist for this account",
+                            details={"account_id": account_id, "key_version": key_version},
+                        )
+                    record.status = self.RETIRED
+                    await record.save()
+                    survivors = await self.active_records(account_id)
+                    await self.mirror_account(account, survivors[0] if survivors else None)
+                    return self.view(record)
+        except NotFound:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("provider key storage unavailable", exc) from exc
+
+    async def revoke(self, account_id: int, key_version: str) -> ProviderKeyVersionView:
+        """Permanently revoke one version; a revoked version cannot come back."""
+        try:
+            async with self._storage.connection():
+                async with AsyncProviderKeyVersionRecord.transaction():
+                    account = await self.account(account_id, lock=True)
+                    record = (
+                        await AsyncProviderKeyVersionRecord.query()
+                        .where(AsyncProviderKeyVersionRecord.c.account_id == account_id)
+                        .where(AsyncProviderKeyVersionRecord.c.key_version == key_version)
+                        .one()
+                    )
+                    if record is None:
+                        raise NotFound(
+                            "key version does not exist for this account",
+                            details={"account_id": account_id, "key_version": key_version},
+                        )
+                    record.status = self.REVOKED
+                    await record.save()
+                    survivors = await self.active_records(account_id)
+                    await self.mirror_account(account, survivors[0] if survivors else None)
+                    return self.view(record)
+        except NotFound:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("provider key storage unavailable", exc) from exc
+
+    async def active_for(self, account_id: int) -> ProviderKeyVersionView | None:
+        """The active version chosen by status, then weight (highest wins)."""
+        try:
+            async with self._storage.connection():
+                active = await self.active_records(account_id)
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("provider key storage unavailable", exc) from exc
+        return self.view(active[0]) if active else None
+
+    async def list_versions(self, account_id: int) -> ProviderKeyVersionList:
+        """Every version of an account: fingerprint, label and status only."""
+        try:
+            async with self._storage.connection():
+                await self.account(account_id)
+                records = (
+                    await AsyncProviderKeyVersionRecord.query()
+                    .where(AsyncProviderKeyVersionRecord.c.account_id == account_id)
+                    .all()
+                )
+        except NotFound:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("provider key storage unavailable", exc) from exc
+        return ProviderKeyVersionList(
+            account_id=account_id,
+            keys=tuple(self.view(record) for record in self.sorted_for_listing(records)),
+        )
 
 
 class AsyncUsageRepository(AsyncRepository):

@@ -51,6 +51,16 @@ class LlmMigrator:
             tables=LlmSchema.CONTENT_MODELS,
             indexes=LlmSchema.CONTENT_INDEXES,
         ),
+        # Version 3 belongs to the provider-registry line (provider protocol
+        # and display name), which is not part of this branch. The history is
+        # append-only per version, so this branch applies 1, 2 and 4; a
+        # deployment that later merges the registry line applies 3 after.
+        Migration(
+            version=4,
+            name="provider key versions and quota policies",
+            tables=LlmSchema.POLICY_MODELS,
+            indexes=LlmSchema.POLICY_INDEXES,
+        ),
     )
 
     def __init__(self, backend: Any, *, schema: str | None = LlmSchema.SCHEMA) -> None:

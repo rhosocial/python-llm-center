@@ -11,11 +11,12 @@ and **not** part of `agentplane-console`.
 ## Status
 
 Provider-neutral core, OpenAI-compatible provider, agentplane application skeleton,
-lightweight CLI and the persistent operational state: catalog, provider key references,
-request metadata, usage ledger, idempotency, per-principal quota reservation/settlement,
-administration actions (REST/MCP/CLI), versioned migrations and a `llm-center-db` CLI.
-Governed content retention (off by default) and exact idempotent replay are implemented on
-top of the same storage; the default deployment keeps no content.
+lightweight CLI and the persistent operational state: catalog, provider key references and
+key versions (BYOK rotation), request metadata, usage ledger, idempotency, quota windows
+with principal/client policy resolution, administration actions (REST/MCP/CLI), versioned
+migrations and a `llm-center-db` CLI. Governed content retention (off by default) and exact
+idempotent replay are implemented on top of the same storage; the default deployment keeps
+no content.
 
 ## Layout
 
@@ -108,17 +109,25 @@ bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer,
 | MCP | `llm_models_list` | non-streaming catalog |
 | MCP | `llm_chat` | non-streaming completion; the center never executes tools |
 | REST admin | `POST /v1/admin/provider-accounts` | scope `llm.providers:admin`; key reference only |
+| REST admin | `GET /v1/admin/provider-accounts/{account_id}/keys` | scope `llm.providers:admin`; versions without references |
+| REST admin | `POST /v1/admin/provider-accounts/{account_id}/keys` | scope `llm.providers:admin`; add a version, rotate when active |
+| REST admin | `POST /v1/admin/provider-accounts/{account_id}/keys/{key_version}/activate` | scope `llm.providers:admin` |
+| REST admin | `POST /v1/admin/provider-accounts/{account_id}/keys/{key_version}/retire` | scope `llm.providers:admin` |
 | REST admin | `POST /v1/admin/models` | scope `llm.models:admin`; model version + price |
 | REST admin | `POST /v1/admin/prices` | scope `llm.models:admin`; immutable price version |
 | REST admin | `GET /v1/admin/usage` | scope `llm.usage:read`; filtered usage/cost summary |
+| REST admin | `GET /v1/admin/quota-policies` | scope `llm.usage:read`; stored policies |
+| REST admin | `POST /v1/admin/quota-policies` | scope `llm.quota:admin`; upsert one scope |
+| REST admin | `POST /v1/admin/quota-policies/disable` | scope `llm.quota:admin`; deactivate one scope |
 | REST admin | `GET /v1/admin/content/{request_id}` | scope `llm.content:read`; own content, `llm.content:admin` crosses principals |
 | MCP admin | `llm_providers_upsert`, `llm_models_upsert`, `llm_prices_upsert`, `llm_usage_summary` | same actions over MCP |
 | Manifest | `GET /.well-known/agent-app.json` | `app_id="llm"`, permissions, capabilities |
 | Probes | `/livez`, `/readyz` | mounted by the agentplane REST surface |
 
 App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.models:read`,
-`llm.providers:admin`, `llm.models:admin`, `llm.usage:read`, `llm.content:read`,
-`llm.content:admin`.
+`llm.providers:admin`, `llm.models:admin`, `llm.usage:read`, `llm.quota:admin`,
+`llm.content:read`, `llm.content:admin`. The key-version and quota-policy admin actions are
+REST-only; the older admin actions are also mounted on MCP and the agentplane CLI.
 
 ### Chat contract (P0)
 
@@ -154,11 +163,13 @@ models on SQLite.
 | Table | Holds |
 |---|---|
 | `llm_provider_accounts` | provider, base URL, key *reference*, fingerprint, version, region |
+| `llm_provider_key_versions` | per-account key versions: reference, fingerprint, status, weight |
 | `llm_model_versions` | catalog model versions, capability snapshot, price version |
 | `llm_price_versions` | immutable captured prices (`numeric`, never float) |
 | `llm_requests` | request metadata: trace id, principal key/client, binding, usage, cost, latency |
 | `llm_usage_ledger` | append-only accounting entries tied to request and idempotency key |
 | `llm_quota_windows` | fixed-window counters: limit, reserved and used tokens |
+| `llm_quota_policies` | per-scope limits: issuer, subject/client wildcards, window, priority |
 | `llm_idempotency_keys` | one key per principal, `in_progress` / `completed`, TTL |
 | `llm_content_records` | optional encrypted request/response content with TTL |
 | `llm_content_audit` | content reads and purges (never content) |
@@ -168,6 +179,10 @@ Guarantees and boundaries:
 
 - Provider API keys never enter the database, logs or the catalog: only the KMS/secret-store
   reference, a fingerprint and a version.
+- Key versions are the BYOK rotation unit. At most one version per account is `active`
+  (`active` / `retired` / `revoked`); the repository enforces it by retiring the previous
+  version in the same transaction, and the account row mirrors the active version. Adding an
+  active version is rotation; key listings never return the reference at all.
 - Request/response content is not persisted by default. It is stored only when a deployment
   enables governed retention (below); the idempotency fingerprint is always a SHA-256 of the
   canonical request, never the request itself.
@@ -178,10 +193,14 @@ Guarantees and boundaries:
 - Storage failures are fail-closed: repositories raise `service_unavailable` (503) instead of
   silently skipping accounting. A retention write is the one auxiliary exception: it is
   logged and the served response is not lost.
-- Quota: a fixed UTC window per principal (`minute` / `hour` / `day`). A request reserves its
-  estimated input plus `max_output_tokens`; over-limit is `quota_exceeded` (429 with
-  `Retry-After`), and an impossible reservation (storage failure) is `service_unavailable`
-  (503). Settling charges the real usage; releasing returns the reservation untouched.
+- Quota: a fixed UTC window per principal (`minute` / `hour` / `day`). The effective policy
+  is resolved per request: exact `(issuer, subject, client_id)` > subject
+  `(issuer, subject, *)` > client `(issuer, *, client_id)` > issuer-wide `(issuer, *, *)` >
+  the configured global default (documented precedence, tested level by level). A request
+  reserves its estimated input plus `max_output_tokens`; over-limit is `quota_exceeded`
+  (429 with `Retry-After`), and an impossible reservation (storage failure) is
+  `service_unavailable` (503). Settling charges the real usage; releasing returns the
+  reservation untouched.
 - Schema changes go through `LlmMigrator` (`llm-center-db migrate`), never ad-hoc DDL in a
   request path. `provision()` remains a test/bootstrap helper.
 - The storage seam is async-only (the app dispatch and PostgreSQL pool are async; the
@@ -238,7 +257,8 @@ Semantics:
 `LLM_CENTER_KEYCLOAK_ISSUER`, `LLM_CENTER_KEYCLOAK_AUDIENCE`,
 `LLM_CENTER_KEYCLOAK_JWKS_URI`, `LLM_CENTER_PUBLIC_BASE_URL`,
 `LLM_CENTER_QUOTA_WINDOW_KIND` (`minute` | `hour` | `day`),
-`LLM_CENTER_QUOTA_WINDOW_TOKENS` (0 disables quota enforcement),
+`LLM_CENTER_QUOTA_WINDOW_TOKENS` (the global default policy; 0 disables enforcement
+unless a stored policy matches the principal),
 `LLM_CENTER_SAMPLING` and `LLM_CENTER_STRUCTURED_OUTPUT` (comma-separated capability
 declarations for the configured model), and the `LLM_CENTER_CONTENT_*` variables above.
 
@@ -280,14 +300,14 @@ $env:LLM_CENTER_TEST_POSTGRES_SSLMODE = 'verify-full'
 ## Roadmap
 
 - **Next**: background reclaim of quota reservations leaked by a hard disconnect, ledger
-  and content partitioning at production volume, a Web management surface if operators
-  need one, and BYOK/multi-key rotation.
+  and content partitioning at production volume, and a Web management surface if operators
+  need one.
 - **P1**: affinity routing, pre-first-output retry/fallback, capability-gated sampling
   parameters (`temperature`, `top_p`, `seed`, ...), structured output (`json_object` /
   `json_schema` strict), observability (TTFT, fallback count, cache hits), optional
   embeddings/rerank when a real consumer exists.
-- **P2**: evaluation scores/quality feedback, richer principal/client quota policies,
-  future multi-tenant schema isolation if the platform adopts it.
+- **P2**: evaluation scores/quality feedback, future multi-tenant schema isolation if the
+  platform adopts it.
 
 ## License
 
