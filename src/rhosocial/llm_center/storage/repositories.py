@@ -76,6 +76,7 @@ from ..contracts.observability import (
 )
 from ..contracts.principal import PrincipalKey, PrincipalType
 from ..contracts.quota import QuotaPolicy, QuotaReservation
+from ..contracts.tracing import RequestProvenance
 from .module import LlmStorageModule
 from .records import (
     AsyncDelegatedLinkRecord,
@@ -690,15 +691,26 @@ class AsyncUsageRepository(AsyncRepository):
         trace_id: str = "",
         ttft_ms: int | None = None,
         attempts: tuple[RequestAttempt, ...] = (),
+        provenance: RequestProvenance | None = None,
     ) -> int:
         """Append the request row, its ledger entry and its attempt rows in one transaction."""
         binding = selection.binding
+        local_user_id: int | None = None
+        caller_app_id: str | None = None
+        parent_request_id: str | None = None
+        if provenance is not None:
+            local_user_id = provenance.local_user_id
+            caller_app_id = provenance.caller_app_id or None
+            parent_request_id = provenance.parent_request_id or None
         record = AsyncRequestRecord(
             principal_issuer=principal.issuer,
             principal_subject=principal.subject,
             principal_type=principal.principal_type,
             principal_client_id=principal.client_id,
             trace_id=trace_id or (response.trace_id if response is not None else ""),
+            local_user_id=local_user_id,
+            caller_app_id=caller_app_id,
+            parent_request_id=parent_request_id,
             model_id=binding.model,
             provider=binding.provider,
             upstream_model=binding.upstream_model,
@@ -1029,6 +1041,9 @@ class AsyncUsageRepository(AsyncRepository):
             principal_subject=record.principal_subject,
             principal_type=record.principal_type,
             principal_client_id=record.principal_client_id,
+            local_user_id=record.local_user_id,
+            caller_app_id=record.caller_app_id or "",
+            parent_request_id=record.parent_request_id or "",
             model_id=record.model_id,
             provider=record.provider,
             upstream_model=record.upstream_model,

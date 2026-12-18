@@ -46,11 +46,25 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - `POST /v1/chat/stream` is a custom FastAPI SSE route because agentplane's REST action
   shell always returns `JSONResponse`. It performs the same bearer/scope check, typed
   request parse and service call; it is not a separate business path.
+- The chat action and the SSE route admit the caller through its local user row before
+  calling the service: JIT provisioning keyed by `(issuer, subject, principal_type)`, and a
+  disabled user is refused (`not_entitled`, details `reason=user_disabled`). The same path
+  resolves W3C trace context from `traceparent` / `X-Request-Id` (an invalid traceparent is
+  ignored, never a 400) and records `caller_app_id` / `parent_request_id` on the request
+  row; REST and SSE responses echo `X-Request-Id` and our `traceparent`.
 - The center is the only counter owner for usage/quota/rate: never add a second RBAC, never
   store user profile/roles/groups, never query console or `python-user` tables. Console
   consumes typed interfaces, never `llm` tables directly.
 - Single-tenant premise: no `tenant_id` fields, no tenant claim. Principal keys are opaque:
   users `(issuer, subject)`, services `(issuer, client_id)`; principal types `user | service`.
+- Local users are identifiers, not profiles: `llm_users` stores the opaque key, the
+  presenting client id, a status and timestamps; `llm_user_audit` records provisioned /
+  seen / disabled with the actor key. JIT provisioning is idempotent and race-safe under
+  the unique key; a disabled user is never re-enabled by a request.
+- Trace context is W3C Trace Context: continue a valid `traceparent` (new span, inbound
+  span as parent), ignore an invalid one, fill the request id from `X-Request-Id` or
+  generate it. The response `trace_id` keeps the earlier semantics (W3C trace id >
+  inbound request id > generated).
 - Production storage: PostgreSQL in independent schema `llm` (`storage/`), behind
   `AsyncStorageModule`. Provider secrets live in KMS/secret store; the DB stores only
   references/fingerprints/versions. Request/response content is not persisted by default;

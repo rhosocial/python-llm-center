@@ -187,6 +187,12 @@ class AsyncRequestRecord(
     )
     trace_id: Annotated[str, UseSqlType(VarCharType(length=128))] = ""
     principal_client_id: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    #: The local user row this principal provisioned to (None before migration 9).
+    local_user_id: int | None = None
+    #: The OAuth client that presented the credential (call-chain metadata).
+    caller_app_id: Annotated[str | None, UseSqlType(VarCharType(length=200))] = None
+    #: The inbound ``X-Request-Id`` of the calling application.
+    parent_request_id: Annotated[str | None, UseSqlType(VarCharType(length=200))] = None
     model_id: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     provider: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
     upstream_model: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
@@ -551,6 +557,65 @@ class AsyncDelegatedUseRecord(UtcTimestampMixin, AsyncActiveRecord):
     link_id: int | None = None
     channel: Annotated[str, UseSqlType(VarCharType(length=16))] = "rest"
     outcome: Annotated[str, UseSqlType(VarCharType(length=16))] = "ok"
+    actor_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    actor_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    actor_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"
+    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncLocalUserRecord(UtcTimestampMixin, AsyncActiveRecord):
+    """One local user: an opaque principal key plus audit metadata.
+
+    The identity is ``(issuer, subject, principal_type)`` under a database
+    unique index; ``client_id`` is the last presenting OAuth client and
+    ``status`` is ``active`` / ``disabled``. Nothing here is a profile: no
+    name, email, role or group is stored.
+    """
+
+    __table_name__ = "llm_users"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    principal_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"
+    client_id: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    status: Annotated[str, UseSqlType(VarCharType(length=16))] = "active"
+    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+    last_seen_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncLocalUserAuditRecord(UtcTimestampMixin, AsyncActiveRecord):
+    """One local-user lifecycle event: provisioned, seen or disabled.
+
+    The actor is the principal that caused the event (the caller itself on
+    provisioning, an operator when one disables a user). Never a profile.
+    """
+
+    __table_name__ = "llm_user_audit"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    local_user_id: int = 0
+    action: Annotated[str, UseSqlType(VarCharType(length=16))] = "seen"
     actor_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     actor_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     actor_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"

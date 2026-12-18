@@ -35,7 +35,9 @@ surface (Jinja, behind `LLM_CENTER_WEB_ENABLED`) adds a developer portal and an
 administration console with OIDC login, CSRF-checked forms, step-up content reads and
 six-language catalogs. One-time delegated access links let a user read their own usage on
 Web, REST or MCP without an account in the center; the token is stored only as its SHA-256
-hash.
+hash. Each authenticated caller is also provisioned just in time into a local user row
+(an opaque principal key, never a profile) and every request propagates W3C trace context
+so a call chain stays correlatable across applications.
 
 ## Layout
 
@@ -43,7 +45,7 @@ hash.
 src/rhosocial/llm_center/
 ├── contracts/          provider-neutral request/response/stream models (chat, embeddings,
 │                       rerank, evaluation), errors, catalog, cost (Decimal), tokens,
-│                       deadline, quota, content policy, principal
+│                       deadline, quota, content policy, principal, tracing
 ├── providers/          provider boundary; openai/ (chat completions and embeddings),
 │                       openai_responses/, anthropic/ codecs, sync + async httpx clients,
 │                       and registry.py for the stable protocol names (openai_chat default)
@@ -416,7 +418,7 @@ models on SQLite.
 | `llm_provider_key_versions` | per-account key versions: reference, fingerprint, status, weight |
 | `llm_model_versions` | catalog model versions, capability snapshot, price version |
 | `llm_price_versions` | immutable captured prices (`numeric`, never float) |
-| `llm_requests` | request metadata: trace id, principal key/client, binding, usage, cost, latency, TTFT, fallback count |
+| `llm_requests` | request metadata: trace id, principal key/client, local user, caller app and parent request ids, binding, usage, cost, latency, TTFT, fallback count |
 | `llm_request_attempts` | one row per provider attempt: request id, attempt index, provider, protocol, upstream model, revision, latency, TTFT, outcome, error code, retryable, produced output |
 | `llm_usage_ledger` | append-only accounting entries tied to request and idempotency key |
 | `llm_quota_windows` | fixed-window counters: limit, reserved and used tokens |
@@ -427,6 +429,8 @@ models on SQLite.
 | `llm_eval_scores` | evaluation metric name, Decimal score, source and request id |
 | `llm_delegated_links` | delegated links: SHA-256 token hash, principal key, scopes, purpose, state, uses, expiry |
 | `llm_delegated_uses` | append-only redemption audit: link, channel, outcome, actor key and time (never a token) |
+| `llm_users` | local user identity: opaque `(issuer, subject, principal_type)` key, client id, status, first/last seen |
+| `llm_user_audit` | local-user lifecycle audit: provisioned, seen or disabled, with the actor key |
 | `llm_schema_migrations` | applied migration versions (the migrator's history) |
 
 Guarantees and boundaries:
@@ -537,6 +541,28 @@ the surfaces design, not a second login system.
 - **Audit**: every attempt is a row in `llm_delegated_uses` (link or none, channel
   `web`/`rest`/`mcp`, outcome, actor key when the channel had an identity, time) -- never
   the token.
+
+## Local users and trace propagation
+
+Every authenticated caller of the chat action or the SSE route is provisioned just in
+time into `llm_users`: one row per opaque key `(issuer, subject, principal_type)` under a
+unique index (service principals included, subject = client id). The row is an identifier
+only -- the presenting client id, an `active`/`disabled` status and first/last-seen
+timestamps; no name, email, role or group is stored. Provisioning is idempotent and
+race-safe (unique constraint plus `find_one_or_create`), touches `last_seen_at` and
+appends one `llm_user_audit` row (`provisioned` / `seen`). A disabled user is refused with
+`not_entitled` (details `reason=user_disabled`) and is never re-enabled by a request;
+`AsyncUserRepository.disable()` is the operator transition. The request row keeps the
+resolved `local_user_id`.
+
+Tracing follows W3C Trace Context: a valid inbound `traceparent` is continued (its trace
+id is kept, our hop is a new span whose parent is the inbound span), an invalid one is
+ignored rather than rejected, and `X-Request-Id` (or a generated id) fills the request id.
+The response echoes `X-Request-Id` and our own `traceparent` on REST and SSE. Each
+request row records `caller_app_id` (the presenting OAuth client) and
+`parent_request_id` (the inbound `X-Request-Id`), so `trace_id` -> request -> parent
+request forms the call chain. The response `trace_id` keeps its earlier meaning: the W3C
+trace id when a traceparent arrived, otherwise the inbound request id.
 
 ## Operational metrics
 

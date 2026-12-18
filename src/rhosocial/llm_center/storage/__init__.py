@@ -25,6 +25,8 @@ from .records import (
     AsyncDelegatedUseRecord,
     AsyncEvalScoreRecord,
     AsyncIdempotencyRecord,
+    AsyncLocalUserAuditRecord,
+    AsyncLocalUserRecord,
     AsyncModelVersionRecord,
     AsyncPriceVersionRecord,
     AsyncProviderAccountRecord,
@@ -46,6 +48,7 @@ from .repositories import (
     AsyncUsageRepository,
 )
 from .schema import LlmSchema
+from .users import AsyncUserRepository
 
 __all__ = [
     "AsyncCatalogRepository",
@@ -59,6 +62,8 @@ __all__ = [
     "AsyncEvalScoreRepository",
     "AsyncIdempotencyRecord",
     "AsyncIdempotencyRepository",
+    "AsyncLocalUserAuditRecord",
+    "AsyncLocalUserRecord",
     "AsyncModelVersionRecord",
     "AsyncPriceVersionRecord",
     "AsyncProviderAccountRecord",
@@ -73,6 +78,7 @@ __all__ = [
     "AsyncSchemaMigrationRecord",
     "AsyncUsageLedgerRecord",
     "AsyncUsageRepository",
+    "AsyncUserRepository",
     "ContentCipher",
     "ContentKey",
     "ContentKeyProvider",
