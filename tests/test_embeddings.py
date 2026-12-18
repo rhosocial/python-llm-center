@@ -191,6 +191,11 @@ def test_embeddings_request_validation() -> None:
     request = make_request(dimensions=256, deadline_ms=1000, idempotency_key="k-1")
     assert request.input == ("alpha", "beta")
     assert request.dimensions == 256
+    assert request.input_type is None
+    assert make_request(input_type="passage").input_type == "passage"
+
+    with pytest.raises(InvalidRequest):
+        make_request(input_type="document")
 
     with pytest.raises(InvalidRequest):
         make_request(input=[])
@@ -249,6 +254,10 @@ def test_embeddings_codec_payload() -> None:
 
     sized = OpenAIEmbeddingsCodec.build_payload(embeddings_call(dimensions=128))
     assert sized["dimensions"] == 128
+
+    asymmetric = OpenAIEmbeddingsCodec.build_payload(embeddings_call(input_type="query"))
+    assert asymmetric["input_type"] == "query"
+    assert "input_type" not in payload
 
 
 def test_embeddings_codec_reply() -> None:
