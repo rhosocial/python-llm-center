@@ -160,9 +160,10 @@ class LlmSchema:
         return tuple(model.table_name() for model in cls.CONTENT_MODELS)
 
     @classmethod
-    async def create_schema(cls, backend: Any) -> None:
+    async def create_schema(cls, backend: Any, schema: str | None = None) -> None:
         """Create the application schema (PostgreSQL only; SQLite has none)."""
-        await backend.execute(f'CREATE SCHEMA IF NOT EXISTS "{cls.SCHEMA}"')
+        target = schema or cls.SCHEMA
+        await backend.execute(f'CREATE SCHEMA IF NOT EXISTS "{target}"')
 
     @classmethod
     async def create_tables(

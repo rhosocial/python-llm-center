@@ -130,7 +130,9 @@ class AsyncPriceVersionRecord(UtcTimestampMixin, DefaultTimestampMixin, AsyncAct
         return cls.__table_name__
 
 
-class AsyncRequestRecord(_PrincipalFields, UtcTimestampMixin, AsyncActiveRecord):
+class AsyncRequestRecord(
+    _PrincipalFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+):
     """Metadata of one served request: binding, usage, cost, outcome. No content."""
 
     __table_name__ = "llm_requests"
@@ -164,7 +166,9 @@ class AsyncRequestRecord(_PrincipalFields, UtcTimestampMixin, AsyncActiveRecord)
         return cls.__table_name__
 
 
-class AsyncUsageLedgerRecord(_PrincipalFields, UtcTimestampMixin, AsyncActiveRecord):
+class AsyncUsageLedgerRecord(
+    _PrincipalFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+):
     """Append-only accounting entries tied to a request and its idempotency key."""
 
     __table_name__ = "llm_usage_ledger"
@@ -213,7 +217,9 @@ class AsyncIdempotencyRecord(_PrincipalFields, UtcTimestampMixin, AsyncActiveRec
         return cls.__table_name__
 
 
-class AsyncQuotaWindowRecord(_PrincipalFields, UtcTimestampMixin, AsyncActiveRecord):
+class AsyncQuotaWindowRecord(
+    _PrincipalFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+):
     """One counter window per principal and window kind, updated transactionally."""
 
     __table_name__ = "llm_quota_windows"

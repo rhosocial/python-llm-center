@@ -37,6 +37,10 @@
     non-streaming and streaming replay (provider not called, one request row), conflict on
     expired content, 503 on tampered ciphertext, content-read action scoping/audit, and
     503 without storage.
+- `tests/test_postgres_operational_state_round_trip` (in `tests/test_postgres_integration.py`)
+  is opt-in: it runs the real migrations and repositories against a scratch schema on a
+  real PostgreSQL server when `LLM_CENTER_TEST_POSTGRES_HOST` is set, and is skipped
+  otherwise. It always drops its throwaway schema.
 - Storage tests use the real repositories against SQLite; PostgreSQL is the deployment
   backend and is not required locally. Keep each run bounded and never call remote DBs.
 - Do not duplicate business-core assertions in protocol tests beyond what is needed to

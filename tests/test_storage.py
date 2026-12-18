@@ -483,7 +483,7 @@ def test_postgres_settings_defaults_and_secret() -> None:
     assert "s3cret-value" not in repr(settings)
     assert "s3cret-value" not in settings.model_dump_json()
     config = settings.connection_config()
-    assert config.search_path == "llm,public"
+    assert config.options["search_path"] == "llm,public"
     assert config.default_schema == "llm"
     assert config.password == "s3cret-value"
 
