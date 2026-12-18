@@ -2,10 +2,11 @@
 
 """Provider-neutral chat contract, catalog descriptors and stream events.
 
-Only P0 capabilities are represented: text and image input content parts, tool
-definitions and tool calls, explicit needs, and an explicit extensions escape
-hatch. Unknown fields are rejected; unsupported extensions, file sources and
-audio/video/document parts fail validation instead of being ignored.
+Only P0 capabilities are represented: text and image input content parts,
+reasoning parts, tool definitions and tool calls, explicit needs, and an
+explicit extensions escape hatch. Unknown fields are rejected; unsupported
+extensions, file sources and audio/video/document parts fail validation
+instead of being ignored.
 """
 
 from __future__ import annotations
@@ -45,6 +46,32 @@ class TextPart(BaseModel):
 
     type: Literal["text"] = "text"
     text: str
+
+
+class ReasoningPart(BaseModel):
+    """One provider reasoning/thinking segment.
+
+    ``text`` is the visible (or summarized) reasoning text; it may be empty when
+    the provider only returned an opaque token. ``signature`` is an opaque
+    provider token (Anthropic thinking signature, OpenAI Responses
+    ``encrypted_content``, a Mistral ``ThinkChunk`` signature) that must be
+    echoed back verbatim when the conversation continues. ``provider_data`` is
+    an opaque provider round-trip slot: codecs may store provider-specific
+    shapes there (for example an Anthropic ``redacted_thinking`` payload) and
+    the center itself never interprets it.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    text: str = ""
+    signature: str | None = None
+    provider_data: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_payload(self) -> ReasoningPart:
+        if not self.text and self.signature is None and not self.provider_data:
+            raise ValueError("reasoning part must carry text, a signature or provider data")
+        return self
 
 
 #: Input modalities a descriptor may declare. Later slices extend this literal.
@@ -218,8 +245,10 @@ class Message(BaseModel):
     """One input message with role-specific field rules.
 
     Only user messages may carry media; system, assistant and tool content is
-    text. Audio, video and document parts are modeled but refused in this
-    slice, and so are file sources (see the part classes).
+    text. Only assistant messages may carry ``reasoning``, so a prior
+    reasoning/thinking turn can be replayed as history. Audio, video and
+    document parts are modeled but refused in this slice, and so are file
+    sources (see the part classes).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -228,6 +257,7 @@ class Message(BaseModel):
     content: tuple[InputPart, ...] = ()
     tool_calls: tuple[ToolCall, ...] = ()
     tool_call_id: str | None = None
+    reasoning: tuple[ReasoningPart, ...] = ()
 
     @model_validator(mode="after")
     def validate_role_fields(self) -> Message:
@@ -238,6 +268,8 @@ class Message(BaseModel):
             raise ValueError(f"{kinds} content parts are not supported in this slice")
         if self.role != "user" and "image" in part_types:
             raise ValueError(f"{self.role} message accepts text content only")
+        if self.role != "assistant" and self.reasoning:
+            raise ValueError(f"{self.role} message cannot carry reasoning")
         if self.role in {"system", "user"}:
             if self.tool_calls or self.tool_call_id is not None:
                 raise ValueError(f"{self.role} message cannot carry tool fields")
@@ -246,8 +278,8 @@ class Message(BaseModel):
         elif self.role == "assistant":
             if self.tool_call_id is not None:
                 raise ValueError("assistant message cannot carry tool_call_id")
-            if not self.content and not self.tool_calls:
-                raise ValueError("assistant message requires content or tool_calls")
+            if not self.content and not self.tool_calls and not self.reasoning:
+                raise ValueError("assistant message requires content, tool_calls or reasoning")
             ids = [call.id for call in self.tool_calls]
             if len(set(ids)) != len(ids):
                 raise ValueError("assistant tool_calls must have unique ids")
@@ -548,12 +580,19 @@ class Cost(BaseModel):
 
 
 class AssistantMessage(BaseModel):
-    """The model's normalized assistant message."""
+    """The model's normalized assistant message.
+
+    ``reasoning`` carries the provider reasoning/thinking segments of this
+    turn, separate from the visible answer in ``content``. It is kept so a
+    caller can replay the turn as history and so ``finish_reason='length'``
+    with an empty answer still shows where the budget went.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     content: tuple[TextPart, ...] = ()
     tool_calls: tuple[ToolCall, ...] = ()
+    reasoning: tuple[ReasoningPart, ...] = ()
 
 
 class ChatResponse(BaseModel):
@@ -723,6 +762,28 @@ class ResponseStartedEvent(StreamEventBase):
     trace_id: str = ""
 
 
+class ReasoningDeltaEvent(StreamEventBase):
+    """One increment of reasoning text or its opaque signature.
+
+    The event vocabulary is extended additively: providers stream reasoning
+    before the visible answer, so this event precedes the ``text_delta``
+    events of the same turn, and a client that does not render reasoning can
+    ignore it without losing answer text. ``delta`` may be empty when the
+    increment is an opaque ``signature`` (the provider token that must be
+    echoed back on the next turn).
+    """
+
+    type: Literal["reasoning_delta"] = "reasoning_delta"
+    delta: str = ""
+    signature: str | None = None
+
+    @model_validator(mode="after")
+    def validate_payload(self) -> ReasoningDeltaEvent:
+        if not self.delta and not self.signature:
+            raise ValueError("reasoning delta must carry text or a signature")
+        return self
+
+
 class TextDeltaEvent(StreamEventBase):
     type: Literal["text_delta"] = "text_delta"
     delta: str = Field(min_length=1)
@@ -766,6 +827,7 @@ class ErrorEvent(StreamEventBase):
 
 StreamEvent: TypeAlias = Annotated[
     ResponseStartedEvent
+    | ReasoningDeltaEvent
     | TextDeltaEvent
     | ToolCallStartedEvent
     | ToolCallArgumentsDeltaEvent

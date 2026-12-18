@@ -32,6 +32,8 @@ from rhosocial.llm_center.contracts.models import (
     ModelCapabilities,
     ModelDescriptor,
     ModelPrice,
+    ReasoningDeltaEvent,
+    ReasoningPart,
     ResponseCompletedEvent,
     ResponseStartedEvent,
     TextDeltaEvent,
@@ -48,12 +50,14 @@ from rhosocial.llm_center.providers.base import (
     ProviderCall,
     ProviderDelta,
     ProviderFinished,
+    ProviderReasoningDelta,
     ProviderReply,
     ProviderTextDelta,
     ProviderToolCallArgumentsDelta,
     ProviderToolCallFinished,
     ProviderToolCallStarted,
 )
+from rhosocial.llm_center.services.assembly import StreamAssembler
 from rhosocial.llm_center.services.async_ import AsyncChatService
 from rhosocial.llm_center.services.chat import ChatService
 from rhosocial.llm_center.services.metrics import InMemoryMetrics, MetricName
@@ -279,6 +283,71 @@ def test_sync_stream_tool_call_events() -> None:
         ToolCall(id="c1", name="lookup", arguments={"q": "x"}),
     )
     assert completed.response.finish_reason == "tool_calls"
+
+
+def test_sync_stream_reasoning_events_precede_text_and_assemble_message() -> None:
+    provider = SyncFakeProvider(
+        deltas=(
+            ProviderReasoningDelta(text="th"),
+            ProviderReasoningDelta(text="ink"),
+            ProviderReasoningDelta(signature="sig"),
+            ProviderTextDelta(text="answer"),
+            ProviderFinished(
+                finish_reason="stop",
+                usage=Usage(input_tokens=3, output_tokens=2, reasoning_tokens=1, source="provider"),
+            ),
+        )
+    )
+    service = ChatService(make_catalog(), provider)
+    events = list(service.stream(make_request(stream=True)))
+    assert [type(event) for event in events] == [
+        ResponseStartedEvent,
+        ReasoningDeltaEvent,
+        ReasoningDeltaEvent,
+        ReasoningDeltaEvent,
+        TextDeltaEvent,
+        UsageEvent,
+        ResponseCompletedEvent,
+    ]
+    reasoning = [event for event in events if isinstance(event, ReasoningDeltaEvent)]
+    assert [(event.delta, event.signature) for event in reasoning] == [
+        ("th", None),
+        ("ink", None),
+        ("", "sig"),
+    ]
+    completed = events[-1]
+    assert isinstance(completed, ResponseCompletedEvent)
+    assert completed.response.message.reasoning == (ReasoningPart(text="think", signature="sig"),)
+    assert completed.response.usage.reasoning_tokens == 1
+
+
+def test_replay_events_include_reasoning_before_text() -> None:
+    from rhosocial.llm_center.contracts.cost import CostCalculator
+
+    selection = make_catalog().select(make_request())
+    usage = Usage(input_tokens=3, output_tokens=2, source="provider")
+    response = ChatResponse(
+        message=AssistantMessage(
+            content=(TextPart(text="answer"),),
+            reasoning=(ReasoningPart(text="hmm", signature="sig"),),
+        ),
+        finish_reason="stop",
+        usage=usage,
+        cost=CostCalculator.compute(usage, selection.descriptor.price),
+        binding=selection.binding,
+        trace_id="t-1",
+    )
+    events = StreamAssembler.replay_events(response)
+    assert [type(event) for event in events] == [
+        ResponseStartedEvent,
+        ReasoningDeltaEvent,
+        TextDeltaEvent,
+        UsageEvent,
+        ResponseCompletedEvent,
+    ]
+    assert events[1].delta == "hmm"
+    assert events[1].signature == "sig"
+    assert events[-1].response == response
 
 
 def test_sync_stream_rejects_non_stream_request() -> None:
@@ -632,6 +701,26 @@ def test_sync_stream_never_falls_back_after_output() -> None:
     provider = SequenceSyncProvider(
         (
             FailAfterOutput((ProviderTextDelta(text="partial"),), UpstreamUnavailable("down")),
+            (
+                ProviderTextDelta(text="other"),
+                ProviderFinished(finish_reason="stop", usage=None),
+            ),
+        )
+    )
+    service = ChatService(make_routed_catalog(8192, 8192), provider)
+    events = list(service.stream(routed_request(stream=True)))
+    assert isinstance(events[-1], ErrorEvent)
+    assert events[-1].error.code == "upstream_unavailable"
+    assert len(provider.calls) == 1
+
+
+def test_sync_stream_reasoning_delta_stops_fallback() -> None:
+    provider = SequenceSyncProvider(
+        (
+            FailAfterOutput(
+                (ProviderReasoningDelta(text="thinking"),),
+                UpstreamUnavailable("down"),
+            ),
             (
                 ProviderTextDelta(text="other"),
                 ProviderFinished(finish_reason="stop", usage=None),

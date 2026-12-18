@@ -39,6 +39,7 @@ from rhosocial.llm_center.contracts import (
     NotEntitled,
     PrincipalKey,
     QuotaExceeded,
+    ReasoningPart,
     TextPart,
     TokenEstimator,
     UpstreamRateLimited,
@@ -802,6 +803,80 @@ def test_config_declares_image_capabilities() -> None:
     assert capabilities.image_sources == ("url", "base64")
     assert capabilities.image_detail is True
     assert LlmCenterConfig.from_env({}).model_descriptor().capabilities.modalities == ("text",)
+
+
+def test_reasoning_part_requires_some_payload() -> None:
+    assert ReasoningPart(text="why").provider_data == {}
+    assert ReasoningPart(signature="opaque").text == ""
+    assert ReasoningPart(provider_data={"redacted_thinking": "x"}).signature is None
+    with pytest.raises(ValueError):
+        ReasoningPart()
+
+
+def test_message_reasoning_is_assistant_only() -> None:
+    assistant = ChatRequest.from_protocol_data(
+        {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "reasoning": [{"text": "why", "signature": "sig"}],
+                }
+            ]
+        }
+    )
+    assert assistant.messages[0].reasoning == (ReasoningPart(text="why", signature="sig"),)
+
+    for role, extra in (
+        ("user", {"content": [{"type": "text", "text": "hi"}]}),
+        ("system", {"content": [{"type": "text", "text": "hi"}]}),
+        ("tool", {"content": [{"type": "text", "text": "hi"}], "tool_call_id": "c1"}),
+    ):
+        with pytest.raises(InvalidRequest):
+            ChatRequest.from_protocol_data(
+                {"messages": [{"role": role, "reasoning": [{"text": "why"}], **extra}]}
+            )
+
+
+def test_assistant_message_reasoning_defaults_empty() -> None:
+    assert AssistantMessage().reasoning == ()
+    message = AssistantMessage(reasoning=(ReasoningPart(text="why"),))
+    assert message.content == () and message.tool_calls == ()
+
+
+def test_reasoning_delta_event_is_part_of_the_stream_vocabulary() -> None:
+    from pydantic import TypeAdapter
+
+    from rhosocial.llm_center.contracts import ReasoningDeltaEvent, StreamEvent
+
+    adapter = TypeAdapter(StreamEvent)
+    text = adapter.validate_python({"type": "reasoning_delta", "delta": "why"})
+    assert isinstance(text, ReasoningDeltaEvent)
+    assert text.signature is None
+    signature = adapter.validate_python({"type": "reasoning_delta", "signature": "opaque"})
+    assert signature.delta == ""
+    with pytest.raises(ValueError):
+        adapter.validate_python({"type": "reasoning_delta"})
+
+
+def test_token_estimator_counts_reasoning_parts() -> None:
+    message = AssistantMessage(reasoning=(ReasoningPart(text="x" * 40),))
+    assert TokenEstimator.estimate_output(message) == 10
+
+    plain = ChatRequest.from_protocol_data(
+        {"messages": [{"role": "assistant", "content": [{"type": "text", "text": "hi"}]}]}
+    )
+    with_reasoning = ChatRequest.from_protocol_data(
+        {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "hi"}],
+                    "reasoning": [{"text": "x" * 40, "signature": "sig"}],
+                }
+            ]
+        }
+    )
+    assert TokenEstimator.estimate_input(with_reasoning) > TokenEstimator.estimate_input(plain)
 
 
 def test_token_estimator_counts_image_parts() -> None:

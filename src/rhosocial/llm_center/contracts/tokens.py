@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Sequence
 
 from .models import (
     AssistantMessage,
@@ -18,6 +19,7 @@ from .models import (
     EmbeddingsRequest,
     ImagePart,
     InputUsage,
+    ReasoningPart,
     RerankRequest,
     TextPart,
     Usage,
@@ -39,6 +41,18 @@ class TokenEstimator:
         return max(1, math.ceil(chars / cls.CHARS_PER_TOKEN))
 
     @classmethod
+    def reasoning_chars(cls, parts: Sequence[ReasoningPart]) -> int:
+        """Characters of reasoning text and opaque tokens, for estimation only."""
+        total = 0
+        for part in parts:
+            total += len(part.text)
+            if part.signature:
+                total += len(part.signature)
+            if part.provider_data:
+                total += len(json.dumps(part.provider_data, sort_keys=True, ensure_ascii=False))
+        return total
+
+    @classmethod
     def estimate_input(cls, request: ChatRequest) -> int:
         chars = 0
         media_tokens = 0
@@ -49,6 +63,7 @@ class TokenEstimator:
                     chars += len(part.text)
                 elif isinstance(part, ImagePart):
                     media_tokens += cls.IMAGE_INPUT_TOKENS
+            chars += cls.reasoning_chars(message.reasoning)
             if message.tool_call_id:
                 chars += len(message.tool_call_id)
             for call in message.tool_calls:
@@ -62,6 +77,7 @@ class TokenEstimator:
     @classmethod
     def estimate_output(cls, message: AssistantMessage) -> int:
         chars = sum(len(part.text) for part in message.content)
+        chars += cls.reasoning_chars(message.reasoning)
         for call in message.tool_calls:
             chars += len(call.id) + len(call.name)
             chars += len(json.dumps(call.arguments, sort_keys=True, ensure_ascii=False))
