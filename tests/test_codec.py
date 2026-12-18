@@ -84,7 +84,8 @@ def test_build_payload_with_tools_and_tool_history() -> None:
     )
     payload = OpenAICodec.build_payload(call, stream=False, stream_usage=False)
     assert payload["model"] == "upstream-chat"
-    assert payload["max_tokens"] == 256
+    assert payload["max_completion_tokens"] == 256
+    assert "max_tokens" not in payload
     assert payload["stream"] is False
     assert "stream_options" not in payload
     assert payload["messages"][0] == {"role": "system", "content": "be brief"}
@@ -101,6 +102,22 @@ def test_build_payload_with_tools_and_tool_history() -> None:
     assert payload["tool_choice"] == {"type": "function", "function": {"name": "lookup"}}
     assert payload["tools"][0]["function"]["parameters"]["type"] == "object"
     assert payload["tools"][0]["function"]["description"] == "look something up"
+
+
+def test_build_payload_max_tokens_field_is_configurable() -> None:
+    call = make_call(max_output_tokens=64)
+    modern = OpenAICodec.build_payload(call, stream=False, stream_usage=False)
+    assert modern["max_completion_tokens"] == 64
+    assert "max_tokens" not in modern
+
+    legacy = OpenAICodec.build_payload(
+        call,
+        stream=False,
+        stream_usage=False,
+        max_tokens_field="max_tokens",
+    )
+    assert legacy["max_tokens"] == 64
+    assert "max_completion_tokens" not in legacy
 
 
 def test_build_payload_omits_tool_fields_without_tools() -> None:

@@ -39,6 +39,7 @@ from ..base import (
     ProviderToolCallStarted,
 )
 from ..wire import SSEDecoder, WireCodec
+from .settings import MaxTokensField
 
 
 class OpenAICodec(WireCodec):
@@ -54,13 +55,21 @@ class OpenAICodec(WireCodec):
         *,
         stream: bool,
         stream_usage: bool,
+        max_tokens_field: MaxTokensField = "max_completion_tokens",
     ) -> dict[str, Any]:
-        """Translate one normalized request into a chat completions body."""
+        """Translate one normalized request into a chat completions body.
+
+        ``max_tokens_field`` selects how the output budget is named on the
+        wire: the current ``max_completion_tokens`` by default, or the legacy
+        ``max_tokens`` for OpenAI-compatible gateways that predate it. Every
+        other contract parameter here has a documented Chat Completions slot,
+        so nothing is dropped.
+        """
         request = call.request
         payload: dict[str, Any] = {
             "model": call.model.upstream_model,
             "messages": cls.build_messages(request),
-            "max_tokens": request.max_output_tokens,
+            max_tokens_field: request.max_output_tokens,
             "stream": stream,
         }
         if request.tools:

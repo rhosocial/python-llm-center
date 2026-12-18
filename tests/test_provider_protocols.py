@@ -233,6 +233,52 @@ def test_responses_build_payload_stream_and_string_tool_choice() -> None:
     assert "tool_choice" not in plain
 
 
+def test_responses_build_payload_maps_sampling_and_text_format() -> None:
+    sampled = ResponsesCodec.build_payload(make_call(temperature=0.4, top_p=0.9), stream=False)
+    assert sampled["temperature"] == 0.4
+    assert sampled["top_p"] == 0.9
+
+    plain = ResponsesCodec.build_payload(make_call(), stream=False)
+    assert "temperature" not in plain
+    assert "top_p" not in plain
+    assert "text" not in plain
+
+    json_object = ResponsesCodec.build_payload(
+        make_call(response_format="json_object"),
+        stream=False,
+    )
+    assert json_object["text"] == {"format": {"type": "json_object"}}
+
+    json_schema = ResponsesCodec.build_payload(
+        make_call(
+            response_format={
+                "type": "json_schema",
+                "name": "answer",
+                "json_schema": {"type": "object", "properties": {"a": {"type": "string"}}},
+                "strict": False,
+            }
+        ),
+        stream=False,
+    )
+    assert json_schema["text"] == {
+        "format": {
+            "type": "json_schema",
+            "name": "answer",
+            "schema": {"type": "object", "properties": {"a": {"type": "string"}}},
+            "strict": False,
+        }
+    }
+
+
+@pytest.mark.parametrize("field", ["seed", "stop"])
+def test_responses_rejects_parameters_absent_from_the_reference(field: str) -> None:
+    values: dict[str, object] = {"seed": 7, "stop": ["END"]}
+    with pytest.raises(InvalidRequest) as caught:
+        ResponsesCodec.build_payload(make_call(**{field: values[field]}), stream=False)
+    assert caught.value.details["field"] == field
+    assert caught.value.details["protocol"] == "openai_responses"
+
+
 def test_responses_parse_reply_text_tools_and_usage() -> None:
     reply = ResponsesCodec.parse_reply(
         {
@@ -477,6 +523,52 @@ def test_anthropic_build_payload_system_messages_and_tools() -> None:
         "input_schema": LOOKUP_TOOL["input_schema"],
     }
     assert payload["tool_choice"] == {"type": "any"}
+
+
+def test_anthropic_maps_stop_and_json_schema_output() -> None:
+    call = make_call(
+        stop=["END", "STOP"],
+        response_format={
+            "type": "json_schema",
+            "name": "answer",
+            "json_schema": {"type": "object", "properties": {"a": {"type": "string"}}},
+        },
+    )
+    payload = AnthropicCodec.build_payload(call, stream=False)
+    assert payload["stop_sequences"] == ["END", "STOP"]
+    assert payload["output_config"] == {
+        "format": {
+            "type": "json_schema",
+            "schema": {"type": "object", "properties": {"a": {"type": "string"}}},
+        }
+    }
+
+
+@pytest.mark.parametrize("field", ["temperature", "top_p", "seed"])
+def test_anthropic_rejects_parameters_absent_from_the_reference(field: str) -> None:
+    values: dict[str, object] = {"temperature": 0.2, "top_p": 0.5, "seed": 7}
+    with pytest.raises(InvalidRequest) as caught:
+        AnthropicCodec.build_payload(make_call(**{field: values[field]}), stream=False)
+    assert caught.value.details["field"] == field
+    assert caught.value.details["protocol"] == "anthropic_messages"
+
+
+def test_anthropic_rejects_unsupported_structured_output() -> None:
+    with pytest.raises(InvalidRequest) as caught:
+        AnthropicCodec.build_payload(make_call(response_format="json_object"), stream=False)
+    assert caught.value.details["field"] == "response_format"
+
+    non_strict = make_call(
+        response_format={
+            "type": "json_schema",
+            "name": "answer",
+            "json_schema": {"type": "object"},
+            "strict": False,
+        }
+    )
+    with pytest.raises(InvalidRequest) as caught:
+        AnthropicCodec.build_payload(non_strict, stream=False)
+    assert caught.value.details["field"] == "response_format.strict"
 
 
 def test_anthropic_tool_choice_mapping_and_omission() -> None:
@@ -809,6 +901,52 @@ def test_anthropic_sync_complete_headers_and_stream() -> None:
     assert isinstance(deltas[-1], ProviderFinished)
 
 
+def test_anthropic_wire_payload_carries_stop_sequences() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(200, json=anthropic_body())
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        provider = AnthropicProvider(anthropic_settings(), client=client)
+        provider.complete(make_call(stop=["END"]))
+
+    assert captured["payload"]["stop_sequences"] == ["END"]
+    assert "temperature" not in captured["payload"]
+
+
+def test_responses_wire_payload_carries_temperature_and_text_format() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(200, json=responses_body())
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        provider = OpenAIResponsesProvider(openai_settings(), client=client)
+        provider.complete(
+            make_call(
+                temperature=0.2,
+                response_format={
+                    "type": "json_schema",
+                    "name": "answer",
+                    "json_schema": {"type": "object"},
+                },
+            )
+        )
+
+    assert captured["payload"]["temperature"] == 0.2
+    assert captured["payload"]["text"] == {
+        "format": {
+            "type": "json_schema",
+            "name": "answer",
+            "schema": {"type": "object"},
+            "strict": True,
+        }
+    }
+
+
 def test_anthropic_sync_error_and_timeout_mapping() -> None:
     def rate_limited(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
@@ -891,6 +1029,12 @@ def test_registry_settings_for_each_protocol() -> None:
     assert anthropic.anthropic_version == "2023-06-01"
     assert "sk-test" not in repr(anthropic)
 
+    legacy = ProviderConnection(
+        base_url="https://provider.example/v1",
+        max_tokens_field="max_tokens",
+    )
+    assert ProviderRegistry.settings_for("openai_chat", legacy).max_tokens_field == "max_tokens"
+
 
 def test_registry_builds_track_clients() -> None:
     connection = ProviderConnection(
@@ -932,7 +1076,16 @@ def test_registry_builds_track_clients() -> None:
 def test_config_provider_protocol_defaults_and_override() -> None:
     default = LlmCenterConfig.from_env({})
     assert default.provider_protocol == "openai_chat"
+    assert default.max_tokens_field == "max_completion_tokens"
     assert isinstance(default.provider_settings(), OpenAICompatibleSettings)
+
+    legacy = LlmCenterConfig.from_env({"LLM_CENTER_MAX_TOKENS_FIELD": "max_tokens"})
+    legacy_settings = legacy.provider_settings()
+    assert isinstance(legacy_settings, OpenAICompatibleSettings)
+    assert legacy_settings.max_tokens_field == "max_tokens"
+
+    with pytest.raises(ValueError):
+        LlmCenterConfig.from_env({"LLM_CENTER_MAX_TOKENS_FIELD": "max_output_tokens"})
 
     anthropic_config = LlmCenterConfig.from_env(
         {

@@ -20,7 +20,7 @@ from ..contracts.models import (
     StructuredOutputKind,
 )
 from ..contracts.quota import QuotaPolicy, WindowKind
-from ..providers.openai.settings import OpenAICompatibleSettings
+from ..providers.openai.settings import MaxTokensField, OpenAICompatibleSettings
 from ..providers.registry import (
     ProviderConnection,
     ProviderProtocolName,
@@ -47,6 +47,8 @@ class LlmCenterConfig(BaseModel):
     provider_protocol: ProviderProtocolName = "openai_chat"
     base_url: str = Field(default="https://api.openai.com/v1", min_length=8)
     api_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    #: Output-budget wire field for OpenAI Chat Completions deployments.
+    max_tokens_field: MaxTokensField = "max_completion_tokens"
     anthropic_version: str = Field(default="2023-06-01", min_length=1, max_length=32)
     model_id: str = Field(default="default", min_length=1, max_length=200)
     upstream_model: str = Field(default="gpt-4o-mini", min_length=1, max_length=200)
@@ -138,6 +140,7 @@ class LlmCenterConfig(BaseModel):
             "provider_protocol": source.get("LLM_CENTER_PROVIDER_PROTOCOL", "openai_chat"),
             "base_url": source.get("LLM_CENTER_PROVIDER_BASE_URL", "https://api.openai.com/v1"),
             "api_key": source.get("LLM_CENTER_PROVIDER_API_KEY", ""),
+            "max_tokens_field": source.get("LLM_CENTER_MAX_TOKENS_FIELD", "max_completion_tokens"),
             "anthropic_version": source.get("LLM_CENTER_ANTHROPIC_VERSION", "2023-06-01"),
             "model_id": source.get("LLM_CENTER_MODEL_ID", "default"),
             "upstream_model": source.get("LLM_CENTER_UPSTREAM_MODEL", "gpt-4o-mini"),
@@ -183,6 +186,7 @@ class LlmCenterConfig(BaseModel):
             base_url=self.base_url,
             api_key=self.api_key,
             provider_name=self.provider_name,
+            max_tokens_field=self.max_tokens_field,
             app_name=self.app_name or self.name,
             app_url=self.app_url or self.public_base_url or "",
         )
@@ -193,6 +197,7 @@ class LlmCenterConfig(BaseModel):
             base_url=self.base_url,
             api_key=self.api_key,
             provider_name=self.provider_name,
+            max_tokens_field=self.max_tokens_field,
             anthropic_version=self.anthropic_version,
             app_name=self.app_name or self.name,
             app_url=self.app_url or self.public_base_url or "",

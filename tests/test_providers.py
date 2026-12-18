@@ -105,6 +105,30 @@ def test_settings_validation_and_secret_redaction() -> None:
     assert resolved.request_headers() == {"Authorization": "Bearer sk-test"}
     with pytest.raises(ValueError):
         OpenAICompatibleSettings(base_url="https://x.example", app_url="ftp://x.example")
+    with pytest.raises(ValueError):
+        OpenAICompatibleSettings(
+            base_url="https://x.example",
+            max_tokens_field="max_output_tokens",
+        )
+
+
+def test_sync_provider_uses_the_configured_max_tokens_field() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(200, json=completion_body())
+
+    legacy = OpenAICompatibleSettings(
+        base_url="https://provider.example/v1",
+        api_key=SecretStr("sk-test"),
+        max_tokens_field="max_tokens",
+    )
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        OpenAICompatibleProvider(legacy, client=client).complete(make_call())
+
+    assert captured["payload"]["max_tokens"] == 1024
+    assert "max_completion_tokens" not in captured["payload"]
 
 
 def test_sync_complete_request_and_reply() -> None:
@@ -125,6 +149,7 @@ def test_sync_complete_request_and_reply() -> None:
     assert captured["method"] == "POST"
     assert captured["authorization"] == "Bearer sk-test"
     assert captured["payload"]["model"] == "upstream-chat"
+    assert captured["payload"]["max_completion_tokens"] == 1024
     assert captured["payload"]["stream"] is False
     assert "stream_options" not in captured["payload"]
     assert isinstance(reply, ProviderReply)
