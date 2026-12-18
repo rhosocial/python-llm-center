@@ -87,6 +87,12 @@ class LlmMigrator:
             tables=LlmSchema.POLICY_MODELS,
             indexes=LlmSchema.POLICY_INDEXES,
         ),
+        Migration(
+            version=5,
+            name="evaluation scores",
+            tables=LlmSchema.EVAL_MODELS,
+            indexes=LlmSchema.EVAL_INDEXES,
+        ),
     )
 
     def __init__(self, backend: Any, *, schema: str | None = LlmSchema.SCHEMA) -> None:

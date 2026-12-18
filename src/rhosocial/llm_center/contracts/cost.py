@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from .models import Cost, ModelPrice, Usage
+from .models import Cost, InputUsage, ModelPrice, Usage
 
 
 class CostCalculator:
@@ -27,4 +27,14 @@ class CostCalculator:
             + Decimal(usage.cached_tokens) * cached_price
             + Decimal(usage.output_tokens) * price.output_per_million
         ) / cls.MILLION
+        return Cost(currency=price.currency, amount=amount, price_version=price.version)
+
+    @classmethod
+    def compute_input(cls, usage: InputUsage, price: ModelPrice) -> Cost:
+        """Cost of an input-only operation: input tokens at the input price.
+
+        There is no output side and no cached-input distinction to bill, so
+        only ``input_per_million`` applies.
+        """
+        amount = Decimal(usage.input_tokens) * price.input_per_million / cls.MILLION
         return Cost(currency=price.currency, amount=amount, price_version=price.version)

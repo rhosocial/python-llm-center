@@ -26,11 +26,21 @@ from ..contracts.admin import (
     UsageSummary,
 )
 from ..contracts.errors import InvalidRequest, QuotaExceeded
+from ..contracts.evaluation import (
+    EvalMetricSummary,
+    EvalScoreInput,
+    EvalScoreView,
+    EvalSummary,
+    EvalSummaryQuery,
+)
 from ..contracts.idempotency import IdempotencyClaim
 from ..contracts.models import (
     ChatRequest,
     ChatResponse,
     Cost,
+    EmbeddingsRequest,
+    EmbeddingsResponse,
+    InputUsage,
     ModelCapabilities,
     ModelCatalogResponse,
     ModelDescriptor,
@@ -42,6 +52,7 @@ from ..contracts.principal import PrincipalKey
 from ..contracts.quota import QuotaPolicy, QuotaReservation
 from .module import LlmStorageModule
 from .records import (
+    AsyncEvalScoreRecord,
     AsyncIdempotencyRecord,
     AsyncModelVersionRecord,
     AsyncPriceVersionRecord,
@@ -638,44 +649,107 @@ class AsyncUsageRepository(AsyncRepository):
     ) -> int:
         """Append the request row and its ledger entry in one transaction."""
         binding = selection.binding
+        record = AsyncRequestRecord(
+            principal_issuer=principal.issuer,
+            principal_subject=principal.subject,
+            principal_type=principal.principal_type,
+            principal_client_id=principal.client_id,
+            trace_id=trace_id or (response.trace_id if response is not None else ""),
+            model_id=binding.model,
+            provider=binding.provider,
+            upstream_model=binding.upstream_model,
+            revision=binding.revision,
+            price_version=cost.price_version,
+            finish_reason=finish_reason,
+            status=status,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cached_tokens=usage.cached_tokens,
+            usage_source=usage.source,
+            cost_amount=cost.amount,
+            cost_currency=cost.currency,
+            latency_ms=latency_ms,
+        )
+        ledger = AsyncUsageLedgerRecord(
+            principal_issuer=principal.issuer,
+            principal_subject=principal.subject,
+            principal_type=principal.principal_type,
+            entry_type="usage" if status == "succeeded" else "aborted",
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cost_amount=cost.amount,
+            cost_currency=cost.currency,
+            price_version=cost.price_version,
+            idempotency_key=request.idempotency_key,
+        )
+        return await self.save_accounting_rows(record, ledger)
+
+    async def record_embeddings_request(
+        self,
+        request: EmbeddingsRequest,
+        selection: ModelSelection,
+        principal: PrincipalKey,
+        response: EmbeddingsResponse,
+        *,
+        status: str,
+        usage: InputUsage,
+        cost: Cost,
+        latency_ms: int,
+        trace_id: str = "",
+    ) -> int:
+        """Append one embeddings request row and its ledger entry.
+
+        The request table is operation-neutral metadata: an input-only
+        operation stores ``output_tokens=0`` because it has no output side,
+        never a fabricated count.
+        """
+        binding = selection.binding
+        record = AsyncRequestRecord(
+            principal_issuer=principal.issuer,
+            principal_subject=principal.subject,
+            principal_type=principal.principal_type,
+            principal_client_id=principal.client_id,
+            trace_id=trace_id or response.trace_id,
+            model_id=binding.model,
+            provider=binding.provider,
+            upstream_model=binding.upstream_model,
+            revision=binding.revision,
+            price_version=cost.price_version,
+            finish_reason="stop",
+            status=status,
+            input_tokens=usage.input_tokens,
+            output_tokens=0,
+            cached_tokens=0,
+            usage_source=usage.source,
+            cost_amount=cost.amount,
+            cost_currency=cost.currency,
+            latency_ms=latency_ms,
+        )
+        ledger = AsyncUsageLedgerRecord(
+            principal_issuer=principal.issuer,
+            principal_subject=principal.subject,
+            principal_type=principal.principal_type,
+            entry_type="usage" if status == "succeeded" else "aborted",
+            input_tokens=usage.input_tokens,
+            output_tokens=0,
+            cost_amount=cost.amount,
+            cost_currency=cost.currency,
+            price_version=cost.price_version,
+            idempotency_key=request.idempotency_key,
+        )
+        return await self.save_accounting_rows(record, ledger)
+
+    async def save_accounting_rows(
+        self,
+        record: AsyncRequestRecord,
+        ledger: AsyncUsageLedgerRecord,
+    ) -> int:
+        """Write one request row and its ledger entry in one transaction."""
         try:
             async with self._storage.connection():
                 async with AsyncRequestRecord.transaction():
-                    record = AsyncRequestRecord(
-                        principal_issuer=principal.issuer,
-                        principal_subject=principal.subject,
-                        principal_type=principal.principal_type,
-                        principal_client_id=principal.client_id,
-                        trace_id=trace_id or (response.trace_id if response is not None else ""),
-                        model_id=binding.model,
-                        provider=binding.provider,
-                        upstream_model=binding.upstream_model,
-                        revision=binding.revision,
-                        price_version=cost.price_version,
-                        finish_reason=finish_reason,
-                        status=status,
-                        input_tokens=usage.input_tokens,
-                        output_tokens=usage.output_tokens,
-                        cached_tokens=usage.cached_tokens,
-                        usage_source=usage.source,
-                        cost_amount=cost.amount,
-                        cost_currency=cost.currency,
-                        latency_ms=latency_ms,
-                    )
                     await record.save()
-                    ledger = AsyncUsageLedgerRecord(
-                        request_id=record.id,
-                        principal_issuer=principal.issuer,
-                        principal_subject=principal.subject,
-                        principal_type=principal.principal_type,
-                        entry_type="usage" if status == "succeeded" else "aborted",
-                        input_tokens=usage.input_tokens,
-                        output_tokens=usage.output_tokens,
-                        cost_amount=cost.amount,
-                        cost_currency=cost.currency,
-                        price_version=cost.price_version,
-                        idempotency_key=request.idempotency_key,
-                    )
+                    ledger.request_id = record.id
                     await ledger.save()
                     return int(record.id or 0)
         except Exception as exc:  # noqa: BLE001
@@ -906,12 +980,17 @@ class AsyncQuotaRepository(AsyncRepository):
     async def settle(
         self,
         reservation: QuotaReservation,
-        usage: Usage,
+        usage: Usage | InputUsage,
         cost: Cost,
     ) -> None:
         """Release the reservation and charge the real token total."""
         if not reservation.active:
             return
+        consumed = usage.input_tokens
+        output_tokens = 0
+        if isinstance(usage, Usage):
+            consumed += usage.output_tokens
+            output_tokens = usage.output_tokens
         try:
             async with self._storage.connection():
                 async with AsyncQuotaWindowRecord.transaction():
@@ -922,7 +1001,7 @@ class AsyncQuotaRepository(AsyncRepository):
                     ).one()
                     if window is not None:
                         window.reserved_tokens = max(0, window.reserved_tokens - reservation.tokens)
-                        window.used_tokens += usage.input_tokens + usage.output_tokens
+                        window.used_tokens += consumed
                         await window.save()
                     await AsyncUsageLedgerRecord(
                         principal_issuer=(
@@ -938,7 +1017,7 @@ class AsyncQuotaRepository(AsyncRepository):
                         ),
                         entry_type="settle",
                         input_tokens=usage.input_tokens,
-                        output_tokens=usage.output_tokens,
+                        output_tokens=output_tokens,
                         cost_amount=cost.amount,
                         cost_currency=cost.currency,
                         price_version=cost.price_version,
@@ -978,3 +1057,77 @@ class AsyncQuotaRepository(AsyncRepository):
                     ).save()
         except Exception as exc:  # noqa: BLE001
             raise self.unavailable("quota storage unavailable", exc) from exc
+
+
+class AsyncEvalScoreRepository(AsyncRepository):
+    """Evaluation scores: append one score, aggregate rows by metric and source.
+
+    Scores are quality metadata about a served request; they never carry
+    prompt or response content and they are never rewritten in place. The
+    summary groups in Python over the matching rows so the aggregation stays
+    portable between PostgreSQL and the SQLite test backend.
+    """
+
+    SUMMARY_SCALE = Decimal("0.000001")
+
+    async def record(self, data: EvalScoreInput) -> EvalScoreView:
+        """Append one score row and echo it with its row id."""
+        try:
+            async with self._storage.connection():
+                record = AsyncEvalScoreRecord(
+                    request_id=data.request_id,
+                    metric_name=data.metric_name,
+                    score=data.score,
+                    source=data.source,
+                    created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                )
+                await record.save()
+                return EvalScoreView(
+                    id=int(record.id or 0),
+                    request_id=data.request_id,
+                    metric_name=data.metric_name,
+                    score=data.score,
+                    source=data.source,
+                )
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("evaluation storage unavailable", exc) from exc
+
+    async def summarize(self, query: EvalSummaryQuery) -> EvalSummary:
+        """Per-``(metric, source)`` count, mean, minimum and maximum."""
+        try:
+            async with self._storage.connection():
+                builder = AsyncEvalScoreRecord.query()
+                if query.request_id is not None:
+                    builder = builder.where(AsyncEvalScoreRecord.c.request_id == query.request_id)
+                if query.metric_name is not None:
+                    builder = builder.where(AsyncEvalScoreRecord.c.metric_name == query.metric_name)
+                if query.source is not None:
+                    builder = builder.where(AsyncEvalScoreRecord.c.source == query.source)
+                if query.since is not None:
+                    builder = builder.where(
+                        AsyncEvalScoreRecord.c.created_at >= self.as_utc(query.since)
+                    )
+                if query.until is not None:
+                    builder = builder.where(
+                        AsyncEvalScoreRecord.c.created_at <= self.as_utc(query.until)
+                    )
+                rows = await builder.all()
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("evaluation storage unavailable", exc) from exc
+        groups: dict[tuple[str, str], list[Decimal]] = {}
+        for row in rows:
+            groups.setdefault((row.metric_name, row.source), []).append(row.score)
+        metrics = tuple(
+            EvalMetricSummary(
+                metric_name=metric_name,
+                source=source,
+                count=len(scores),
+                mean=(sum(scores, Decimal("0")) / Decimal(len(scores))).quantize(
+                    self.SUMMARY_SCALE
+                ),
+                minimum=min(scores),
+                maximum=max(scores),
+            )
+            for (metric_name, source), scores in sorted(groups.items())
+        )
+        return EvalSummary(total=len(rows), metrics=metrics)

@@ -10,6 +10,7 @@ class Scopes:
 
     APP_ID = "llm"
     CHAT_INVOKE = "llm.chat:invoke"
+    EMBEDDINGS_INVOKE = "llm.embeddings:invoke"
     MODELS_READ = "llm.models:read"
     PROVIDERS_READ = "llm.providers:read"
     PROVIDERS_ADMIN = "llm.providers:admin"
@@ -19,9 +20,12 @@ class Scopes:
     CONTENT_READ = "llm.content:read"
     CONTENT_ADMIN = "llm.content:admin"
     METRICS_READ = "llm.metrics:read"
+    EVALS_ADMIN = "llm.evals:admin"
+    EVALS_READ = "llm.evals:read"
 
     ALL = (
         CHAT_INVOKE,
+        EMBEDDINGS_INVOKE,
         MODELS_READ,
         PROVIDERS_READ,
         PROVIDERS_ADMIN,
@@ -31,4 +35,6 @@ class Scopes:
         CONTENT_READ,
         CONTENT_ADMIN,
         METRICS_READ,
+        EVALS_ADMIN,
+        EVALS_READ,
     )

@@ -16,12 +16,14 @@ from collections.abc import Iterable
 from .errors import InvalidRequest
 from .models import (
     ChatRequest,
+    EmbeddingsRequest,
     JsonSchemaFormat,
     ModelBinding,
     ModelCatalogResponse,
     ModelDescriptor,
     ModelSelection,
     NamedToolChoice,
+    RerankRequest,
 )
 
 
@@ -51,7 +53,7 @@ class ModelCatalog:
     def selection_for(
         self,
         descriptor: ModelDescriptor,
-        request: ChatRequest,
+        request: ChatRequest | None = None,
     ) -> ModelSelection:
         """Capture one descriptor and echo the requested affinity in the binding."""
         binding = ModelBinding(
@@ -60,7 +62,7 @@ class ModelCatalog:
             upstream_model=descriptor.upstream_model,
             revision=descriptor.revision,
             price_version=descriptor.price.version,
-            affinity=request.affinity,
+            affinity=request.affinity if request is not None else None,
         )
         return ModelSelection(descriptor=descriptor, binding=binding)
 
@@ -119,6 +121,67 @@ class ModelCatalog:
             "sampling": list(self.requested_sampling(request)),
             "structured_output": self.requested_structured_output(request),
         }
+    def select_embedding(self, request: EmbeddingsRequest) -> ModelSelection:
+        """Select a model that declares the embeddings capability."""
+        return self.selection_for(self.embedding_candidate(request.model))
+
+    def embedding_candidate(self, model_id: str | None) -> ModelDescriptor:
+        """The pinned model or the first catalog entry that serves embeddings."""
+        if model_id is not None:
+            descriptor = self.require_model(model_id)
+            if not descriptor.capabilities.embeddings:
+                raise InvalidRequest(
+                    f"model {descriptor.id} does not support embeddings",
+                    details={
+                        "field": "model",
+                        "model": descriptor.id,
+                        "capability": "embeddings",
+                    },
+                )
+            return descriptor
+        for descriptor in self.models:
+            if descriptor.capabilities.embeddings:
+                return descriptor
+        raise InvalidRequest(
+            "no model supports embeddings",
+            details={"capability": "embeddings"},
+        )
+
+    def select_rerank(self, request: RerankRequest) -> ModelSelection:
+        """Select a model that declares the rerank capability."""
+        return self.selection_for(self.rerank_candidate(request.model))
+
+    def rerank_candidate(self, model_id: str | None) -> ModelDescriptor:
+        """The pinned model or the first catalog entry that serves rerank."""
+        if model_id is not None:
+            descriptor = self.require_model(model_id)
+            if not descriptor.capabilities.rerank:
+                raise InvalidRequest(
+                    f"model {descriptor.id} does not support rerank",
+                    details={
+                        "field": "model",
+                        "model": descriptor.id,
+                        "capability": "rerank",
+                    },
+                )
+            return descriptor
+        for descriptor in self.models:
+            if descriptor.capabilities.rerank:
+                return descriptor
+        raise InvalidRequest(
+            "no model supports rerank",
+            details={"capability": "rerank"},
+        )
+
+    def require_model(self, model_id: str) -> ModelDescriptor:
+        """The named catalog entry, or ``invalid_request`` when unknown."""
+        descriptor = self.by_id.get(model_id)
+        if descriptor is None:
+            raise InvalidRequest(
+                f"unknown model: {model_id}",
+                details={"field": "model", "model": model_id},
+            )
+        return descriptor
 
     def validate_candidate(
         self,

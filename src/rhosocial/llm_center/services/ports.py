@@ -18,6 +18,9 @@ from ..contracts.models import (
     ChatRequest,
     ChatResponse,
     Cost,
+    EmbeddingsRequest,
+    EmbeddingsResponse,
+    InputUsage,
     ModelSelection,
     Usage,
 )
@@ -40,7 +43,7 @@ class AsyncQuotaPort(Protocol):
     async def settle(
         self,
         reservation: QuotaReservation,
-        usage: Usage,
+        usage: Usage | InputUsage,
         cost: Cost,
     ) -> None: ...
 
@@ -87,6 +90,25 @@ class AsyncUsagePort(Protocol):
         status: str,
         finish_reason: str,
         usage: Usage,
+        cost: Cost,
+        latency_ms: int,
+        trace_id: str = "",
+    ) -> int: ...
+
+
+@runtime_checkable
+class AsyncEmbeddingsUsagePort(Protocol):
+    """Persist one embeddings request's metadata and accounting outcome."""
+
+    async def record_embeddings_request(
+        self,
+        request: EmbeddingsRequest,
+        selection: ModelSelection,
+        principal: PrincipalKey,
+        response: EmbeddingsResponse,
+        *,
+        status: str,
+        usage: InputUsage,
         cost: Cost,
         latency_ms: int,
         trace_id: str = "",
@@ -141,7 +163,7 @@ class AsyncNullQuota:
     async def settle(
         self,
         reservation: QuotaReservation,
-        usage: Usage,
+        usage: Usage | InputUsage,
         cost: Cost,
     ) -> None:
         return None
@@ -163,6 +185,25 @@ class AsyncNullUsage:
         status: str,
         finish_reason: str,
         usage: Usage,
+        cost: Cost,
+        latency_ms: int,
+        trace_id: str = "",
+    ) -> int:
+        return 0
+
+
+class AsyncNullEmbeddingsUsage:
+    """The no-database embeddings usage sink: nothing is persisted."""
+
+    async def record_embeddings_request(
+        self,
+        request: EmbeddingsRequest,
+        selection: ModelSelection,
+        principal: PrincipalKey,
+        response: EmbeddingsResponse,
+        *,
+        status: str,
+        usage: InputUsage,
         cost: Cost,
         latency_ms: int,
         trace_id: str = "",

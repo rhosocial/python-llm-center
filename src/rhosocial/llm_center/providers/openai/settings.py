@@ -34,3 +34,10 @@ class OpenAICompatibleSettings(BaseModel):
     def has_api_key(self) -> bool:
         """Whether a non-empty credential is present, without exposing it."""
         return bool(self.api_key.get_secret_value())
+
+    def authorization_headers(self) -> dict[str, str]:
+        """The bearer header, or none when no credential is configured."""
+        secret = self.api_key.get_secret_value()
+        if not secret:
+            return {}
+        return {"Authorization": f"Bearer {secret}"}

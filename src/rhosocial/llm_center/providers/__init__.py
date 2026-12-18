@@ -6,7 +6,12 @@ from __future__ import annotations
 
 from .base import (
     AsyncChatProvider,
+    AsyncEmbeddingsProvider,
+    AsyncRerankProvider,
     ChatProvider,
+    EmbeddingsProvider,
+    EmbeddingsProviderCall,
+    EmbeddingsProviderReply,
     ProviderCall,
     ProviderDelta,
     ProviderFinished,
@@ -15,11 +20,19 @@ from .base import (
     ProviderToolCallArgumentsDelta,
     ProviderToolCallFinished,
     ProviderToolCallStarted,
+    RerankProvider,
+    RerankProviderCall,
+    RerankProviderReply,
 )
 
 __all__ = [
     "AsyncChatProvider",
+    "AsyncEmbeddingsProvider",
+    "AsyncRerankProvider",
     "ChatProvider",
+    "EmbeddingsProvider",
+    "EmbeddingsProviderCall",
+    "EmbeddingsProviderReply",
     "ProviderCall",
     "ProviderDelta",
     "ProviderFinished",
@@ -28,4 +41,7 @@ __all__ = [
     "ProviderToolCallArgumentsDelta",
     "ProviderToolCallFinished",
     "ProviderToolCallStarted",
+    "RerankProvider",
+    "RerankProviderCall",
+    "RerankProviderReply",
 ]
