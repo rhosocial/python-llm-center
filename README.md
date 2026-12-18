@@ -15,18 +15,23 @@ lightweight CLI and the persistent operational state: catalog, provider key refe
 request metadata, usage ledger, idempotency, per-principal quota reservation/settlement,
 administration actions (REST/MCP/CLI), versioned migrations and a `llm-center-db` CLI.
 Governed content retention (off by default) and exact idempotent replay are implemented on
-top of the same storage; the default deployment keeps no content.
+top of the same storage; the default deployment keeps no content. The embeddings operation
+family (contracts, OpenAI-compatible adapter, service and REST/MCP action), the declared
+rerank contract with its documented refusal, and evaluation-score storage with its admin
+actions are included as well; rerank ships no wire adapter yet.
 
 ## Layout
 
 ```
 src/rhosocial/llm_center/
-├── contracts/          provider-neutral request/response/stream models, errors, catalog,
-│                       cost (Decimal), tokens, deadline, quota, content policy, principal
-├── providers/          provider boundary; openai/ holds the shared codec/SSE decoder and
-│                       sync + async httpx clients
-├── services/           ChatService / AsyncChatService: selection, deadline, usage fallback,
-│                       cost, stream assembly, accounting ports
+├── contracts/          provider-neutral request/response/stream models (chat, embeddings,
+│                       rerank, evaluation), errors, catalog, cost (Decimal), tokens,
+│                       deadline, quota, content policy, principal
+├── providers/          provider boundary; openai/ holds the shared chat codec/SSE decoder,
+│                       the embeddings codec and sync + async httpx clients
+├── services/           ChatService / AsyncChatService and EmbeddingsService /
+│                       AsyncEmbeddingsService: selection, deadline, usage fallback, cost,
+│                       stream assembly, accounting ports; rerank services (no wire adapter)
 ├── app/                agentplane AsyncApplication, manifest, config, REST/SSE/MCP/CLI mounting
 ├── storage/            PostgreSQL operational state: records, schema, migrations, repositories,
 │                       governed content retention (cipher, keyrings, redaction)
@@ -105,20 +110,24 @@ bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer,
 | REST | `GET /v1/models` | scope `llm.models:read` |
 | REST | `POST /v1/chat` | scope `llm.chat:invoke`; non-streaming (`stream` must be false) |
 | REST SSE | `POST /v1/chat/stream` | scope `llm.chat:invoke`; `stream: true`; normalized SSE events |
+| REST | `POST /v1/embeddings` | scope `llm.embeddings:invoke`; batch of texts, no streaming |
 | MCP | `llm_models_list` | non-streaming catalog |
 | MCP | `llm_chat` | non-streaming completion; the center never executes tools |
+| MCP | `llm_embeddings` | non-streaming embeddings batch |
 | REST admin | `POST /v1/admin/provider-accounts` | scope `llm.providers:admin`; key reference only |
 | REST admin | `POST /v1/admin/models` | scope `llm.models:admin`; model version + price |
 | REST admin | `POST /v1/admin/prices` | scope `llm.models:admin`; immutable price version |
 | REST admin | `GET /v1/admin/usage` | scope `llm.usage:read`; filtered usage/cost summary |
+| REST admin | `POST /v1/admin/eval-scores` | scope `llm.evals:admin`; record one Decimal score |
+| REST admin | `GET /v1/admin/eval-scores` | scope `llm.evals:read`; per-metric/source summary |
 | REST admin | `GET /v1/admin/content/{request_id}` | scope `llm.content:read`; own content, `llm.content:admin` crosses principals |
-| MCP admin | `llm_providers_upsert`, `llm_models_upsert`, `llm_prices_upsert`, `llm_usage_summary` | same actions over MCP |
+| MCP admin | `llm_providers_upsert`, `llm_models_upsert`, `llm_prices_upsert`, `llm_usage_summary`, `llm_evals_record`, `llm_evals_summary` | same actions over MCP |
 | Manifest | `GET /.well-known/agent-app.json` | `app_id="llm"`, permissions, capabilities |
 | Probes | `/livez`, `/readyz` | mounted by the agentplane REST surface |
 
-App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.models:read`,
-`llm.providers:admin`, `llm.models:admin`, `llm.usage:read`, `llm.content:read`,
-`llm.content:admin`.
+App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.embeddings:invoke`,
+`llm.models:read`, `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`,
+`llm.content:read`, `llm.content:admin`, `llm.evals:admin`, `llm.evals:read`.
 
 ### Chat contract (P0)
 
@@ -144,6 +153,50 @@ App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.models:read`,
   switch). `content_filtered` is never rerouted or retried. A completed idempotency key
   replays the stored response when retention allows it, otherwise it answers `conflict`.
 
+## Embeddings, rerank and evaluation scores
+
+### Embeddings
+
+`POST /v1/embeddings` (MCP `llm_embeddings`) takes `EmbeddingsRequest`: optional pinned
+`model`, `input` (1..2048 non-empty texts), optional `dimensions`, `deadline_ms`,
+`idempotency_key` and the rejected `extensions` escape hatch. It answers
+`EmbeddingsResponse` with one vector per input in input order, `usage`, `cost`, `binding`
+and `trace_id`.
+
+- Usage is `InputUsage` (input tokens + `source`), a dedicated shape: embeddings have no
+  output side, so the contract never fabricates output tokens.
+- Cost bills input tokens at the model's input price; the price version is captured at
+  selection.
+- The OpenAI-compatible adapter (`/embeddings`) reuses the shared settings, bearer header,
+  HTTP error normalization and upstream error vocabulary. `dimensions` is forwarded, never
+  dropped.
+- The model version must declare the `embeddings` capability (`LLM_CENTER_EMBEDDINGS=true`
+  in the single-model configuration); otherwise selection fails with `invalid_request`.
+- No streaming: one batch in, one batch out.
+- With storage, the idempotency key is claimed, quota is reserved for the estimated input
+  tokens and settled with the real usage, and the request row plus ledger entry are
+  recorded (`output_tokens=0` is the absence of an output side, not a count).
+
+### Rerank
+
+`RerankRequest` (`query`, `documents`, optional `top_n`, optional `model`, `deadline_ms`)
+and `RerankResponse` (`results` in rank order with `index` + `score`, `usage`, `binding`)
+plus `RerankProvider` / `AsyncRerankProvider` protocols are defined, with sync and async
+services. **No concrete wire adapter ships**: there is no standard OpenAI-compatible
+rerank endpoint, and this project does not invent one. A deployment that injects a
+provider confirmed against a real specification gets the same path unchanged. Without a
+provider the service refuses with `not_entitled` (details `reason=no_rerank_provider`):
+it never invents scores. Rerank has no REST/MCP action yet.
+
+### Evaluation scores
+
+`llm_eval_scores` (migration 4) stores quality feedback about a served request: the
+request id, a metric name, a Decimal score, a free-form source and `created_at`. It never
+stores prompt or response content. `evals.record` (`POST /v1/admin/eval-scores`, scope
+`llm.evals:admin`) appends one score; `evals.summary` (`GET /v1/admin/eval-scores`, scope
+`llm.evals:read`) aggregates count, Decimal mean, minimum and maximum per
+`(metric, source)` group, filterable by request, metric, source and time window.
+
 ## Operational state
 
 `storage/` is the PostgreSQL operational state behind `AsyncStorageModule`. Tables live in
@@ -162,6 +215,7 @@ models on SQLite.
 | `llm_idempotency_keys` | one key per principal, `in_progress` / `completed`, TTL |
 | `llm_content_records` | optional encrypted request/response content with TTL |
 | `llm_content_audit` | content reads and purges (never content) |
+| `llm_eval_scores` | evaluation metric name, Decimal score, source and request id |
 | `llm_schema_migrations` | applied migration versions (the migrator's history) |
 
 Guarantees and boundaries:
@@ -233,6 +287,7 @@ Semantics:
 `LLM_CENTER_UPSTREAM_MODEL`, `LLM_CENTER_MODEL_REVISION`,
 `LLM_CENTER_MODEL_DISPLAY_NAME`, `LLM_CENTER_CONTEXT_WINDOW`,
 `LLM_CENTER_MODEL_MAX_OUTPUT_TOKENS`, `LLM_CENTER_TOOL_CALLING`,
+`LLM_CENTER_EMBEDDINGS`, `LLM_CENTER_RERANK`,
 `LLM_CENTER_PRICE_VERSION`, `LLM_CENTER_CURRENCY`, `LLM_CENTER_INPUT_PRICE_PER_MILLION`,
 `LLM_CENTER_OUTPUT_PRICE_PER_MILLION`, `LLM_CENTER_CACHED_INPUT_PRICE_PER_MILLION`,
 `LLM_CENTER_KEYCLOAK_ISSUER`, `LLM_CENTER_KEYCLOAK_AUDIENCE`,
@@ -284,10 +339,10 @@ $env:LLM_CENTER_TEST_POSTGRES_SSLMODE = 'verify-full'
   need one, and BYOK/multi-key rotation.
 - **P1**: affinity routing, pre-first-output retry/fallback, capability-gated sampling
   parameters (`temperature`, `top_p`, `seed`, ...), structured output (`json_object` /
-  `json_schema` strict), observability (TTFT, fallback count, cache hits), optional
-  embeddings/rerank when a real consumer exists.
-- **P2**: evaluation scores/quality feedback, richer principal/client quota policies,
-  future multi-tenant schema isolation if the platform adopts it.
+  `json_schema` strict), observability (TTFT, fallback count, cache hits).
+- **P2**: richer principal/client quota policies, a concrete rerank adapter once a provider
+  specification is confirmed, richer evaluation workflows, and future multi-tenant schema
+  isolation if the platform adopts it.
 
 ## License
 

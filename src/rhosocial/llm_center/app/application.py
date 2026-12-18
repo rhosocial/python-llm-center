@@ -47,28 +47,42 @@ from ..contracts.admin import (
 from ..contracts.catalog import ModelCatalog
 from ..contracts.content import ContentReadInput, ContentView
 from ..contracts.errors import InvalidRequest, UpstreamUnavailable
+from ..contracts.evaluation import (
+    EvalScoreInput,
+    EvalScoreView,
+    EvalSummary,
+    EvalSummaryQuery,
+)
 from ..contracts.models import (
     ChatRequest,
     ChatResponse,
+    EmbeddingsRequest,
+    EmbeddingsResponse,
     ModelCatalogResponse,
     StreamEvent,
 )
 from ..contracts.principal import PrincipalKey
 from ..contracts.scopes import Scopes
-from ..providers.base import AsyncChatProvider
+from ..providers.base import AsyncChatProvider, AsyncEmbeddingsProvider
 from ..providers.openai.async_ import AsyncOpenAICompatibleProvider
-from ..services.accounting import AsyncRequestAccounting
+from ..providers.openai.embeddings_async_ import AsyncOpenAICompatibleEmbeddingsProvider
+from ..services.accounting import AsyncEmbeddingsAccounting, AsyncRequestAccounting
 from ..services.async_ import AsyncChatService
+from ..services.embeddings_async import AsyncEmbeddingsService
 from ..storage.content import AsyncContentRepository, ContentCipher, EnvContentKeyProvider
 from ..storage.module import LlmStorageModule
 from ..storage.repositories import (
     AsyncCatalogRepository,
+    AsyncEvalScoreRepository,
     AsyncIdempotencyRepository,
     AsyncQuotaRepository,
     AsyncUsageRepository,
 )
 from .actions import (
     ChatCompleteAction,
+    EmbeddingsInvokeAction,
+    EvalRecordAction,
+    EvalSummaryAction,
     ListModelsAction,
     ListModelsInput,
     ReadContentAction,
@@ -91,6 +105,7 @@ class LlmCenterApp:
         catalog: ModelCatalog,
         provider: AsyncChatProvider,
         service: AsyncChatService,
+        embeddings_service: AsyncEmbeddingsService,
         resolver: Any,
         application: AsyncApplication,
         content: AsyncContentRepository | None = None,
@@ -99,6 +114,7 @@ class LlmCenterApp:
         self._catalog = catalog
         self._provider = provider
         self._service = service
+        self._embeddings_service = embeddings_service
         self._resolver = resolver
         self._application = application
         self._content = content
@@ -119,6 +135,10 @@ class LlmCenterApp:
     @property
     def service(self) -> AsyncChatService:
         return self._service
+
+    @property
+    def embeddings_service(self) -> AsyncEmbeddingsService:
+        return self._embeddings_service
 
     @property
     def resolver(self) -> Any:
@@ -155,6 +175,7 @@ class LlmCenterApp:
         config: LlmCenterConfig | None = None,
         catalog: ModelCatalog | None = None,
         provider: AsyncChatProvider | None = None,
+        embeddings_provider: AsyncEmbeddingsProvider | None = None,
         resolver: Any = None,
         storage: LlmStorageModule | None = None,
     ) -> LlmCenterApp:
@@ -170,6 +191,11 @@ class LlmCenterApp:
             if provider is not None
             else AsyncOpenAICompatibleProvider(settings.openai_settings())
         )
+        embedding_provider: AsyncEmbeddingsProvider = (
+            embeddings_provider
+            if embeddings_provider is not None
+            else AsyncOpenAICompatibleEmbeddingsProvider(settings.openai_settings())
+        )
         content: AsyncContentRepository | None = None
         content_policy = settings.content_policy()
         if storage is not None and content_policy.enabled:
@@ -184,24 +210,43 @@ class LlmCenterApp:
                 content_policy,
             )
         accounting: AsyncRequestAccounting | None = None
+        embeddings_accounting: AsyncEmbeddingsAccounting | None = None
         if storage is not None:
+            usage_port = AsyncUsageRepository(storage)
+            idempotency_port = AsyncIdempotencyRepository(storage)
+            quota_port = AsyncQuotaRepository(storage)
             accounting = AsyncRequestAccounting(
-                AsyncUsageRepository(storage),
-                AsyncIdempotencyRepository(storage),
-                quota=AsyncQuotaRepository(storage),
+                usage_port,
+                idempotency_port,
+                quota=quota_port,
                 policy=settings.quota_policy(),
                 content=content,
             )
+            embeddings_accounting = AsyncEmbeddingsAccounting(
+                usage_port,
+                idempotency_port,
+                quota=quota_port,
+                policy=settings.quota_policy(),
+            )
         service = AsyncChatService(models, chat_provider, accounting)
+        embeddings_service = AsyncEmbeddingsService(
+            models,
+            embedding_provider,
+            embeddings_accounting,
+        )
         principal_resolver = resolver if resolver is not None else cls.default_resolver(settings)
         list_models = ListModelsAction(service)
         chat_complete = ChatCompleteAction(service)
+        embeddings_invoke = EmbeddingsInvokeAction(embeddings_service)
         catalog_repository = AsyncCatalogRepository(storage) if storage is not None else None
         usage_repository = AsyncUsageRepository(storage) if storage is not None else None
+        eval_repository = AsyncEvalScoreRepository(storage) if storage is not None else None
         upsert_provider = UpsertProviderAccountAction(catalog=catalog_repository)
         upsert_model = UpsertModelAction(catalog=catalog_repository)
         upsert_price = UpsertPriceAction(catalog=catalog_repository)
         usage_summary = UsageSummaryAction(usage=usage_repository)
+        eval_record = EvalRecordAction(evals=eval_repository)
+        eval_summary = EvalSummaryAction(evals=eval_repository)
         read_content = ReadContentAction(content)
         application = AsyncApplication(
             title=settings.name,
@@ -210,10 +255,13 @@ class LlmCenterApp:
             actions=(
                 AsyncMountedAction(spec=cls.models_spec(list_models), surface="api"),
                 AsyncMountedAction(spec=cls.chat_spec(chat_complete), surface="api"),
+                AsyncMountedAction(spec=cls.embeddings_spec(embeddings_invoke), surface="api"),
                 AsyncMountedAction(spec=cls.provider_account_spec(upsert_provider), surface="api"),
                 AsyncMountedAction(spec=cls.model_spec(upsert_model), surface="api"),
                 AsyncMountedAction(spec=cls.price_spec(upsert_price), surface="api"),
                 AsyncMountedAction(spec=cls.usage_spec(usage_summary), surface="api"),
+                AsyncMountedAction(spec=cls.eval_record_spec(eval_record), surface="api"),
+                AsyncMountedAction(spec=cls.eval_summary_spec(eval_summary), surface="api"),
                 AsyncMountedAction(spec=cls.content_spec(read_content), surface="api"),
             ),
             surfaces={
@@ -229,6 +277,7 @@ class LlmCenterApp:
             catalog=models,
             provider=chat_provider,
             service=service,
+            embeddings_service=embeddings_service,
             resolver=principal_resolver,
             application=application,
             content=content,
@@ -392,6 +441,79 @@ class LlmCenterApp:
                     "the center never executes tools."
                 ),
                 open_world_hint=True,
+            ),
+        )
+
+    @classmethod
+    def embeddings_spec(cls, action: EmbeddingsInvokeAction) -> ActionSpec:
+        return ActionSpec(
+            id="embeddings.invoke",
+            action=action,
+            track="async",
+            summary="Embed one batch of texts with the selected model",
+            input=EmbeddingsRequest,
+            output=EmbeddingsResponse,
+            scopes=frozenset({Scopes.EMBEDDINGS_INVOKE}),
+            effect="external",
+            idempotent=False,
+            surfaces=frozenset({"rest", "mcp"}),
+            rest=RestBinding(path="/v1/embeddings", method="POST"),
+            mcp=McpBinding(
+                tool="llm_embeddings",
+                title="LLM embeddings",
+                description=(
+                    "Embed a batch of non-empty texts and return one vector per "
+                    "input, in input order, with input-token usage and cost."
+                ),
+                open_world_hint=True,
+            ),
+        )
+
+    @classmethod
+    def eval_record_spec(cls, action: EvalRecordAction) -> ActionSpec:
+        return ActionSpec(
+            id="evals.record",
+            action=action,
+            track="async",
+            summary="Record one evaluation score for a served request",
+            input=EvalScoreInput,
+            output=EvalScoreView,
+            scopes=frozenset({Scopes.EVALS_ADMIN}),
+            effect="write",
+            idempotent=False,
+            surfaces=frozenset({"rest", "mcp", "cli"}),
+            rest=RestBinding(path="/v1/admin/eval-scores", method="POST"),
+            cli=CliBinding(command=("evals", "record"), help="record an evaluation score"),
+            mcp=McpBinding(
+                tool="llm_evals_record",
+                title="Record LLM evaluation score",
+                description=(
+                    "Record one Decimal evaluation score for a request and metric. "
+                    "Scores are quality metadata; request content is never stored."
+                ),
+                read_only_hint=False,
+            ),
+        )
+
+    @classmethod
+    def eval_summary_spec(cls, action: EvalSummaryAction) -> ActionSpec:
+        return ActionSpec(
+            id="evals.summary",
+            action=action,
+            track="async",
+            summary="Aggregate evaluation scores by metric and source",
+            input=EvalSummaryQuery,
+            output=EvalSummary,
+            scopes=frozenset({Scopes.EVALS_READ}),
+            effect="read",
+            surfaces=frozenset({"rest", "mcp", "cli"}),
+            rest=RestBinding(path="/v1/admin/eval-scores", method="GET"),
+            cli=CliBinding(command=("evals", "summary"), help="summarize evaluation scores"),
+            mcp=McpBinding(
+                tool="llm_evals_summary",
+                title="Summarize LLM evaluation scores",
+                description="Aggregate evaluation scores per metric and source over a filter.",
+                read_only_hint=True,
             ),
         )
 

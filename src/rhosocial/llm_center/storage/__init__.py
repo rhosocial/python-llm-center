@@ -20,6 +20,7 @@ from .module import LlmStorageModule
 from .records import (
     AsyncContentAuditRecord,
     AsyncContentRecord,
+    AsyncEvalScoreRecord,
     AsyncIdempotencyRecord,
     AsyncModelVersionRecord,
     AsyncPriceVersionRecord,
@@ -31,6 +32,7 @@ from .records import (
 )
 from .repositories import (
     AsyncCatalogRepository,
+    AsyncEvalScoreRepository,
     AsyncIdempotencyRepository,
     AsyncQuotaRepository,
     AsyncUsageRepository,
@@ -42,6 +44,8 @@ __all__ = [
     "AsyncContentAuditRecord",
     "AsyncContentRecord",
     "AsyncContentRepository",
+    "AsyncEvalScoreRecord",
+    "AsyncEvalScoreRepository",
     "AsyncIdempotencyRecord",
     "AsyncIdempotencyRepository",
     "AsyncModelVersionRecord",

@@ -9,12 +9,14 @@ from collections.abc import Iterable
 from .errors import InvalidRequest
 from .models import (
     ChatRequest,
+    EmbeddingsRequest,
     JsonSchemaFormat,
     ModelBinding,
     ModelCatalogResponse,
     ModelDescriptor,
     ModelSelection,
     NamedToolChoice,
+    RerankRequest,
 )
 
 
@@ -45,15 +47,14 @@ class ModelCatalog:
             or isinstance(request.tool_choice, NamedToolChoice)
         )
         if request.model is not None:
-            descriptor = self.by_id.get(request.model)
-            if descriptor is None:
-                raise InvalidRequest(
-                    f"unknown model: {request.model}",
-                    details={"field": "model", "model": request.model},
-                )
+            descriptor = self.require_model(request.model)
             self.validate_candidate(descriptor, request, needs_tool)
         else:
             descriptor = self.choose_candidate(request, needs_tool)
+        return self.selection_for(descriptor)
+
+    def selection_for(self, descriptor: ModelDescriptor) -> ModelSelection:
+        """Capture one descriptor snapshot plus the binding echoed to the caller."""
         binding = ModelBinding(
             provider=descriptor.provider,
             model=descriptor.id,
@@ -62,6 +63,68 @@ class ModelCatalog:
             price_version=descriptor.price.version,
         )
         return ModelSelection(descriptor=descriptor, binding=binding)
+
+    def select_embedding(self, request: EmbeddingsRequest) -> ModelSelection:
+        """Select a model that declares the embeddings capability."""
+        return self.selection_for(self.embedding_candidate(request.model))
+
+    def embedding_candidate(self, model_id: str | None) -> ModelDescriptor:
+        """The pinned model or the first catalog entry that serves embeddings."""
+        if model_id is not None:
+            descriptor = self.require_model(model_id)
+            if not descriptor.capabilities.embeddings:
+                raise InvalidRequest(
+                    f"model {descriptor.id} does not support embeddings",
+                    details={
+                        "field": "model",
+                        "model": descriptor.id,
+                        "capability": "embeddings",
+                    },
+                )
+            return descriptor
+        for descriptor in self.models:
+            if descriptor.capabilities.embeddings:
+                return descriptor
+        raise InvalidRequest(
+            "no model supports embeddings",
+            details={"capability": "embeddings"},
+        )
+
+    def select_rerank(self, request: RerankRequest) -> ModelSelection:
+        """Select a model that declares the rerank capability."""
+        return self.selection_for(self.rerank_candidate(request.model))
+
+    def rerank_candidate(self, model_id: str | None) -> ModelDescriptor:
+        """The pinned model or the first catalog entry that serves rerank."""
+        if model_id is not None:
+            descriptor = self.require_model(model_id)
+            if not descriptor.capabilities.rerank:
+                raise InvalidRequest(
+                    f"model {descriptor.id} does not support rerank",
+                    details={
+                        "field": "model",
+                        "model": descriptor.id,
+                        "capability": "rerank",
+                    },
+                )
+            return descriptor
+        for descriptor in self.models:
+            if descriptor.capabilities.rerank:
+                return descriptor
+        raise InvalidRequest(
+            "no model supports rerank",
+            details={"capability": "rerank"},
+        )
+
+    def require_model(self, model_id: str) -> ModelDescriptor:
+        """The named catalog entry, or ``invalid_request`` when unknown."""
+        descriptor = self.by_id.get(model_id)
+        if descriptor is None:
+            raise InvalidRequest(
+                f"unknown model: {model_id}",
+                details={"field": "model", "model": model_id},
+            )
+        return descriptor
 
     def validate_candidate(
         self,

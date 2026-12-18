@@ -41,10 +41,7 @@ class AsyncOpenAICompatibleProvider:
         return f"{self._settings.base_url}/chat/completions"
 
     def request_headers(self) -> dict[str, str]:
-        secret = self._settings.api_key.get_secret_value()
-        if not secret:
-            return {}
-        return {"Authorization": f"Bearer {secret}"}
+        return self._settings.authorization_headers()
 
     async def ensure_success(
         self,

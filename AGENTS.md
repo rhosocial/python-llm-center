@@ -5,9 +5,10 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 
 - Package: `rhosocial.llm_center` (PEP 420 namespace under `rhosocial/`), version
   `1.0.0.dev1`, `requires-python >= 3.10`, developed on Python 3.14.
-- App identity: `app_id="llm"`, permissions `llm.chat:invoke`, `llm.models:read`,
-  `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`, `llm.content:read`,
-  `llm.content:admin`; Keycloak client/audience default `llm-center`.
+- App identity: `app_id="llm"`, permissions `llm.chat:invoke`, `llm.embeddings:invoke`,
+  `llm.models:read`, `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`,
+  `llm.content:read`, `llm.content:admin`, `llm.evals:admin`, `llm.evals:read`; Keycloak
+  client/audience default `llm-center`.
 - CLI entry points: `python -m rhosocial.llm_center` and console script
   `llm-center-demo` (both map to `cli/__main__.py:main`).
 - Knowledge base: `.claude/rules/`, `.claude/commands/`, `.claude/skills/`,
@@ -50,6 +51,13 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - P0 capability: `chat` (text + tool calling + tool results) and model catalog.
   REST streams via SSE; MCP is non-streaming. The center never executes tools and does not
   read MCP tool lists.
+- Operation families beyond chat: `embeddings` (batch of texts, `InputUsage` with input
+  tokens only -- never fabricated output tokens, OpenAI-compatible adapter, REST + MCP
+  action, no streaming), `rerank` (contracts, provider protocols and services only; no wire
+  adapter ships because no specification is standardized, and a deployment without a
+  provider refuses with `not_entitled` instead of inventing scores) and evaluation scores
+  (`llm_eval_scores`, `evals.record` under `llm.evals:admin`, `evals.summary` under
+  `llm.evals:read`).
 - Normalized error vocabulary: `invalid_request`, `context_length_exceeded`, `rate_limited`,
   `upstream_timeout`, `upstream_unavailable`, `content_filtered`, `deadline_exceeded`,
   `cancelled`, `quota_exceeded`, `not_entitled`. Errors inherit agentplane semantic bases so
@@ -123,9 +131,10 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   usage after, release untouched on failure. Over-limit is `quota_exceeded` (429 +
   `Retry-After`); an impossible reservation is `service_unavailable` (503, fail-closed).
 - Administration is an ActionSpec surface (`providers.upsert`, `models.upsert`,
-  `prices.upsert`, `usage.summary`, `content.read`) guarded by `llm.providers:admin`,
-  `llm.models:admin`, `llm.usage:read`, `llm.content:read` (plus `llm.content:admin` for
-  cross-principal reads). Without storage the actions answer 503; never let them pass.
+  `prices.upsert`, `usage.summary`, `evals.record`, `evals.summary`, `content.read`) guarded
+  by `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`, `llm.evals:admin`,
+  `llm.evals:read`, `llm.content:read` (plus `llm.content:admin` for cross-principal
+  reads). Without storage the actions answer 503; never let them pass.
 - Schema changes go through `LlmMigrator` and `llm-center-db migrate`; never ad-hoc DDL in a
   request path. `provision()` is only for tests/bootstrap.
 - Content retention is governed and off by default (`LLM_CENTER_CONTENT_RETENTION=off`;

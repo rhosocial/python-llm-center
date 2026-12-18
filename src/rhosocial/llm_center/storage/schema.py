@@ -9,9 +9,11 @@ SQLite ignores the schema entirely, which is what makes the same models
 testable locally.
 
 Tables are grouped by the migration that introduced them: ``BASE_MODELS`` is
-the operational state (migration 1) and ``CONTENT_MODELS`` the optional
-governed content retention (migration 2). ``MODELS`` is the union used by
-bootstrap and tests.
+the operational state (migration 1), ``CONTENT_MODELS`` the optional governed
+content retention (migration 2) and ``EVAL_MODELS`` the evaluation scores
+(migration 4; version 3 was assigned on a separate feature line, so versions
+need not be contiguous here). ``MODELS`` is the union used by bootstrap and
+tests.
 
 Uniqueness is part of the design, not an optimization: one catalog entry per
 ``(model_id, revision)``, one price per version, one idempotency key per
@@ -28,6 +30,7 @@ from rhosocial.agentplane.core.storage.base import SchemaState
 from .records import (
     AsyncContentAuditRecord,
     AsyncContentRecord,
+    AsyncEvalScoreRecord,
     AsyncIdempotencyRecord,
     AsyncModelVersionRecord,
     AsyncPriceVersionRecord,
@@ -67,7 +70,10 @@ class LlmSchema:
         AsyncContentAuditRecord,
     )
 
-    MODELS: tuple[Any, ...] = BASE_MODELS + CONTENT_MODELS
+    #: Migration 4: evaluation scores (quality feedback, no content).
+    EVAL_MODELS: tuple[Any, ...] = (AsyncEvalScoreRecord,)
+
+    MODELS: tuple[Any, ...] = BASE_MODELS + CONTENT_MODELS + EVAL_MODELS
 
     #: ``(table, index name, columns)`` -- enforced by the database, not by hope.
     BASE_UNIQUE_INDEXES: tuple[Index, ...] = (
@@ -146,8 +152,22 @@ class LlmSchema:
 
     BASE_INDEXES: tuple[Index, ...] = BASE_UNIQUE_INDEXES + BASE_SECONDARY_INDEXES
     CONTENT_INDEXES: tuple[Index, ...] = CONTENT_UNIQUE_INDEXES + CONTENT_SECONDARY_INDEXES
+    EVAL_INDEXES: tuple[Index, ...] = (
+        (
+            "llm_eval_scores",
+            "ix_llm_eval_scores_request",
+            ("request_id", "created_at"),
+        ),
+        (
+            "llm_eval_scores",
+            "ix_llm_eval_scores_metric",
+            ("metric_name", "source", "created_at"),
+        ),
+    )
     UNIQUE_INDEXES: tuple[Index, ...] = BASE_UNIQUE_INDEXES + CONTENT_UNIQUE_INDEXES
-    SECONDARY_INDEXES: tuple[Index, ...] = BASE_SECONDARY_INDEXES + CONTENT_SECONDARY_INDEXES
+    SECONDARY_INDEXES: tuple[Index, ...] = (
+        BASE_SECONDARY_INDEXES + CONTENT_SECONDARY_INDEXES + EVAL_INDEXES
+    )
 
     @classmethod
     def table_names(cls) -> tuple[str, ...]:
@@ -161,6 +181,10 @@ class LlmSchema:
     @classmethod
     def content_table_names(cls) -> tuple[str, ...]:
         return tuple(model.table_name() for model in cls.CONTENT_MODELS)
+
+    @classmethod
+    def eval_table_names(cls) -> tuple[str, ...]:
+        return tuple(model.table_name() for model in cls.EVAL_MODELS)
 
     @classmethod
     async def create_schema(cls, backend: Any, schema: str | None = None) -> None:
@@ -185,7 +209,11 @@ class LlmSchema:
         indexes: tuple[Index, ...] | None = None,
     ) -> None:
         """Create the requested indexes (all of them by default)."""
-        selected = indexes if indexes is not None else cls.BASE_INDEXES + cls.CONTENT_INDEXES
+        selected = (
+            indexes
+            if indexes is not None
+            else cls.BASE_INDEXES + cls.CONTENT_INDEXES + cls.EVAL_INDEXES
+        )
         unique = {entry[:2] for entry in cls.UNIQUE_INDEXES}
         for table, name, columns in selected:
             column_list = ", ".join(f'"{column}"' for column in columns)
