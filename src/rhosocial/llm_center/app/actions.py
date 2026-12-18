@@ -13,7 +13,11 @@ from ..contracts.admin import (
     ModelVersionView,
     PriceUpsertInput,
     PriceView,
+    ProviderAccountDeleteView,
+    ProviderAccountIdInput,
     ProviderAccountInput,
+    ProviderAccountListInput,
+    ProviderAccountListResponse,
     ProviderAccountView,
     UsageQuery,
     UsageSummary,
@@ -22,6 +26,11 @@ from ..contracts.content import ContentReadInput, ContentView
 from ..contracts.inputs import ContractInput
 from ..contracts.models import ChatRequest, ChatResponse, ModelCatalogResponse
 from ..contracts.principal import PrincipalKey
+from ..contracts.providers import (
+    KnownProviderCatalog,
+    KnownProviderCatalogResponse,
+    KnownProviderListInput,
+)
 from ..contracts.scopes import Scopes
 from ..services.async_ import AsyncChatService
 from ..storage.content import AsyncContentRepository
@@ -87,23 +96,74 @@ class UpsertProviderAccountAction(StorageBackedAction):
     async def run(self, ctx: ActionContext) -> ProviderAccountView:
         ctx.require_identity()
         data = ProviderAccountInput.coerce(ctx.input)
-        account_id = await self.require_catalog().save_provider_account(
-            data.provider,
-            data.base_url,
-            data.key_reference,
-            data.key_fingerprint,
-            data.key_version,
-            region=data.region,
-        )
-        return ProviderAccountView(
-            id=account_id,
-            provider=data.provider,
-            region=data.region,
-            base_url=data.base_url,
-            key_reference=data.key_reference,
-            key_fingerprint=data.key_fingerprint,
-            key_version=data.key_version,
-        )
+        return await self.require_catalog().upsert_provider_account(data)
+
+
+class ListProviderAccountsAction(StorageBackedAction):
+    """List registered provider accounts; references only, never secrets."""
+
+    async def run(self, ctx: ActionContext) -> ProviderAccountListResponse:
+        ctx.require_identity()
+        ProviderAccountListInput.coerce(ctx.input)
+        accounts = await self.require_catalog().list_provider_accounts()
+        return ProviderAccountListResponse(accounts=accounts)
+
+
+class GetProviderAccountAction(StorageBackedAction):
+    """Fetch one provider account by id."""
+
+    async def run(self, ctx: ActionContext) -> ProviderAccountView:
+        ctx.require_identity()
+        data = ProviderAccountIdInput.coerce(ctx.input)
+        view = await self.require_catalog().get_provider_account(data.account_id)
+        if view is None:
+            raise NotFound(
+                "provider account not found",
+                details={"account_id": data.account_id},
+            )
+        return view
+
+
+class ListKnownProvidersAction(AsyncAction):
+    """Return the built-in provider catalog, the custom entry included.
+
+    This is static contract data, so it answers without storage.
+    """
+
+    async def run(self, ctx: ActionContext) -> KnownProviderCatalogResponse:
+        ctx.require_identity()
+        KnownProviderListInput.coerce(ctx.input)
+        return KnownProviderCatalog.response()
+
+
+class DisableProviderAccountAction(StorageBackedAction):
+    """Mark one provider account inactive; never touches the secret itself."""
+
+    async def run(self, ctx: ActionContext) -> ProviderAccountView:
+        ctx.require_identity()
+        data = ProviderAccountIdInput.coerce(ctx.input)
+        view = await self.require_catalog().disable_provider_account(data.account_id)
+        if view is None:
+            raise NotFound(
+                "provider account not found",
+                details={"account_id": data.account_id},
+            )
+        return view
+
+
+class DeleteProviderAccountAction(StorageBackedAction):
+    """Delete one provider account row; never touches the secret itself."""
+
+    async def run(self, ctx: ActionContext) -> ProviderAccountDeleteView:
+        ctx.require_identity()
+        data = ProviderAccountIdInput.coerce(ctx.input)
+        deleted = await self.require_catalog().delete_provider_account(data.account_id)
+        if not deleted:
+            raise NotFound(
+                "provider account not found",
+                details={"account_id": data.account_id},
+            )
+        return ProviderAccountDeleteView(account_id=data.account_id)
 
 
 class UpsertModelAction(StorageBackedAction):

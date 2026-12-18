@@ -49,6 +49,7 @@ PRINCIPALS = {
         "admin-1",
         frozenset(
             {
+                "llm.providers:read",
                 "llm.providers:admin",
                 "llm.models:admin",
                 "llm.usage:read",
@@ -344,6 +345,7 @@ def test_manifest_and_probes() -> None:
     assert permissions == {
         "llm.chat:invoke",
         "llm.models:read",
+        "llm.providers:read",
         "llm.providers:admin",
         "llm.models:admin",
         "llm.usage:read",
@@ -367,6 +369,9 @@ async def test_mcp_tools_and_invocation() -> None:
         "llm_models_list",
         "llm_chat",
         "llm_providers_upsert",
+        "llm_providers_list",
+        "llm_providers_get",
+        "llm_providers_known",
         "llm_models_upsert",
         "llm_prices_upsert",
         "llm_usage_summary",
@@ -386,6 +391,21 @@ async def test_mcp_tools_and_invocation() -> None:
     finally:
         auth_context_var.reset(token)
     assert listed["models"][0]["id"] == "default"
+
+    known_tool = tools["llm_providers_known"]
+    token = auth_context_var.set(
+        AuthenticatedUser(AccessToken(token="t", client_id="c", scopes=["llm.providers:read"]))
+    )
+    try:
+        known = await known_tool.fn()
+    finally:
+        auth_context_var.reset(token)
+    assert known["providers"][-1]["id"] == "custom"
+    assert known["providers"][-1]["protocols"] == [
+        "openai_chat",
+        "openai_responses",
+        "anthropic_messages",
+    ]
 
     token = auth_context_var.set(
         AuthenticatedUser(AccessToken(token="t", client_id="c", scopes=["llm.chat:invoke"]))
@@ -447,11 +467,30 @@ def test_admin_routes_require_scope_and_storage() -> None:
     content_unavailable = client.get("/v1/admin/content/1", headers=auth("admin"))
     assert content_unavailable.status_code == 503
 
+    providers_forbidden = client.get("/v1/admin/provider-accounts", headers=auth("models"))
+    assert providers_forbidden.status_code == 403
+    providers_unavailable = client.get("/v1/admin/provider-accounts", headers=auth("admin"))
+    assert providers_unavailable.status_code == 503
+    provider_get_unavailable = client.get("/v1/admin/provider-accounts/1", headers=auth("admin"))
+    assert provider_get_unavailable.status_code == 503
+    disable_unavailable = client.post(
+        "/v1/admin/provider-accounts/1/disable", headers=auth("admin")
+    )
+    assert disable_unavailable.status_code == 503
+    delete_unavailable = client.delete("/v1/admin/provider-accounts/1", headers=auth("admin"))
+    assert delete_unavailable.status_code == 503
+
+    known_forbidden = client.get("/v1/admin/providers", headers=auth("models"))
+    assert known_forbidden.status_code == 403
+    known = client.get("/v1/admin/providers", headers=auth("admin"))
+    assert known.status_code == 200
+    assert known.json()["providers"][-1]["id"] == "custom"
+
     account = client.post(
         "/v1/admin/provider-accounts",
         headers=auth("admin"),
         json={
-            "provider": "openai-compatible",
+            "provider": "openai",
             "base_url": "https://api.example/v1",
             "key_reference": "kms://llm/openai",
             "key_fingerprint": "sha256:abcd",

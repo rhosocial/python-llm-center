@@ -60,6 +60,8 @@ class AsyncProviderAccountRecord(UtcTimestampMixin, DefaultTimestampMixin, Async
 
     The API key itself lives in the deployment's KMS/secret store. This row
     keeps only the reference, a fingerprint for rotation checks and a version.
+    ``protocol`` names the wire protocol the account speaks (``openai_chat``
+    and friends) and ``display_name`` is the operator-facing label.
     """
 
     __table_name__ = "llm_provider_accounts"
@@ -71,6 +73,8 @@ class AsyncProviderAccountRecord(UtcTimestampMixin, DefaultTimestampMixin, Async
         None
     )
     provider: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    protocol: Annotated[str, UseSqlType(VarCharType(length=64))] = "openai_chat"
+    display_name: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     base_url: Annotated[str, UseSqlType(VarCharType(length=500))] = ""
     key_reference: Annotated[str, UseSqlType(VarCharType(length=500))] = ""
     key_fingerprint: Annotated[str, UseSqlType(VarCharType(length=64))] = ""

@@ -39,7 +39,11 @@ from ..contracts.admin import (
     ModelVersionView,
     PriceUpsertInput,
     PriceView,
+    ProviderAccountDeleteView,
+    ProviderAccountIdInput,
     ProviderAccountInput,
+    ProviderAccountListInput,
+    ProviderAccountListResponse,
     ProviderAccountView,
     UsageQuery,
     UsageSummary,
@@ -54,6 +58,7 @@ from ..contracts.models import (
     StreamEvent,
 )
 from ..contracts.principal import PrincipalKey
+from ..contracts.providers import KnownProviderCatalogResponse, KnownProviderListInput
 from ..contracts.scopes import Scopes
 from ..providers.base import AsyncChatProvider
 from ..providers.openai.async_ import AsyncOpenAICompatibleProvider
@@ -69,8 +74,13 @@ from ..storage.repositories import (
 )
 from .actions import (
     ChatCompleteAction,
+    DeleteProviderAccountAction,
+    DisableProviderAccountAction,
+    GetProviderAccountAction,
+    ListKnownProvidersAction,
     ListModelsAction,
     ListModelsInput,
+    ListProviderAccountsAction,
     ReadContentAction,
     UpsertModelAction,
     UpsertPriceAction,
@@ -199,6 +209,11 @@ class LlmCenterApp:
         catalog_repository = AsyncCatalogRepository(storage) if storage is not None else None
         usage_repository = AsyncUsageRepository(storage) if storage is not None else None
         upsert_provider = UpsertProviderAccountAction(catalog=catalog_repository)
+        list_providers = ListProviderAccountsAction(catalog=catalog_repository)
+        get_provider = GetProviderAccountAction(catalog=catalog_repository)
+        known_providers = ListKnownProvidersAction()
+        disable_provider = DisableProviderAccountAction(catalog=catalog_repository)
+        delete_provider = DeleteProviderAccountAction(catalog=catalog_repository)
         upsert_model = UpsertModelAction(catalog=catalog_repository)
         upsert_price = UpsertPriceAction(catalog=catalog_repository)
         usage_summary = UsageSummaryAction(usage=usage_repository)
@@ -211,6 +226,11 @@ class LlmCenterApp:
                 AsyncMountedAction(spec=cls.models_spec(list_models), surface="api"),
                 AsyncMountedAction(spec=cls.chat_spec(chat_complete), surface="api"),
                 AsyncMountedAction(spec=cls.provider_account_spec(upsert_provider), surface="api"),
+                AsyncMountedAction(spec=cls.provider_list_spec(list_providers), surface="api"),
+                AsyncMountedAction(spec=cls.provider_get_spec(get_provider), surface="api"),
+                AsyncMountedAction(spec=cls.provider_known_spec(known_providers), surface="api"),
+                AsyncMountedAction(spec=cls.provider_disable_spec(disable_provider), surface="api"),
+                AsyncMountedAction(spec=cls.provider_delete_spec(delete_provider), surface="api"),
                 AsyncMountedAction(spec=cls.model_spec(upsert_model), surface="api"),
                 AsyncMountedAction(spec=cls.price_spec(upsert_price), surface="api"),
                 AsyncMountedAction(spec=cls.usage_spec(usage_summary), surface="api"),
@@ -262,6 +282,111 @@ class LlmCenterApp:
                 ),
                 read_only_hint=False,
             ),
+        )
+
+    @classmethod
+    def provider_list_spec(cls, action: ListProviderAccountsAction) -> ActionSpec:
+        return ActionSpec(
+            id="providers.list",
+            action=action,
+            track="async",
+            summary="List registered provider accounts",
+            input=ProviderAccountListInput,
+            output=ProviderAccountListResponse,
+            scopes=frozenset({Scopes.PROVIDERS_READ}),
+            effect="read",
+            surfaces=frozenset({"rest", "mcp", "cli"}),
+            rest=RestBinding(path="/v1/admin/provider-accounts", method="GET"),
+            cli=CliBinding(command=("providers", "list"), help="list provider accounts"),
+            mcp=McpBinding(
+                tool="llm_providers_list",
+                title="List LLM provider accounts",
+                description=(
+                    "List registered provider accounts. Secrets are never returned: "
+                    "only the reference, fingerprint and version."
+                ),
+                read_only_hint=True,
+            ),
+        )
+
+    @classmethod
+    def provider_get_spec(cls, action: GetProviderAccountAction) -> ActionSpec:
+        return ActionSpec(
+            id="providers.get",
+            action=action,
+            track="async",
+            summary="Read one provider account by id",
+            input=ProviderAccountIdInput,
+            output=ProviderAccountView,
+            scopes=frozenset({Scopes.PROVIDERS_READ}),
+            effect="read",
+            surfaces=frozenset({"rest", "mcp"}),
+            rest=RestBinding(path="/v1/admin/provider-accounts/{account_id}", method="GET"),
+            mcp=McpBinding(
+                tool="llm_providers_get",
+                title="Read an LLM provider account",
+                description="Read one provider account by id; never the secret itself.",
+                read_only_hint=True,
+            ),
+        )
+
+    @classmethod
+    def provider_known_spec(cls, action: ListKnownProvidersAction) -> ActionSpec:
+        return ActionSpec(
+            id="providers.known",
+            action=action,
+            track="async",
+            summary="List the known provider catalog including custom",
+            input=KnownProviderListInput,
+            output=KnownProviderCatalogResponse,
+            scopes=frozenset({Scopes.PROVIDERS_READ}),
+            effect="read",
+            surfaces=frozenset({"rest", "mcp", "cli"}),
+            rest=RestBinding(path="/v1/admin/providers", method="GET"),
+            cli=CliBinding(command=("providers", "known"), help="list known providers"),
+            mcp=McpBinding(
+                tool="llm_providers_known",
+                title="List known LLM providers",
+                description=(
+                    "List the provider catalog the center knows: stable id, display name, "
+                    "default base URL and supported protocols, including the custom entry."
+                ),
+                read_only_hint=True,
+            ),
+        )
+
+    @classmethod
+    def provider_disable_spec(cls, action: DisableProviderAccountAction) -> ActionSpec:
+        return ActionSpec(
+            id="providers.disable",
+            action=action,
+            track="async",
+            summary="Disable a provider account",
+            input=ProviderAccountIdInput,
+            output=ProviderAccountView,
+            scopes=frozenset({Scopes.PROVIDERS_ADMIN}),
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(
+                path="/v1/admin/provider-accounts/{account_id}/disable", method="POST"
+            ),
+        )
+
+    @classmethod
+    def provider_delete_spec(cls, action: DeleteProviderAccountAction) -> ActionSpec:
+        return ActionSpec(
+            id="providers.delete",
+            action=action,
+            track="async",
+            summary="Delete a provider account",
+            input=ProviderAccountIdInput,
+            output=ProviderAccountDeleteView,
+            scopes=frozenset({Scopes.PROVIDERS_ADMIN}),
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(path="/v1/admin/provider-accounts/{account_id}", method="DELETE"),
         )
 
     @classmethod
