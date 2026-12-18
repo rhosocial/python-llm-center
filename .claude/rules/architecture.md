@@ -90,6 +90,11 @@ cli/        (standalone lightweight CLI; sync track only)
   completed without replayable content.
 - Keyring: `EnvContentKeyProvider` today, `KmsContentKeyProvider` (eager fetch through a
   `ContentKeyClient`) for real KMS adapters. Rotation adds a version; old versions decrypt.
+- Partitioning: on PostgreSQL the content table is RANGE-partitioned by `created_at` with
+  PK `(id, created_at)` and a UUID `id`; unique indexes must include the partition key, so
+  `(request_id, content_kind)` uniqueness is the repository's upsert. `LlmSchema` creates
+  monthly partitions plus a DEFAULT one, and purge drops expired month partitions. SQLite
+  keeps a plain table.
 
 ## Invariants
 

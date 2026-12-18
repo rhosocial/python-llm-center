@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Sequence
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ..app.config import LlmCenterConfig
@@ -48,7 +49,14 @@ class DatabaseCli:
         )
 
         sub.add_parser("inspect", help="report missing tables and applied versions")
-        sub.add_parser("purge-content", help="delete expired retained content")
+        partitions = sub.add_parser(
+            "partitions", help="pre-create monthly content partitions (PostgreSQL)"
+        )
+        partitions.add_argument("--months-ahead", type=int, default=1)
+        sub.add_parser(
+            "purge-content",
+            help="delete expired retained content and drop expired partitions",
+        )
         sub.add_parser("drop", help="drop every operational table")
 
         return parser
@@ -124,7 +132,12 @@ class DatabaseCli:
                     policy,
                 )
                 deleted = await repository.purge()
-                print(f"purged content records: {deleted}")
+                cutoff = datetime.now(timezone.utc) - timedelta(seconds=policy.ttl_seconds)
+                dropped = await storage.drop_expired_content_partitions(cutoff)
+                print(f"purged content records: {deleted}; " f"dropped partitions: {list(dropped)}")
+            elif args.command == "partitions":
+                names = await storage.ensure_content_partitions(months_ahead=args.months_ahead)
+                print(f"content partitions: {list(names)}")
             elif args.command == "drop":
                 await storage.drop()
                 print("dropped operational tables")

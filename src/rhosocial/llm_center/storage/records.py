@@ -31,7 +31,11 @@ from rhosocial.activerecord.base import (
     UseColumnAttributes,
     UseSqlType,
 )
-from rhosocial.activerecord.field import DefaultTimestampMixin, UtcTimestampMixin
+from rhosocial.activerecord.field import (
+    CompositePKMixin,
+    DefaultTimestampMixin,
+    UtcTimestampMixin,
+)
 from rhosocial.activerecord.model import AsyncActiveRecord
 
 #: Money columns: exact decimal, never float.
@@ -261,23 +265,29 @@ class AsyncSchemaMigrationRecord(UtcTimestampMixin, AsyncActiveRecord):
         return cls.__table_name__
 
 
-class AsyncContentRecord(UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord):
+class AsyncContentRecord(
+    CompositePKMixin, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+):
     """One encrypted content payload: the request or the response of a request.
 
     The authorization key is copied from the request row so a read can be
     scoped without joining; ``principal_client_id`` and ``trace_id`` are audit
     metadata only. ``ciphertext`` is AES-256-GCM and the AAD binds it to
     ``(request_id, content_kind, issuer, subject)``.
+
+    The primary key is ``(id, created_at)`` because PostgreSQL requires the
+    partition key in every unique constraint of a partitioned table. ``id`` is
+    an application-generated UUID: SQLite cannot auto-increment a column that
+    is only part of a composite key, and a generated surrogate keeps both
+    backends on the same model declaration.
     """
 
     __table_name__ = "llm_content_records"
-    __primary_key__ = "id"
+    __primary_key__ = ("id", "created_at")
 
     c: ClassVar[FieldProxy] = FieldProxy()
 
-    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
-        None
-    )
+    id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
     request_id: int = 0
     principal_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     principal_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
@@ -296,6 +306,32 @@ class AsyncContentRecord(UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRe
     def table_name(cls) -> str:
         """The table this model maps (declared on the class)."""
         return cls.__table_name__
+
+    @classmethod
+    def table_partition(cls) -> Any:
+        """Declare monthly range partitions where the dialect supports them.
+
+        SQLite has no table partitioning, so the same model stays a plain table
+        there; PostgreSQL gets ``PARTITION BY RANGE (created_at)`` and its child
+        partitions are maintained by :class:`LlmSchema`.
+        """
+        try:
+            dialect = cls.backend().dialect
+        except Exception:  # noqa: BLE001 - unbound model: no partition clause
+            return None
+        if not dialect.supports_table_partitioning():
+            return None
+        from rhosocial.activerecord.backend.expression.core import Column
+        from rhosocial.activerecord.backend.expression.statements.ddl_partition import (
+            PartitionClause,
+            PartitionStrategy,
+        )
+
+        return PartitionClause(
+            dialect,
+            method=PartitionStrategy.RANGE,
+            keys=[Column(dialect, "created_at")],
+        )
 
 
 class AsyncContentAuditRecord(UtcTimestampMixin, AsyncActiveRecord):

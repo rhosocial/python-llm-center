@@ -161,6 +161,8 @@ class PostgresRoundTrip:
                 ActionContext(input={"request_id": 1}, identity=owner)
             )
             summary = await AsyncUsageRepository(storage).summarize(UsageQuery())
+            async with storage.connection() as backend:
+                partitions = await LlmSchema.content_partition_names(backend)
             return {
                 "first_migration": first,
                 "second_migration": second,
@@ -171,6 +173,7 @@ class PostgresRoundTrip:
                 "content_read": read.request_id,
                 "summary_requests": summary.requests,
                 "summary_cost": summary.cost_total,
+                "partitions": partitions,
             }
         finally:
             async with storage.connection() as backend:
@@ -199,3 +202,6 @@ def test_postgres_operational_state_round_trip() -> None:
     assert facts["content_read"] == 1
     assert facts["summary_requests"] == 1
     assert facts["summary_cost"] == Decimal("0")
+    partitions = facts["partitions"]
+    assert "llm_content_records_default" in partitions
+    assert any(partition[-7:].replace("_", "").isdigit() for partition in partitions)

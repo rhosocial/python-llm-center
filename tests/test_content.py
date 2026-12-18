@@ -553,3 +553,5 @@ async def test_database_cli_accepts_purge_content() -> None:
 
     parser = DatabaseCli().build_parser()
     assert parser.parse_args(["purge-content"]).command == "purge-content"
+    assert parser.parse_args(["partitions"]).months_ahead == 1
+    assert parser.parse_args(["partitions", "--months-ahead", "3"]).months_ahead == 3

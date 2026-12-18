@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from datetime import datetime
 from typing import Any, cast
 
 from rhosocial.activerecord.connection.pool import AsyncBackendPool, PoolConfig
@@ -96,14 +97,26 @@ class LlmStorageModule(AsyncStorageModule):
         """Create tables and indexes; a deployment step, never a request path."""
         async with self._pool.connection() as backend:
             await LlmSchema.create_all(backend, create_schema=create_schema)
+            await LlmSchema.ensure_content_partitions(backend)
             backend.introspector.clear_cache()
 
     async def migrate(self) -> tuple[int, ...]:
         """Apply pending migrations and refresh the schema snapshot."""
         async with self._pool.connection() as backend:
             applied = await LlmMigrator(backend, schema=self._schema).migrate()
+            await LlmSchema.ensure_content_partitions(backend)
             self._schema_state = await LlmSchema.inspect(backend, schema=self._schema)
         return applied
+
+    async def ensure_content_partitions(self, *, months_ahead: int = 1) -> tuple[str, ...]:
+        """Pre-create the monthly content partitions around today (PostgreSQL)."""
+        async with self._pool.connection() as backend:
+            return await LlmSchema.ensure_content_partitions(backend, months_ahead=months_ahead)
+
+    async def drop_expired_content_partitions(self, cutoff: datetime) -> tuple[str, ...]:
+        """Drop month partitions entirely older than ``cutoff`` (PostgreSQL)."""
+        async with self._pool.connection() as backend:
+            return await LlmSchema.drop_expired_content_partitions(backend, cutoff=cutoff)
 
     async def migration_versions(self) -> set[int]:
         """Versions already recorded in this database's history table."""

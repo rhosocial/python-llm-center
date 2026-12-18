@@ -20,6 +20,7 @@ principal, one content payload per request and kind.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from rhosocial.agentplane.core.storage.base import SchemaState
@@ -123,7 +124,9 @@ class LlmSchema:
         (
             "llm_content_records",
             "uq_llm_content_records_request",
-            ("request_id", "content_kind"),
+            # The partition key must be part of every unique index on a
+            # partitioned table; business uniqueness stays application-level.
+            ("request_id", "content_kind", "created_at"),
         ),
     )
 
@@ -213,3 +216,110 @@ class LlmSchema:
             if not await backend.introspector.table_exists(table, schema=schema):
                 missing.append(table)
         return SchemaState(missing_tables=tuple(missing))
+
+    # ---- content partitions (PostgreSQL only) ------------------------------
+
+    CONTENT_TABLE = "llm_content_records"
+
+    @classmethod
+    def month_start(cls, moment: datetime) -> datetime:
+        """Floor a moment to the first instant of its UTC month, naive."""
+        utc = moment.astimezone(timezone.utc).replace(tzinfo=None)
+        return utc.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+    @classmethod
+    def shift_month(cls, month_start: datetime, offset: int) -> datetime:
+        """Move a month start by ``offset`` months, keeping the day at 1."""
+        index = month_start.year * 12 + (month_start.month - 1) + offset
+        return month_start.replace(year=index // 12, month=index % 12 + 1)
+
+    @classmethod
+    def content_partition_name(cls, month_start: datetime) -> str:
+        return f"{cls.CONTENT_TABLE}_{month_start:%Y_%m}"
+
+    @classmethod
+    def content_partition_statement(cls, month_start: datetime) -> str:
+        start = month_start.strftime("%Y-%m-%d")
+        end = cls.shift_month(month_start, 1).strftime("%Y-%m-%d")
+        name = cls.content_partition_name(month_start)
+        return (
+            f'CREATE TABLE IF NOT EXISTS "{name}" '
+            f'PARTITION OF "{cls.CONTENT_TABLE}" '
+            f"FOR VALUES FROM ('{start}') TO ('{end}')"
+        )
+
+    @classmethod
+    def content_default_partition_statement(cls) -> str:
+        return (
+            f'CREATE TABLE IF NOT EXISTS "{cls.CONTENT_TABLE}_default" '
+            f'PARTITION OF "{cls.CONTENT_TABLE}" DEFAULT'
+        )
+
+    @classmethod
+    async def ensure_content_partitions(
+        cls,
+        backend: Any,
+        *,
+        around: datetime | None = None,
+        months_back: int = 1,
+        months_ahead: int = 1,
+    ) -> tuple[str, ...]:
+        """Create the monthly partitions around today plus a default one.
+
+        A no-op on dialects without table partitioning (SQLite). The default
+        partition is the safety net: an insert never fails because an operator
+        forgot to pre-create next month.
+        """
+        if not backend.dialect.supports_table_partitioning():
+            return ()
+        first = cls.month_start(around or datetime.now(timezone.utc))
+        names: list[str] = []
+        for offset in range(-months_back, months_ahead + 1):
+            month = cls.shift_month(first, offset)
+            await backend.execute(cls.content_partition_statement(month))
+            names.append(cls.content_partition_name(month))
+        await backend.execute(cls.content_default_partition_statement())
+        backend.introspector.clear_cache()
+        return tuple(names)
+
+    @classmethod
+    async def content_partition_names(cls, backend: Any) -> tuple[str, ...]:
+        """Existing child partitions of the content table, from introspection."""
+        if not backend.dialect.supports_table_partitioning():
+            return ()
+        infos = await backend.introspector.list_tables()
+        prefix = cls.CONTENT_TABLE + "_"
+        return tuple(
+            info.name
+            for info in infos
+            if info.name.startswith(prefix) and info.name != cls.CONTENT_TABLE
+        )
+
+    @classmethod
+    async def drop_expired_content_partitions(
+        cls,
+        backend: Any,
+        *,
+        cutoff: datetime,
+    ) -> tuple[str, ...]:
+        """Drop month partitions that end at or before ``cutoff``.
+
+        This is the payoff of range partitioning: retention becomes a metadata
+        operation instead of a row-by-row delete. The default partition is
+        never dropped.
+        """
+        dropped: list[str] = []
+        for name in await cls.content_partition_names(backend):
+            suffix = name[len(cls.CONTENT_TABLE) + 1 :]
+            if name.endswith("_default") or len(suffix) != 7:
+                continue
+            try:
+                month = datetime.strptime(suffix, "%Y_%m")
+            except ValueError:
+                continue
+            if cls.shift_month(month, 1) <= cls.month_start(cutoff):
+                await backend.execute(f'DROP TABLE IF EXISTS "{name}"')
+                dropped.append(name)
+        if dropped:
+            backend.introspector.clear_cache()
+        return tuple(dropped)
