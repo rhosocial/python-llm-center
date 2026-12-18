@@ -198,7 +198,13 @@ bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer,
 App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.embeddings:invoke`,
 `llm.models:read`, `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`,
 `llm.usage:read`, `llm.quota:admin`, `llm.content:read`, `llm.content:admin`,
-`llm.evals:admin`, `llm.evals:read`, `llm.metrics:read`. The key-version, quota-policy
+`llm.evals:admin`, `llm.evals:read`, `llm.metrics:read`.
+
+REST conventions: list endpoints paginate with bounded `limit`/`offset` and return `total`;
+`Idempotency-Key` may replace the body `idempotency_key` (a mismatch is 422); SSE emits
+keep-alive comments while the provider is idle; fixed-window rate limiting applies per
+principal when `LLM_CENTER_RATE_LIMIT` is set (in-memory, per process); FastAPI docs can be
+disabled with `LLM_CENTER_DOCS_ENABLED=false`. The key-version, quota-policy
 and eval admin actions are REST-only; the older admin actions are also mounted on MCP
 and the agentplane CLI.
 
@@ -431,7 +437,10 @@ declarations for the configured model), `LLM_CENTER_MODALITIES` (input modalitie
 default `text`; add `image` for image input), `LLM_CENTER_IMAGE_SOURCES` (`url`, `base64`)
 and `LLM_CENTER_IMAGE_DETAIL` (whether a non-default image detail hint is forwarded),
 `LLM_CENTER_METRICS_ENABLED` and
-`LLM_CENTER_METRICS_PUBLIC` (the optional metrics route), and the `LLM_CENTER_CONTENT_*`
+`LLM_CENTER_METRICS_PUBLIC` (the optional metrics route), `LLM_CENTER_RATE_LIMIT`
+(fixed-window per-principal rate, e.g. `60/minute`; empty disables),
+`LLM_CENTER_SSE_HEARTBEAT_SECONDS` (keep-alive comment interval; 0 disables),
+`LLM_CENTER_DOCS_ENABLED` (FastAPI docs/openapi), and the `LLM_CENTER_CONTENT_*`
 variables above.
 
 The database CLI reads `LLM_CENTER_DB_HOST`, `LLM_CENTER_DB_PORT`,

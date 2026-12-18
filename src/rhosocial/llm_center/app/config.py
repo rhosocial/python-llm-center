@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from rhosocial.agentplane.security.base import RateLimit
 
 from ..contracts.catalog import ModelCatalog
 from ..contracts.content import ContentPolicy, RetentionMode
@@ -97,6 +98,12 @@ class LlmCenterConfig(BaseModel):
     metrics_enabled: bool = False
     #: When false the metrics route requires the ``llm.metrics:read`` scope.
     metrics_public: bool = False
+    #: Fixed-window rate limit per principal, e.g. ``60/minute``; empty disables.
+    rate_limit: str = Field(default="", max_length=32)
+    #: Idle gap after which an SSE comment keeps the connection alive; 0 disables.
+    sse_heartbeat_seconds: float = Field(default=15.0, ge=0.0, le=120.0)
+    #: Mount FastAPI's ``/docs``, ``/redoc`` and ``/openapi.json``.
+    docs_enabled: bool = True
 
     @field_validator("base_url")
     @classmethod
@@ -188,6 +195,9 @@ class LlmCenterConfig(BaseModel):
             "public_base_url": source.get("LLM_CENTER_PUBLIC_BASE_URL") or None,
             "metrics_enabled": source.get("LLM_CENTER_METRICS_ENABLED", "false"),
             "metrics_public": source.get("LLM_CENTER_METRICS_PUBLIC", "false"),
+            "rate_limit": source.get("LLM_CENTER_RATE_LIMIT", ""),
+            "sse_heartbeat_seconds": source.get("LLM_CENTER_SSE_HEARTBEAT_SECONDS", "15"),
+            "docs_enabled": source.get("LLM_CENTER_DOCS_ENABLED", "true"),
         }
         return cls.model_validate(raw)
 
@@ -269,3 +279,9 @@ class LlmCenterConfig(BaseModel):
             window_kind=self.quota_window_kind,
             window_tokens=self.quota_window_tokens,
         )
+
+    def rate_limit_spec(self) -> RateLimit | None:
+        """The configured request rate, or ``None`` when rate limiting is off."""
+        if not self.rate_limit:
+            return None
+        return RateLimit.parse(self.rate_limit)

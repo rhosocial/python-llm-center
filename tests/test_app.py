@@ -677,3 +677,85 @@ def test_eval_admin_routes_require_scope_and_storage() -> None:
 
     unavailable_summary = client.get("/v1/admin/eval-scores", headers=auth("admin"))
     assert unavailable_summary.status_code == 503
+
+
+def test_docs_can_be_disabled() -> None:
+    default = TestClient(build_app().fastapi())
+    assert default.get("/openapi.json").status_code == 200
+    assert default.get("/docs").status_code == 200
+
+    quiet = LlmCenterApp.build(
+        config=LlmCenterConfig.from_env({"LLM_CENTER_DOCS_ENABLED": "false"}),
+        provider=FakeProvider(deltas=DEFAULT_DELTAS),
+        resolver=AsyncInMemoryUserDirectory(PRINCIPALS),
+    )
+    client = TestClient(quiet.fastapi())
+    assert client.get("/openapi.json").status_code == 404
+    assert client.get("/docs").status_code == 404
+
+
+def test_rate_limit_answers_429_with_retry_after() -> None:
+    app = LlmCenterApp.build(
+        config=LlmCenterConfig.from_env({"LLM_CENTER_RATE_LIMIT": "2/minute"}),
+        provider=FakeProvider(deltas=DEFAULT_DELTAS),
+        resolver=AsyncInMemoryUserDirectory(PRINCIPALS),
+    )
+    client = TestClient(app.fastapi())
+    assert client.get("/v1/models", headers=auth("models")).status_code == 200
+    assert client.get("/v1/models", headers=auth("models")).status_code == 200
+    limited = client.get("/v1/models", headers=auth("models"))
+    assert limited.status_code == 429
+    assert limited.headers["retry-after"] == "60"
+    assert limited.json()["error"]["code"] == "rate_limited"
+
+    body = {**CHAT_BODY, "stream": True}
+    for _ in range(2):
+        assert client.post("/v1/chat/stream", headers=auth("chat"), json=body).status_code == 200
+    sse_limited = client.post("/v1/chat/stream", headers=auth("chat"), json=body)
+    assert sse_limited.status_code == 429
+    assert sse_limited.headers["retry-after"] == "60"
+
+
+def test_sse_accepts_idempotency_header() -> None:
+    provider = FakeProvider(deltas=DEFAULT_DELTAS)
+    client = TestClient(build_app(provider).fastapi())
+    response = client.post(
+        "/v1/chat/stream",
+        headers={**auth("chat"), "Idempotency-Key": "hdr-1"},
+        json={**CHAT_BODY, "stream": True},
+    )
+    assert response.status_code == 200
+    assert provider.calls[0].request.idempotency_key == "hdr-1"
+
+    conflict = client.post(
+        "/v1/chat/stream",
+        headers={**auth("chat"), "Idempotency-Key": "hdr-2"},
+        json={**CHAT_BODY, "stream": True, "idempotency_key": "body-key"},
+    )
+    assert conflict.status_code == 422
+    assert conflict.json()["error"]["code"] == "invalid_request"
+
+
+def test_sse_heartbeat_keeps_the_stream_alive() -> None:
+    class SlowProvider(FakeProvider):
+        async def stream(self, call: ProviderCall) -> AsyncIterator[ProviderDelta]:
+            self.calls.append(call)
+            yield ProviderTextDelta(text="a")
+            await asyncio.sleep(0.1)
+            yield ProviderTextDelta(text="b")
+            yield ProviderFinished(finish_reason="stop", usage=None)
+
+    app = LlmCenterApp.build(
+        config=LlmCenterConfig.from_env({"LLM_CENTER_SSE_HEARTBEAT_SECONDS": "0.01"}),
+        provider=SlowProvider(),
+        resolver=AsyncInMemoryUserDirectory(PRINCIPALS),
+    )
+    client = TestClient(app.fastapi())
+    response = client.post(
+        "/v1/chat/stream",
+        headers=auth("chat"),
+        json={**CHAT_BODY, "stream": True},
+    )
+    assert response.status_code == 200
+    assert ": keep-alive" in response.text
+    assert "text_delta" in response.text

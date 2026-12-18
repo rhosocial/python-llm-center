@@ -187,6 +187,11 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   enabled and the content is present and unexpired; otherwise it is `conflict` with the
   request id. Storage or decryption failure is `service_unavailable`, never a silent
   re-execution. Replays create no request row and no ledger entry.
+- REST conventions: list endpoints paginate with bounded `limit`/`offset` and return
+  `total`; `Idempotency-Key` is merged into the chat request (a conflicting body value is
+  422); SSE emits keep-alive comments while the provider is idle; rate limiting is a fixed
+  window per principal from `LLM_CENTER_RATE_LIMIT` (in-memory and per process); FastAPI
+  docs are mounted unless `LLM_CENTER_DOCS_ENABLED=false`.
 
 ## Commands
 
