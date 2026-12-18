@@ -61,13 +61,29 @@ class DatabaseCli:
             AsyncPostgresBackend,
         )
 
-        return AsyncPostgresBackend(settings.connection_config())
+        return AsyncPostgresBackend(connection_config=settings.connection_config())
+
+    @staticmethod
+    def run_loop(coro: Any) -> Any:
+        """Run on a psycopg-compatible loop: Windows defaults to Proactor."""
+        import asyncio
+        import sys
+
+        if sys.platform != "win32":
+            return asyncio.run(coro)
+        if sys.version_info >= (3, 12):
+            import selectors
+
+            return asyncio.run(
+                coro,
+                loop_factory=lambda: asyncio.SelectorEventLoop(selectors.SelectSelector()),
+            )
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+        return asyncio.run(coro)
 
     def main(self, argv: Sequence[str] | None = None) -> int:
         args = self.build_parser().parse_args(list(argv) if argv is not None else None)
-        import asyncio
-
-        return int(asyncio.run(self.run(args)) or 0)
+        return int(self.run_loop(self.run(args)) or 0)
 
     async def storage_for(self, settings: PostgresSettings) -> LlmStorageModule:
         """One pool over the configured database; the caller closes it."""
@@ -83,7 +99,7 @@ class DatabaseCli:
             if args.command == "migrate":
                 if args.create_schema:
                     async with storage.connection() as backend:
-                        await LlmSchema.create_schema(backend)
+                        await LlmSchema.create_schema(backend, settings.schema_name)
                 applied = await storage.migrate()
                 print(f"applied migrations: {list(applied)}")
             elif args.command == "inspect":

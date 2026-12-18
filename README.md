@@ -83,7 +83,9 @@ keys are never passed as command-line values and are never printed.
 from rhosocial.llm_center.app.application import LlmCenterApp
 from rhosocial.llm_center.storage import LlmStorageModule
 
-storage = await LlmStorageModule.create(lambda: AsyncPostgresBackend(connection_config))
+storage = await LlmStorageModule.create(
+    lambda: AsyncPostgresBackend(connection_config=connection_config)
+)
 center = LlmCenterApp.build(storage=storage)
 fastapi_app = center.fastapi()          # REST + SSE + probes + manifest
 server = center.mcp_server()            # MCP tools
@@ -254,6 +256,15 @@ llm-center-db drop
 
 Tests use fake providers and `httpx.MockTransport`; they never call real provider endpoints.
 Storage and content tests run the real repositories on an in-process SQLite database.
+The PostgreSQL round trip is opt-in and creates (then drops) a scratch schema:
+
+```powershell
+$env:LLM_CENTER_TEST_POSTGRES_HOST = 'postgres-19.n.rho.im'
+$env:LLM_CENTER_TEST_POSTGRES_PASSWORD = '...'
+$env:LLM_CENTER_TEST_POSTGRES_SSLROOTCERT = '...\postgres_root.pem'
+$env:LLM_CENTER_TEST_POSTGRES_SSLMODE = 'verify-full'
+.\venv3.14\Scripts\python.exe -m pytest tests/test_postgres_integration.py -q
+```
 
 ## Roadmap
 

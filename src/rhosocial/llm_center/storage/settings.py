@@ -72,6 +72,8 @@ class PostgresSettings(BaseModel):
             database=self.database,
             sslmode=self.sslmode,
             sslrootcert=self.sslrootcert,
-            search_path=self.search_path(),
             default_schema=self.schema_name,
+            # libpq has no search_path keyword; it is a server setting passed
+            # through `options` (-c key=value) at connect time.
+            options={"search_path": self.search_path(), "timezone": "UTC"},
         )
