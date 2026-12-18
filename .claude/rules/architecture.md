@@ -43,7 +43,9 @@ cli/        (standalone lightweight CLI; sync track only)
 
 - Chat: the P0 completion contract, streaming and tools. User messages accept image
   parts (https URL or strict base64) when the model descriptor declares image input;
-  file sources and audio/video/document parts are refused.
+  file sources and audio/video/document parts are refused. Assistant messages carry
+  reasoning parts (text plus opaque signature/provider data) and assistant input
+  messages may echo them back as history; `reasoning_delta` streams them before text.
 - Embeddings: a batch of texts in, one vector per input out. Usage is `InputUsage`
   (input tokens only): the operation has no output side, so the contract never fabricates
   output tokens. The OpenAI-compatible adapter forwards `dimensions` and reuses the shared
@@ -144,6 +146,11 @@ cli/        (standalone lightweight CLI; sync track only)
   ignored. Non-empty `extensions` are rejected in the first slice. Each protocol codec
   maps a requested parameter onto its documented wire field or raises `invalid_request`
   naming it; a protocol that cannot carry a parameter refuses it instead of dropping it.
+- Provider reasoning is mapped or fails: a codec turns a reasoning shape into
+  `ReasoningPart` (text, opaque signature, opaque provider data) or raises
+  `upstream_unavailable` with a clear message. Signatures/provider data are opaque
+  state, never interpreted by the center; reasoning text is content for redaction.
+  Reasoning history is echoed only where the protocol documents it, otherwise refused.
 - After first output (text or tool-call delta), no silent retry/model switch; failure becomes
   a terminal `error` stream event. `content_filtered` never reroutes. Before first output the
   bounded fallback policy (`services/routing.py`, at most two fallbacks) may try the next

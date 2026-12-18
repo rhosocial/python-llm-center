@@ -70,7 +70,15 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   `cancelled`, `quota_exceeded`, `not_entitled`. Errors inherit agentplane semantic bases so
   REST/MCP/CLI shells map them without LLM-specific tables. Do not rename these classes
   away from their wire codes.
-- Stream event vocabulary is fixed: `response_started`, `text_delta`, `tool_call_started`,
+- Reasoning is a contract channel, not a provider detail: `ReasoningPart` (`text`, an
+  opaque `signature` that must be echoed back, and an opaque `provider_data` round-trip
+  slot the center never interprets) hangs off `AssistantMessage`, and input `Message`
+  accepts it for the assistant role only so history can be replayed. `reasoning_delta`
+  streams it before the answer text. A codec maps a provider reasoning shape or fails
+  `upstream_unavailable`; it never drops one. Reasoning text is content for
+  retention/redaction; signatures and provider data are kept verbatim.
+- Stream event vocabulary is fixed and extended only additively: `response_started`,
+  `reasoning_delta`, `text_delta`, `tool_call_started`,
   `tool_call_arguments_delta`, `tool_call_finished`, `usage`, `response_completed`, `error`.
   After the first output event, failures become a terminal `error` event; never retry or
   switch provider/model after output. `content_filtered` never reroutes. Before first

@@ -4,7 +4,8 @@ description: Chat contract, error codes, stream events and lightweight CLI refer
 
 ## Request fields (P0)
 
-`messages` (required, roles `system | user | assistant | tool`, text parts only),
+`messages` (required, roles `system | user | assistant | tool`, text parts only; only
+assistant messages may carry `reasoning` parts to replay a prior thinking turn),
 `tools` (max 128, unique names, `input_schema` with `type: "object"`), `tool_choice`
 (`auto | none | required | {name}`), `max_output_tokens` (1..1_000_000),
 `model` (optional hard catalog pin), `affinity` (soft catalog preference, tried first when
@@ -24,12 +25,17 @@ it with `invalid_request` (`details.field` names it). Anthropic Messages refuses
 
 ## Response
 
-`message` (`content`, `tool_calls`), `finish_reason`
+`message` (`content`, `tool_calls`, `reasoning`), `finish_reason`
 (`stop | length | tool_calls | content_filter | cancelled | error`), `usage`
-(`input_tokens`, `output_tokens`, `cached_tokens`, `source: provider | estimated`), `cost`
-(`currency`, `amount` Decimal string, `price_version`), `binding` (`provider`, `model`,
-`upstream_model`, `revision`, `price_version`, `affinity` echo), `fallback` (attempted
-bindings that did not serve, at most two), `trace_id`.
+(`input_tokens`, `output_tokens`, `cached_tokens`, `reasoning_tokens`, `source: provider |
+estimated`), `cost` (`currency`, `amount` Decimal string, `price_version`), `binding`
+(`provider`, `model`, `upstream_model`, `revision`, `price_version`, `affinity` echo),
+`fallback` (attempted bindings that did not serve, at most two), `trace_id`.
+
+Reasoning parts: `text` (may be empty for an opaque-only segment), `signature` (opaque
+provider token echoed back verbatim) and `provider_data` (opaque provider round-trip slot,
+never interpreted by the center). Reasoning text is redacted like text content on
+retention; signature and provider data are kept verbatim.
 
 ## Routing and fallback
 
@@ -49,8 +55,10 @@ observes TTFT and total latency. `GET /metrics` (Prometheus text) exists only wh
 
 ## Stream events (SSE `event:` name = JSON `type`)
 
-`response_started`, `text_delta`, `tool_call_started`, `tool_call_arguments_delta`,
-`tool_call_finished`, `usage`, `response_completed`, `error` (terminal).
+`response_started`, `reasoning_delta` (`delta` text and/or opaque `signature`; precedes
+the answer text of the same turn), `text_delta`, `tool_call_started`,
+`tool_call_arguments_delta`, `tool_call_finished`, `usage`, `response_completed`, `error`
+(terminal). The vocabulary is extended additively.
 
 SSE endpoint: `POST /v1/chat/stream` with `stream: true`. Non-streaming action
 `POST /v1/chat` rejects `stream: true`; MCP `llm_chat` is non-streaming only.
