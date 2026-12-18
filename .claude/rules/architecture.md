@@ -10,12 +10,12 @@ provider keys or model catalog concepts to the framework.
 
 ```
 app/        (agentplane AsyncApplication, actions, manifest, config, REST/SSE/MCP/CLI)
-  ??? services/   (ChatService and EmbeddingsService sync; AsyncChatService and
+  └── services/   (ChatService and EmbeddingsService sync; AsyncChatService and
                    AsyncEmbeddingsService async; rerank services; select, deadline, stream)
-        ??? contracts/   (Pydantic models, errors, catalog, cost, tokens, deadline,
+        └── contracts/   (Pydantic models, errors, catalog, cost, tokens, deadline,
                           embeddings/rerank models, evaluation contracts, quota,
                           content, principal)
-        ??? providers/   (base protocols; per-protocol codecs and sync/async httpx
+        └── providers/   (base protocols; per-protocol codecs and sync/async httpx
                            clients; registry.py maps stable protocol names)
 cli/        (standalone lightweight CLI; sync track only)
 ```
