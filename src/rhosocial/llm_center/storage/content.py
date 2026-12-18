@@ -18,6 +18,7 @@ import hashlib
 import logging
 import os
 import re
+import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol, cast, runtime_checkable
@@ -380,8 +381,10 @@ class AsyncContentRepository(AsyncRepository):
                 record = await self.locked(query).one()
                 if record is None:
                     record = AsyncContentRecord(
+                        id=str(uuid.uuid4()),
                         request_id=request_id,
                         content_kind=kind,
+                        created_at=datetime.now(timezone.utc),
                     )
                 record.principal_issuer = principal.issuer
                 record.principal_subject = principal.subject

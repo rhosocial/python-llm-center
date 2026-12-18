@@ -213,9 +213,15 @@ Semantics:
   wrong key version is refused.
 - Keyring: environment keys today, a KMS client behind the same `ContentKeyProvider`
   protocol tomorrow. Rotation adds a version; old versions decrypt until their rows expire.
-- Purge: `llm-center-db purge-content` deletes expired rows and writes a count-only audit
-  entry. For very large volumes the content table is partition-ready; converting it to
-  monthly PostgreSQL partitions is an operator maintenance step.
+- Partitions: on PostgreSQL the content table is `PARTITION BY RANGE (created_at)` with a
+  composite `(id, created_at)` primary key and an application-generated UUID `id`; monthly
+  partitions plus a `DEFAULT` one are created around today. Business uniqueness
+  `(request_id, content_kind)` is enforced by the repository upsert because PostgreSQL
+  requires the partition key in every unique index. SQLite keeps the same model as a plain
+  table.
+- Purge: `llm-center-db purge-content` drops month partitions older than the TTL and
+  deletes remaining expired rows, writing a count-only audit entry.
+  `llm-center-db partitions --months-ahead N` pre-creates future months.
 
 ### Configuration variables
 
@@ -240,6 +246,7 @@ The database CLI reads `LLM_CENTER_DB_HOST`, `LLM_CENTER_DB_PORT`,
 ```powershell
 llm-center-db migrate --create-schema
 llm-center-db inspect
+llm-center-db partitions --months-ahead 2
 llm-center-db purge-content
 llm-center-db drop
 ```
