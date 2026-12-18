@@ -488,3 +488,117 @@ msgstr "Latence p95"
 
 msgid "No attempts in this window."
 msgstr "Aucune tentative dans cette fenêtre."
+
+msgid "Configuration session"
+msgstr "Session de configuration"
+
+msgid "Enter the code shown by the CLI."
+msgstr "Saisissez le code affiché par la CLI."
+
+msgid "Session"
+msgstr "Session"
+
+msgid "Expires at"
+msgstr "Expire à"
+
+msgid "Allowed sources"
+msgstr "Sources autorisées"
+
+msgid "Code"
+msgstr "Code"
+
+msgid "Verify"
+msgstr "Vérifier"
+
+msgid "Expires in"
+msgstr "Expire dans"
+
+msgid "seconds"
+msgstr "secondes"
+
+msgid "A secret is stored"
+msgstr "Un secret est enregistré"
+
+msgid "fingerprint"
+msgstr "empreinte"
+
+msgid "Leave blank to keep it."
+msgstr "Laissez vide pour le conserver."
+
+msgid "Leave blank to keep the stored value."
+msgstr "Laissez vide pour conserver la valeur enregistrée."
+
+msgid "Save"
+msgstr "Enregistrer"
+
+msgid "Finish session"
+msgstr "Terminer la session"
+
+msgid "Recent audit"
+msgstr "Audit récent"
+
+msgid "Action"
+msgstr "Action"
+
+msgid "Setting"
+msgstr "Paramètre"
+
+msgid "Detail"
+msgstr "Détail"
+
+msgid "Quota"
+msgstr "Quota"
+
+msgid "Content retention"
+msgstr "Conservation du contenu"
+
+msgid "Metrics"
+msgstr "Métriques"
+
+msgid "Provider base URL"
+msgstr "URL de base du fournisseur"
+
+msgid "Provider API key"
+msgstr "Clé d'API du fournisseur"
+
+msgid "Provider protocol"
+msgstr "Protocole du fournisseur"
+
+msgid "Model id"
+msgstr "Identifiant du modèle"
+
+msgid "Quota window"
+msgstr "Fenêtre de quota"
+
+msgid "Quota window tokens"
+msgstr "Jetons de la fenêtre de quota"
+
+msgid "Metrics enabled"
+msgstr "Métriques activées"
+
+msgid "Saved."
+msgstr "Enregistré."
+
+msgid "No configuration session was requested. Run the CLI with --configure."
+msgstr "Aucune session de configuration demandée. Lancez la CLI avec --configure."
+
+msgid "This configuration session was already completed."
+msgstr "Cette session de configuration est déjà terminée."
+
+msgid "This configuration session has expired. Start a new one from the CLI."
+msgstr "Cette session de configuration a expiré. Lancez-en une nouvelle depuis la CLI."
+
+msgid "Configuration is unavailable: operational storage is not configured."
+msgstr "La configuration est indisponible : le stockage opérationnel n'est pas configuré."
+
+msgid "Verify the code from the CLI before changing settings."
+msgstr "Vérifiez le code de la CLI avant de modifier les paramètres."
+
+msgid "This address is not allowed to open the configuration page."
+msgstr "Cette adresse n'est pas autorisée à ouvrir la page de configuration."
+
+msgid "The code is not valid. Check the CLI for the current code."
+msgstr "Le code n'est pas valide. Consultez la CLI pour le code actuel."
+
+msgid "Invalid value for: %(key)s"
+msgstr "Valeur invalide pour : %(key)s"

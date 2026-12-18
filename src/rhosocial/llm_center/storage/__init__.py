@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from .config import AsyncConfigSessionRepository, AsyncSettingsRepository, SettingsCipher
 from .content import (
     AsyncContentRepository,
     ContentCipher,
@@ -19,6 +20,8 @@ from .migrations import LlmMigrator, Migration
 from .module import LlmStorageModule
 from .quota import AsyncQuotaPolicyRepository, QuotaPolicyResolver
 from .records import (
+    AsyncConfigAuditRecord,
+    AsyncConfigSessionRecord,
     AsyncContentAuditRecord,
     AsyncContentRecord,
     AsyncDelegatedLinkRecord,
@@ -34,6 +37,7 @@ from .records import (
     AsyncRequestAttemptRecord,
     AsyncRequestRecord,
     AsyncSchemaMigrationRecord,
+    AsyncSystemSettingRecord,
     AsyncUsageLedgerRecord,
 )
 from .repositories import (
@@ -49,6 +53,9 @@ from .schema import LlmSchema
 
 __all__ = [
     "AsyncCatalogRepository",
+    "AsyncConfigAuditRecord",
+    "AsyncConfigSessionRecord",
+    "AsyncConfigSessionRepository",
     "AsyncContentAuditRecord",
     "AsyncContentRecord",
     "AsyncContentRepository",
@@ -71,6 +78,8 @@ __all__ = [
     "AsyncRequestAttemptRecord",
     "AsyncRequestRecord",
     "AsyncSchemaMigrationRecord",
+    "AsyncSettingsRepository",
+    "AsyncSystemSettingRecord",
     "AsyncUsageLedgerRecord",
     "AsyncUsageRepository",
     "ContentCipher",
@@ -86,5 +95,6 @@ __all__ = [
     "LlmStorageModule",
     "Migration",
     "QuotaPolicyResolver",
+    "SettingsCipher",
     "VersionedKeyring",
 ]

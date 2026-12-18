@@ -31,7 +31,9 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   server-rendered SVG charts and a provider-health table derived from the attempt rows. `/delegated/{token}` is the login-free read-only page of a
   delegated link: it consumes one use and renders that principal's usage, using our own
   route (agentplane's delegated pages model an approve/deny/execute flow, not a one-shot
-  read).
+  read). `/config` is the Web end of the CLI bootstrap: a rotating code gate, the session's
+  IP allowlist, a short-lived signed cookie and CSRF-checked settings forms that write
+  `llm_system_settings` with an audit row.
 - Sync/async tracks never import each other: `ChatService` lives in `services/chat.py`,
   `AsyncChatService` in `services/async_.py`; each protocol package keeps its codec shared
   and its clients separate (`providers/openai/{codec,sync,async_}.py`,
@@ -154,7 +156,15 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - Lightweight CLI boundary: standalone sync demo for capability display and smoke checks;
   it does **not** touch center database, auth, quota or audit paths; conversation state is
   in memory only; it is not a production call path. Reuse the same contracts/service/provider
-  adapter so behavior does not drift.
+  adapter so behavior does not drift. The one exception is the explicit `--configure`
+  bootstrap path: it needs storage and the master key to create a configuration session and
+  print its code, and it never touches the chat/accounting paths.
+- The deployment master key (`LLM_CENTER_MASTER_KEY`) is a `SecretStr`: it encrypts stored
+  settings secrets (AES-256-GCM, its own namespace, separate from content retention) and
+  never enters the database. A secret setting is refused, not stored in clear, when no
+  valid key is configured. The configuration code is derived (HOTP over 30-second windows)
+  from a random secret; the database keeps only that secret's ciphertext and no code is
+  ever logged.
 - Keycloak JWT verification is local via JWKS (`AsyncKeycloakResolver`). No credential or
   user token is forwarded to downstream services; no app-to-app token forwarding design.
 - Tests must never call real provider endpoints or require real Keycloak; use fakes and
@@ -228,6 +238,13 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   keyring, bound by AAD to `(request_id, kind, issuer, subject)`, TTL-limited and stored in
   `llm_content_records`; reads/purges are audited in `llm_content_audit`. Key material never
   enters the database; only `key_version` does. Never log plaintext, keys or ciphertext.
+- Stored settings are a typed registry, not a string bag: unknown keys and invalid values
+  are refused before a write. `llm_system_settings` keeps ordinary values as text and
+  secrets as AES-256-GCM envelopes (AAD binds each to its key); `llm_config_audit` records
+  `set`/`unset`/session events without a secret value; `llm_config_sessions` keeps a
+  session's encrypted HOTP secret, IP allowlist, expiry and completion. A configuration
+  change from the Web page requires a CLI-started session, a verified rotating code, an
+  allowed source address and the CSRF token of the signed configuration cookie.
 - Replay: a completed idempotency key returns the stored response only when retention is
   enabled and the content is present and unexpired; otherwise it is `conflict` with the
   request id. Storage or decryption failure is `service_unavailable`, never a silent

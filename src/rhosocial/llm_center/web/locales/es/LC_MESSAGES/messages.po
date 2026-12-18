@@ -489,3 +489,117 @@ msgstr "Latencia p95"
 
 msgid "No attempts in this window."
 msgstr "No hay intentos en esta ventana."
+
+msgid "Configuration session"
+msgstr "Sesión de configuración"
+
+msgid "Enter the code shown by the CLI."
+msgstr "Introduzca el código que muestra la CLI."
+
+msgid "Session"
+msgstr "Sesión"
+
+msgid "Expires at"
+msgstr "Caduca el"
+
+msgid "Allowed sources"
+msgstr "Orígenes permitidos"
+
+msgid "Code"
+msgstr "Código"
+
+msgid "Verify"
+msgstr "Verificar"
+
+msgid "Expires in"
+msgstr "Caduca en"
+
+msgid "seconds"
+msgstr "segundos"
+
+msgid "A secret is stored"
+msgstr "Hay un secreto guardado"
+
+msgid "fingerprint"
+msgstr "huella"
+
+msgid "Leave blank to keep it."
+msgstr "Déjelo vacío para conservarlo."
+
+msgid "Leave blank to keep the stored value."
+msgstr "Déjelo vacío para conservar el valor guardado."
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Finish session"
+msgstr "Finalizar sesión"
+
+msgid "Recent audit"
+msgstr "Auditoría reciente"
+
+msgid "Action"
+msgstr "Acción"
+
+msgid "Setting"
+msgstr "Ajuste"
+
+msgid "Detail"
+msgstr "Detalle"
+
+msgid "Quota"
+msgstr "Cuota"
+
+msgid "Content retention"
+msgstr "Retención de contenido"
+
+msgid "Metrics"
+msgstr "Métricas"
+
+msgid "Provider base URL"
+msgstr "URL base del proveedor"
+
+msgid "Provider API key"
+msgstr "Clave de API del proveedor"
+
+msgid "Provider protocol"
+msgstr "Protocolo del proveedor"
+
+msgid "Model id"
+msgstr "Id del modelo"
+
+msgid "Quota window"
+msgstr "Ventana de cuota"
+
+msgid "Quota window tokens"
+msgstr "Tokens de la ventana de cuota"
+
+msgid "Metrics enabled"
+msgstr "Métricas activadas"
+
+msgid "Saved."
+msgstr "Guardado."
+
+msgid "No configuration session was requested. Run the CLI with --configure."
+msgstr "No se solicitó ninguna sesión de configuración. Ejecute la CLI con --configure."
+
+msgid "This configuration session was already completed."
+msgstr "Esta sesión de configuración ya se completó."
+
+msgid "This configuration session has expired. Start a new one from the CLI."
+msgstr "Esta sesión de configuración caducó. Inicie otra desde la CLI."
+
+msgid "Configuration is unavailable: operational storage is not configured."
+msgstr "La configuración no está disponible: no se configuró el almacenamiento operativo."
+
+msgid "Verify the code from the CLI before changing settings."
+msgstr "Verifique el código de la CLI antes de cambiar los ajustes."
+
+msgid "This address is not allowed to open the configuration page."
+msgstr "Esta dirección no puede abrir la página de configuración."
+
+msgid "The code is not valid. Check the CLI for the current code."
+msgstr "El código no es válido. Consulte la CLI para ver el código actual."
+
+msgid "Invalid value for: %(key)s"
+msgstr "Valor no válido para: %(key)s"
