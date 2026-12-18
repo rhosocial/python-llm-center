@@ -1,0 +1,494 @@
+# src/rhosocial/llm_center/providers/openai_responses/codec.py
+
+"""Pure wire translation between the normalized contract and the OpenAI Responses API.
+
+Owns ``POST {base_url}/responses`` payload building, non-streaming reply
+parsing, SSE event decoding and error mapping. No sockets, no locks, no global
+state: sync and async clients feed the same codec.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from typing import Any
+
+from pydantic import ValidationError as PydanticValidationError
+
+from ...contracts.errors import (
+    ContentFiltered,
+    ContextLengthExceeded,
+    InvalidRequest,
+    LlmCenterError,
+    UpstreamRateLimited,
+    UpstreamUnavailable,
+)
+from ...contracts.inputs import ContractInput
+from ...contracts.models import (
+    AssistantMessage,
+    ChatRequest,
+    FinishReason,
+    TextPart,
+    ToolCall,
+    ToolDefinition,
+    Usage,
+)
+from ..base import (
+    ProviderCall,
+    ProviderDelta,
+    ProviderFinished,
+    ProviderReply,
+    ProviderTextDelta,
+    ProviderToolCallArgumentsDelta,
+    ProviderToolCallFinished,
+    ProviderToolCallStarted,
+)
+from ..wire import SSEDecoder, WireCodec
+
+
+class ResponsesCodec(WireCodec):
+    """Provider-neutral data in, OpenAI Responses API data out."""
+
+    #: Output item types that carry no contract-visible content.
+    IGNORED_OUTPUT_ITEM_TYPES = frozenset({"reasoning"})
+    #: Content block types accepted as assistant text.
+    TEXT_BLOCK_TYPES = frozenset({"output_text", "text"})
+
+    @classmethod
+    def build_payload(cls, call: ProviderCall, *, stream: bool) -> dict[str, Any]:
+        """Translate one normalized request into a Responses body.
+
+        Every wire-relevant contract field is mapped: model, input, tools,
+        tool choice, output budget and streaming. Center-only fields
+        (``deadline_ms``, ``idempotency_key``, ``needs``) never belong on the
+        provider wire; ``extensions`` are already rejected by the contract.
+        """
+        request = call.request
+        payload: dict[str, Any] = {
+            "model": call.model.upstream_model,
+            "input": cls.build_input(request),
+            "max_output_tokens": request.max_output_tokens,
+            "stream": stream,
+        }
+        if request.tools:
+            payload["tools"] = [cls.build_tool(tool) for tool in request.tools]
+        if request.tools or request.tool_choice != "auto":
+            payload["tool_choice"] = cls.build_tool_choice(request)
+        return payload
+
+    @classmethod
+    def build_input(cls, request: ChatRequest) -> list[dict[str, Any]]:
+        """Flatten the conversation into Responses input items."""
+        items: list[dict[str, Any]] = []
+        for message in request.messages:
+            text = "".join(part.text for part in message.content)
+            if message.role == "tool":
+                if message.tool_call_id is None:
+                    raise InvalidRequest(
+                        "tool message requires tool_call_id",
+                        details={"field": "messages.tool_call_id"},
+                    )
+                items.append(
+                    {
+                        "type": "function_call_output",
+                        "call_id": message.tool_call_id,
+                        "output": text,
+                    }
+                )
+                continue
+            if text:
+                items.append({"role": message.role, "content": text})
+            for call in message.tool_calls:
+                items.append(
+                    {
+                        "type": "function_call",
+                        "call_id": call.id,
+                        "name": call.name,
+                        "arguments": json.dumps(call.arguments, ensure_ascii=False, sort_keys=True),
+                    }
+                )
+        return items
+
+    @classmethod
+    def build_tool(cls, tool: ToolDefinition) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": tool.input_schema,
+        }
+
+    @classmethod
+    def build_tool_choice(cls, request: ChatRequest) -> Any:
+        choice = request.tool_choice
+        if isinstance(choice, str):
+            return choice
+        return {"type": "function", "name": choice.name}
+
+    @classmethod
+    def parse_reply(cls, data: object) -> ProviderReply:
+        """Translate one non-streaming Responses reply."""
+        if not isinstance(data, Mapping):
+            raise UpstreamUnavailable("provider reply is not a JSON object")
+        status = data.get("status")
+        if status == "failed":
+            raise cls.error_for(data.get("error"))
+        if status in ("in_progress", "queued"):
+            raise UpstreamUnavailable(
+                "provider reply is not complete",
+                details={"status": str(status)},
+            )
+        if status not in (None, "completed", "incomplete", "cancelled"):
+            raise UpstreamUnavailable(
+                "provider reply has an unsupported status",
+                details={"status": str(status)[:64]},
+            )
+        output = data.get("output")
+        if not isinstance(output, list):
+            raise UpstreamUnavailable("provider reply has no output list")
+        parts: list[TextPart] = []
+        calls: list[ToolCall] = []
+        for item in output:
+            if not isinstance(item, Mapping):
+                raise UpstreamUnavailable("provider reply output item is not an object")
+            item_type = item.get("type")
+            if item_type in cls.IGNORED_OUTPUT_ITEM_TYPES:
+                continue
+            if item_type == "message":
+                parts.extend(cls.parse_message_item(item))
+            elif item_type == "function_call":
+                calls.append(cls.parse_function_call(item))
+            else:
+                raise UpstreamUnavailable(
+                    "provider returned an unsupported output item",
+                    details={"item_type": str(item_type)[:64]},
+                )
+        try:
+            message = AssistantMessage(content=tuple(parts), tool_calls=tuple(calls))
+        except PydanticValidationError as exc:
+            raise UpstreamUnavailable(
+                "provider message failed contract validation",
+                details={"errors": ContractInput.validation_errors(exc)},
+            ) from exc
+        finish_reason = cls.finish_reason(data, has_tool_calls=bool(calls))
+        usage = cls.parse_usage(data.get("usage"))
+        return ProviderReply(message=message, finish_reason=finish_reason, usage=usage)
+
+    @classmethod
+    def parse_message_item(cls, item: Mapping[str, Any]) -> list[TextPart]:
+        content = item.get("content")
+        if content is None:
+            return []
+        if not isinstance(content, list):
+            raise UpstreamUnavailable("provider message content is not a list")
+        parts: list[TextPart] = []
+        for block in content:
+            if not isinstance(block, Mapping):
+                raise UpstreamUnavailable("provider message content block is not an object")
+            block_type = block.get("type")
+            if block_type == "refusal":
+                raise ContentFiltered("provider refused the response")
+            if block_type not in cls.TEXT_BLOCK_TYPES:
+                raise UpstreamUnavailable(
+                    "provider returned an unsupported content block",
+                    details={"block_type": str(block_type)[:64]},
+                )
+            text = block.get("text")
+            if not isinstance(text, str):
+                raise UpstreamUnavailable("provider content block has no text")
+            if text:
+                parts.append(TextPart(text=text))
+        return parts
+
+    @classmethod
+    def parse_function_call(cls, item: Mapping[str, Any]) -> ToolCall:
+        call_id = item.get("call_id") or item.get("id")
+        name = item.get("name")
+        if not isinstance(call_id, str) or not call_id:
+            raise UpstreamUnavailable("provider function call has no call_id")
+        if not isinstance(name, str) or not name:
+            raise UpstreamUnavailable("provider function call has no name")
+        raw_arguments = item.get("arguments", "")
+        if isinstance(raw_arguments, Mapping):
+            arguments = dict(raw_arguments)
+        elif isinstance(raw_arguments, str):
+            arguments = cls.parse_arguments(raw_arguments)
+        else:
+            raise UpstreamUnavailable("provider function call arguments are malformed")
+        try:
+            return ToolCall(id=call_id, name=name, arguments=arguments)
+        except PydanticValidationError as exc:
+            raise UpstreamUnavailable(
+                "provider function call failed contract validation",
+                details={"errors": ContractInput.validation_errors(exc)},
+            ) from exc
+
+    @classmethod
+    def finish_reason(cls, data: Mapping[str, Any], *, has_tool_calls: bool) -> FinishReason:
+        status = data.get("status")
+        if status == "cancelled":
+            return "cancelled"
+        if status == "incomplete":
+            details = data.get("incomplete_details")
+            reason = details.get("reason") if isinstance(details, Mapping) else None
+            if reason == "content_filter":
+                raise ContentFiltered("provider stopped the response by content policy")
+            if reason == "max_output_tokens":
+                return "tool_calls" if has_tool_calls else "length"
+            raise UpstreamUnavailable(
+                "provider reply is incomplete for an unsupported reason",
+                details={"reason": str(reason)[:64]},
+            )
+        return "tool_calls" if has_tool_calls else "stop"
+
+    @classmethod
+    def error_fields(cls, error: object) -> tuple[str, str]:
+        if isinstance(error, Mapping):
+            raw_code = error.get("code") or error.get("type") or ""
+            raw_message = error.get("message") or ""
+            return str(raw_code)[:80], str(raw_message)[:300]
+        if isinstance(error, str):
+            return "", error[:300]
+        return "", ""
+
+    @classmethod
+    def error_for(cls, error: object) -> LlmCenterError:
+        """Normalize an in-stream or failed-response error object."""
+        code, upstream_message = cls.error_fields(error)
+        details: dict[str, Any] = {}
+        if code:
+            details["upstream_code"] = code
+        if upstream_message:
+            details["upstream_message"] = upstream_message
+        message = "provider reported an error"
+        if code:
+            message += f" ({code})"
+        lowered = f"{code} {upstream_message}".lower()
+        if "rate_limit" in lowered or "rate limit" in lowered:
+            return UpstreamRateLimited(message, details=details)
+        if any(token in lowered for token in cls.CONTEXT_LENGTH_TOKENS):
+            return ContextLengthExceeded(message, details=details)
+        if any(token in lowered for token in cls.CONTENT_FILTER_TOKENS):
+            return ContentFiltered(message, details=details)
+        if "invalid" in code:
+            return InvalidRequest(message, details=details)
+        return UpstreamUnavailable(message, details=details)
+
+
+class ResponsesToolCallState:
+    """Accumulation state of one streamed Responses function call."""
+
+    def __init__(self, item_id: str) -> None:
+        self.item_id = item_id
+        self.call_id: str | None = None
+        self.name: str | None = None
+        self.arguments: list[str] = []
+        self.started = False
+        self.finished = False
+
+
+class ResponsesStreamDecoder(SSEDecoder):
+    """Accumulate Responses SSE events into normalized provider deltas."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._calls: dict[str, ResponsesToolCallState] = {}
+        self._order: list[str] = []
+        self._finish_reason: FinishReason | None = None
+        self._usage: Usage | None = None
+        self._finished = False
+
+    @property
+    def finished(self) -> bool:
+        return self._finished
+
+    def accepts_input(self) -> bool:
+        return not (self._finished or self.done)
+
+    def feed(self, chunk: Mapping[str, Any]) -> list[ProviderDelta]:
+        if self._finished:
+            return []
+        event_type = chunk.get("type")
+        if not isinstance(event_type, str):
+            raise UpstreamUnavailable("provider stream event has no type")
+        if event_type == "response.output_text.delta":
+            delta = chunk.get("delta")
+            if not isinstance(delta, str):
+                raise UpstreamUnavailable("provider text delta is not text")
+            return [ProviderTextDelta(text=delta)] if delta else []
+        if event_type == "response.refusal.delta":
+            raise ContentFiltered("provider refused the response")
+        if event_type == "response.output_item.added":
+            return self.apply_item(chunk.get("item"), done=False)
+        if event_type == "response.output_item.done":
+            return self.apply_item(chunk.get("item"), done=True)
+        if event_type == "response.function_call_arguments.delta":
+            return self.apply_arguments_delta(chunk)
+        if event_type == "response.function_call_arguments.done":
+            return self.apply_arguments_done(chunk)
+        if event_type in ("response.completed", "response.incomplete"):
+            return self.apply_response_done(chunk)
+        if event_type == "response.failed":
+            response = chunk.get("response")
+            error = response.get("error") if isinstance(response, Mapping) else None
+            raise ResponsesCodec.error_for(error)
+        if event_type == "error":
+            raise ResponsesCodec.error_for(chunk)
+        # Lifecycle events (created/in_progress/content_part.*/output_text.done)
+        # carry no contract output; reasoning events are outside P0.
+        return []
+
+    def state_for(self, item_id: str) -> ResponsesToolCallState:
+        state = self._calls.get(item_id)
+        if state is None:
+            state = ResponsesToolCallState(item_id)
+            self._calls[item_id] = state
+            self._order.append(item_id)
+        return state
+
+    def find_item_id(self, call_id: str) -> str | None:
+        """Match a completion item without an ``id`` back to its streamed state."""
+        for item_id in self._order:
+            if self._calls[item_id].call_id == call_id:
+                return item_id
+        return None
+
+    def apply_item(self, raw_item: object, *, done: bool) -> list[ProviderDelta]:
+        if not isinstance(raw_item, Mapping):
+            raise UpstreamUnavailable("provider stream item is not an object")
+        if raw_item.get("type") != "function_call":
+            return []
+        item_id = raw_item.get("id")
+        call_id = raw_item.get("call_id")
+        if not isinstance(item_id, str) or not item_id:
+            if isinstance(call_id, str) and call_id:
+                item_id = self.find_item_id(call_id) or call_id
+            else:
+                raise UpstreamUnavailable("provider stream function call has no item id")
+        state = self.state_for(item_id)
+        self.apply_identity(state, raw_item)
+        raw_arguments = raw_item.get("arguments")
+        if done and not state.arguments and isinstance(raw_arguments, str) and raw_arguments:
+            state.arguments.append(raw_arguments)
+        events = self.emit_started(state)
+        if done:
+            events.extend(self.finalize(state))
+        return events
+
+    def apply_identity(self, state: ResponsesToolCallState, item: Mapping[str, Any]) -> None:
+        call_id = item.get("call_id")
+        if call_id is not None:
+            if not isinstance(call_id, str) or not call_id:
+                raise UpstreamUnavailable("provider stream function call has an empty call_id")
+            if state.call_id is None:
+                state.call_id = call_id
+            elif state.call_id != call_id:
+                raise UpstreamUnavailable("provider changed a function call id mid-stream")
+        name = item.get("name")
+        if name is not None:
+            if not isinstance(name, str) or not name:
+                raise UpstreamUnavailable("provider stream function call has an empty name")
+            if state.name is None:
+                state.name = name
+            elif state.name != name:
+                raise UpstreamUnavailable("provider changed a function call name mid-stream")
+
+    def validate_identity(self, call_id: str, name: str) -> None:
+        try:
+            ToolCall(id=call_id, name=name, arguments={})
+        except PydanticValidationError as exc:
+            raise UpstreamUnavailable(
+                "provider function call identity failed contract validation",
+                details={"errors": ContractInput.validation_errors(exc)},
+            ) from exc
+
+    def emit_started(self, state: ResponsesToolCallState) -> list[ProviderDelta]:
+        if state.started:
+            return []
+        if state.call_id is None or state.name is None:
+            return []
+        self.validate_identity(state.call_id, state.name)
+        state.started = True
+        events: list[ProviderDelta] = [ProviderToolCallStarted(id=state.call_id, name=state.name)]
+        buffered = "".join(state.arguments)
+        if buffered:
+            events.append(ProviderToolCallArgumentsDelta(id=state.call_id, delta=buffered))
+        return events
+
+    def apply_arguments_delta(self, chunk: Mapping[str, Any]) -> list[ProviderDelta]:
+        item_id = chunk.get("item_id")
+        delta = chunk.get("delta")
+        if not isinstance(item_id, str) or not item_id:
+            raise UpstreamUnavailable("provider arguments delta has no item id")
+        if not isinstance(delta, str):
+            raise UpstreamUnavailable("provider arguments delta is not text")
+        if not delta:
+            return []
+        state = self.state_for(item_id)
+        state.arguments.append(delta)
+        if state.started and state.call_id is not None:
+            return [ProviderToolCallArgumentsDelta(id=state.call_id, delta=delta)]
+        return self.emit_started(state)
+
+    def apply_arguments_done(self, chunk: Mapping[str, Any]) -> list[ProviderDelta]:
+        item_id = chunk.get("item_id")
+        arguments = chunk.get("arguments")
+        if not isinstance(item_id, str) or not item_id:
+            raise UpstreamUnavailable("provider arguments event has no item id")
+        if not isinstance(arguments, str):
+            raise UpstreamUnavailable("provider arguments event is not text")
+        state = self.state_for(item_id)
+        if not state.arguments and arguments:
+            state.arguments.append(arguments)
+        return self.emit_started(state)
+
+    def finalize(self, state: ResponsesToolCallState) -> list[ProviderDelta]:
+        if state.finished:
+            return []
+        if state.call_id is None or state.name is None:
+            raise UpstreamUnavailable("provider function call stream ended without an id or name")
+        events = self.emit_started(state)
+        arguments = ResponsesCodec.parse_arguments("".join(state.arguments))
+        try:
+            call = ToolCall(id=state.call_id, name=state.name, arguments=arguments)
+        except PydanticValidationError as exc:
+            raise UpstreamUnavailable(
+                "provider function call failed contract validation",
+                details={"errors": ContractInput.validation_errors(exc)},
+            ) from exc
+        state.finished = True
+        events.append(
+            ProviderToolCallFinished(
+                id=call.id,
+                name=call.name,
+                arguments=call.arguments,
+            )
+        )
+        return events
+
+    def apply_response_done(self, chunk: Mapping[str, Any]) -> list[ProviderDelta]:
+        response = chunk.get("response")
+        if not isinstance(response, Mapping):
+            raise UpstreamUnavailable("provider completion event has no response object")
+        events: list[ProviderDelta] = []
+        output = response.get("output")
+        if output is not None:
+            if not isinstance(output, list):
+                raise UpstreamUnavailable("provider completion output is not a list")
+            for item in output:
+                events.extend(self.apply_item(item, done=True))
+        for item_id in self._order:
+            events.extend(self.finalize(self._calls[item_id]))
+        self._finish_reason = ResponsesCodec.finish_reason(
+            response,
+            has_tool_calls=bool(self._order),
+        )
+        self._usage = ResponsesCodec.parse_usage(response.get("usage"))
+        self._finished = True
+        events.append(ProviderFinished(finish_reason=self._finish_reason, usage=self._usage))
+        return events
+
+    def finish(self) -> list[ProviderDelta]:
+        if self._finished:
+            return []
+        raise UpstreamUnavailable("provider stream ended without a completion event")

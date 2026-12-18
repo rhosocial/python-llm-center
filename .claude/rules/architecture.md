@@ -12,7 +12,8 @@ provider keys or model catalog concepts to the framework.
 app/        (agentplane AsyncApplication, actions, manifest, config, REST/SSE/MCP/CLI)
   └── services/   (ChatService sync, AsyncChatService async: select, deadline, stream)
         └── contracts/   (Pydantic models, errors, catalog, cost, tokens, deadline)
-        └── providers/   (base protocols; openai/ codec + sync/async httpx clients)
+        └── providers/   (base protocols; per-protocol codecs and sync/async httpx
+                           clients; registry.py maps stable protocol names)
 cli/        (standalone lightweight CLI; sync track only)
 ```
 
@@ -28,6 +29,10 @@ cli/        (standalone lightweight CLI; sync track only)
   the ActionSpec path; do not fork business logic into it.
 - `POST /v1/chat` and MCP `llm_chat` go through `ChatCompleteAction`; `GET /v1/models` and
   MCP `llm_models_list` go through `ListModelsAction`.
+- Provider protocols are selected by stable name through `providers/registry.py`
+  (`openai_chat` default, `openai_responses`, `anthropic_messages`). Adding a protocol
+  means adding a codec package plus sync/async clients and registering the name; it must
+  not change services or contracts.
 
 ## Domain boundaries
 
