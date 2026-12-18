@@ -10,8 +10,10 @@ provider keys or model catalog concepts to the framework.
 
 ```
 app/        (agentplane AsyncApplication, actions, manifest, config, REST/SSE/MCP/CLI)
-  └── services/   (ChatService sync, AsyncChatService async: select, deadline, stream)
-        └── contracts/   (Pydantic models, errors, catalog, cost, tokens, deadline)
+  └── services/   (ChatService and EmbeddingsService sync; AsyncChatService and
+                   AsyncEmbeddingsService async; rerank services; select, deadline, stream)
+        └── contracts/   (Pydantic models, errors, catalog, cost, tokens, deadline,
+                          embeddings/rerank models, evaluation contracts)
         └── providers/   (base protocols; openai/ codec + sync/async httpx clients)
 cli/        (standalone lightweight CLI; sync track only)
 ```
@@ -27,12 +29,31 @@ cli/        (standalone lightweight CLI; sync track only)
   returns `JSONResponse`. It reuses the same contracts, service and bearer/scope rules as
   the ActionSpec path; do not fork business logic into it.
 - `POST /v1/chat` and MCP `llm_chat` go through `ChatCompleteAction`; `GET /v1/models` and
-  MCP `llm_models_list` go through `ListModelsAction`.
+  MCP `llm_models_list` go through `ListModelsAction`; `POST /v1/embeddings` and MCP
+  `llm_embeddings` go through `EmbeddingsInvokeAction`; the eval admin routes go through
+  `EvalRecordAction` / `EvalSummaryAction`.
+
+## Operation families
+
+- Chat: the P0 completion contract, streaming and tools.
+- Embeddings: a batch of texts in, one vector per input out. Usage is `InputUsage`
+  (input tokens only): the operation has no output side, so the contract never fabricates
+  output tokens. The OpenAI-compatible adapter forwards `dimensions` and reuses the shared
+  settings, bearer header and error normalization. The model version must declare the
+  `embeddings` capability. No streaming.
+- Rerank: contracts, provider protocols and sync/async services only. No rerank wire
+  specification is standardized, so **no concrete adapter ships**; a deployment may inject
+  a provider, otherwise the service refuses with `not_entitled` and never invents scores.
+  There is no REST/MCP action yet.
+- Evaluation scores: `llm_eval_scores` stores request id, metric, Decimal score, source and
+  created_at. `evals.record` writes under `llm.evals:admin`; `evals.summary` aggregates
+  under `llm.evals:read`.
 
 ## Domain boundaries
 
-- `app_id="llm"`; scopes `llm.chat:invoke`, `llm.models:read`, `llm.providers:admin`,
-  `llm.models:admin`, `llm.usage:read`.
+- `app_id="llm"`; scopes `llm.chat:invoke`, `llm.embeddings:invoke`, `llm.models:read`,
+  `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`, `llm.content:read`,
+  `llm.content:admin`, `llm.evals:admin`, `llm.evals:read`.
 - Auth: Keycloak-issued short-lived JWTs verified locally via JWKS
   (`AsyncKeycloakResolver`). Without issuer config, an empty in-memory directory rejects
   every token.
@@ -53,8 +74,8 @@ cli/        (standalone lightweight CLI; sync track only)
   paths; `inspect_schema()` runs once at startup and feeds readiness.
 - Tables: `llm_provider_accounts` (key reference/fingerprint/version only),
   `llm_model_versions`, `llm_price_versions`, `llm_requests`, `llm_usage_ledger`,
-  `llm_idempotency_keys`. Never store plaintext credentials, prompt/response content or
-  user profile data.
+  `llm_idempotency_keys`, `llm_eval_scores`. Never store plaintext credentials,
+  prompt/response content or user profile data.
 - Repositories own one unit of work: pooled connection, transaction for multi-row writes,
   dialect-aware `FOR UPDATE`. Backend failures map to `service_unavailable` (fail-closed);
   domain errors keep `invalid_request` / `conflict`.
@@ -68,8 +89,8 @@ cli/        (standalone lightweight CLI; sync track only)
 - Schema changes run through `LlmMigrator`; the `llm-center-db` CLI is the deployment entry
   (`migrate --create-schema`, `inspect`, `drop`). No ad-hoc DDL in request paths.
 - Administration is ActionSpec surfaces (`providers.upsert`, `models.upsert`,
-  `prices.upsert`, `usage.summary`) with explicit admin/read scopes; without storage they
-  answer 503 rather than silently succeeding.
+  `prices.upsert`, `usage.summary`, `evals.record`, `evals.summary`) with explicit
+  admin/read scopes; without storage they answer 503 rather than silently succeeding.
 - The storage seam is async-only (async dispatch + async pool; the CLI has no DB). Do not
   add a sync twin for symmetry.
 

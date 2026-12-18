@@ -3,8 +3,8 @@
 - Local tests are targeted and bounded: each command must finish within 180 seconds.
   Never call real provider endpoints or real Keycloak; use fake providers and
   `httpx.MockTransport`.
-- Current suite is fast (~3 s, 68 tests): `pytest tests -q`. Use file/node ids for focused
-  iterations, e.g. `pytest tests/test_app.py -q`.
+- The suite is fast (well under the 180 s budget): `pytest tests -q`. Use file/node ids for
+  focused iterations, e.g. `pytest tests/test_app.py -q`.
 - Test layers:
   - `tests/test_contracts.py`: request/response model validation, explicit rejection of
     extensions/unknown fields/non-text parts, tool/role rules, error vocabulary, catalog
@@ -14,6 +14,10 @@
     (text/tool calls/usage/DONE/errors), HTTP error mapping.
   - `tests/test_providers.py`: sync/async providers over `httpx.MockTransport` (headers,
     payload, SSE, timeout/HTTP errors, secret redaction).
+  - `tests/test_embeddings.py`: embeddings request/response validation, codec payload and
+    reply (ordering, malformed vectors, usage), sync/async `/embeddings` clients over
+    `httpx.MockTransport` (no real network), service usage/cost/estimate/deadline and
+    capability selection, and the documented rerank refusal plus a fake-provider path.
   - `tests/test_services.py`: sync and async service selection/deadline/usage fallback/
     cost/stream event sequence/failure policy (no retry or reroute after output, single
     provider call on `content_filtered`), terminal error events after output vs raised

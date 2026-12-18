@@ -8,6 +8,7 @@ import asyncio
 import io
 import json
 from collections.abc import AsyncIterator
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -24,11 +25,15 @@ from rhosocial.llm_center.app.config import LlmCenterConfig
 from rhosocial.llm_center.contracts.models import (
     AssistantMessage,
     ChatResponse,
+    EmbeddingsResponse,
+    InputUsage,
     ModelCatalogResponse,
     TextPart,
     Usage,
 )
 from rhosocial.llm_center.providers.base import (
+    EmbeddingsProviderCall,
+    EmbeddingsProviderReply,
     ProviderCall,
     ProviderDelta,
     ProviderFinished,
@@ -45,6 +50,7 @@ PRINCIPALS = {
     "models": Principal("user-2", frozenset({"llm.models:read"})),
     "chat": Principal("user-3", frozenset({"llm.chat:invoke"})),
     "none": Principal("user-4", frozenset()),
+    "embeddings": Principal("user-5", frozenset({"llm.embeddings:invoke"})),
     "admin": Principal(
         "admin-1",
         frozenset(
@@ -54,6 +60,8 @@ PRINCIPALS = {
                 "llm.usage:read",
                 "llm.content:read",
                 "llm.content:admin",
+                "llm.evals:admin",
+                "llm.evals:read",
             }
         ),
     ),
@@ -100,6 +108,27 @@ class FakeProvider:
             raise self.error_after
 
 
+class FakeEmbeddingsProvider:
+    def __init__(
+        self,
+        *,
+        reply: EmbeddingsProviderReply | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        self.reply = reply or EmbeddingsProviderReply(
+            embeddings=((0.1, 0.2), (0.3, 0.4)),
+            usage=InputUsage(input_tokens=6, source="provider"),
+        )
+        self.error = error
+        self.calls: list[EmbeddingsProviderCall] = []
+
+    async def embed(self, call: EmbeddingsProviderCall) -> EmbeddingsProviderReply:
+        self.calls.append(call)
+        if self.error is not None:
+            raise self.error
+        return self.reply
+
+
 DEFAULT_DELTAS: tuple[ProviderDelta, ...] = (
     ProviderTextDelta(text="he"),
     ProviderTextDelta(text="llo"),
@@ -110,17 +139,22 @@ DEFAULT_DELTAS: tuple[ProviderDelta, ...] = (
 )
 
 
-def build_app(provider: FakeProvider | None = None) -> LlmCenterApp:
+def build_app(
+    provider: FakeProvider | None = None,
+    embeddings: FakeEmbeddingsProvider | None = None,
+) -> LlmCenterApp:
     config = LlmCenterConfig.from_env(
         {
             "LLM_CENTER_INPUT_PRICE_PER_MILLION": "1",
             "LLM_CENTER_OUTPUT_PRICE_PER_MILLION": "2",
+            "LLM_CENTER_EMBEDDINGS": "true",
             "LLM_CENTER_PUBLIC_BASE_URL": "https://llm.example.test/",
         }
     )
     return LlmCenterApp.build(
         config=config,
         provider=provider or FakeProvider(deltas=DEFAULT_DELTAS),
+        embeddings_provider=embeddings or FakeEmbeddingsProvider(),
         resolver=AsyncInMemoryUserDirectory(PRINCIPALS),
     )
 
@@ -200,6 +234,36 @@ def test_rest_chat_scope_and_validation_errors() -> None:
     stream_flag = client.post("/v1/chat", headers=auth("chat"), json={**CHAT_BODY, "stream": True})
     assert stream_flag.status_code == 422
     assert stream_flag.json()["error"]["code"] == "invalid_request"
+
+
+def test_rest_embeddings_auth_scope_and_result() -> None:
+    provider = FakeEmbeddingsProvider()
+    client = TestClient(build_app(embeddings=provider).fastapi())
+    body: dict[str, Any] = {"input": ["alpha", "beta"], "dimensions": 2}
+
+    missing = client.post("/v1/embeddings", json=body)
+    assert missing.status_code == 401
+
+    forbidden = client.post("/v1/embeddings", headers=auth("chat"), json=body)
+    assert forbidden.status_code == 403
+
+    response = client.post(
+        "/v1/embeddings",
+        headers={**auth("embeddings"), "x-request-id": "emb-123"},
+        json=body,
+    )
+    assert response.status_code == 200
+    parsed = EmbeddingsResponse.model_validate(response.json())
+    assert parsed.embeddings == ((0.1, 0.2), (0.3, 0.4))
+    assert parsed.usage.input_tokens == 6
+    assert parsed.cost.amount == Decimal("0.000006")
+    assert parsed.binding.model == "default"
+    assert parsed.trace_id == "emb-123"
+    assert len(provider.calls) == 1
+
+    invalid = client.post("/v1/embeddings", headers=auth("embeddings"), json={"input": []})
+    assert invalid.status_code == 422
+    assert invalid.json()["error"]["code"] == "invalid_request"
 
 
 def test_rest_chat_deadline_and_upstream_failure() -> None:
@@ -343,13 +407,19 @@ def test_manifest_and_probes() -> None:
     permissions = {item["name"] for item in payload["permissions"]}
     assert permissions == {
         "llm.chat:invoke",
+        "llm.embeddings:invoke",
         "llm.models:read",
         "llm.providers:admin",
         "llm.models:admin",
         "llm.usage:read",
         "llm.content:read",
         "llm.content:admin",
+        "llm.evals:admin",
+        "llm.evals:read",
     }
+    assert payload["capabilities"]["embeddings"]["wire"] == "openai-compatible"
+    assert payload["capabilities"]["rerank"]["wire"] is None
+    assert payload["capabilities"]["evaluation_scores"]["storage"] == "llm_eval_scores"
     assert payload["identity"] == {
         "audience": "llm-center",
         "principal_types": ["user", "service"],
@@ -366,10 +436,13 @@ async def test_mcp_tools_and_invocation() -> None:
     assert set(tools) == {
         "llm_models_list",
         "llm_chat",
+        "llm_embeddings",
         "llm_providers_upsert",
         "llm_models_upsert",
         "llm_prices_upsert",
         "llm_usage_summary",
+        "llm_evals_record",
+        "llm_evals_summary",
     }
     chat_tool = tools["llm_chat"]
     assert chat_tool.annotations is not None
@@ -398,6 +471,27 @@ async def test_mcp_tools_and_invocation() -> None:
         assert "invalid_request" in str(caught.value)
         with pytest.raises(ToolError):
             await chat_tool.fn(**{**CHAT_BODY, "stream": True})
+    finally:
+        auth_context_var.reset(token)
+
+    embeddings_tool = tools["llm_embeddings"]
+    token = auth_context_var.set(
+        AuthenticatedUser(AccessToken(token="t", client_id="c", scopes=["llm.embeddings:invoke"]))
+    )
+    try:
+        embedded = await embeddings_tool.fn(input=["alpha", "beta"])
+        assert embedded["embeddings"] == [[0.1, 0.2], [0.3, 0.4]]
+        assert embedded["usage"]["input_tokens"] == 6
+    finally:
+        auth_context_var.reset(token)
+
+    token = auth_context_var.set(
+        AuthenticatedUser(AccessToken(token="t", client_id="c", scopes=["llm.chat:invoke"]))
+    )
+    try:
+        with pytest.raises(ToolError) as caught:
+            await embeddings_tool.fn(input=["alpha"])
+        assert "forbidden" in str(caught.value)
     finally:
         auth_context_var.reset(token)
 
@@ -459,3 +553,26 @@ def test_admin_routes_require_scope_and_storage() -> None:
         },
     )
     assert account.status_code == 503
+
+
+def test_eval_admin_routes_require_scope_and_storage() -> None:
+    client = TestClient(build_app().fastapi())
+    body: dict[str, Any] = {
+        "request_id": 1,
+        "metric_name": "faithfulness",
+        "score": "0.75",
+        "source": "human",
+    }
+
+    forbidden_record = client.post("/v1/admin/eval-scores", headers=auth("chat"), json=body)
+    assert forbidden_record.status_code == 403
+
+    unavailable_record = client.post("/v1/admin/eval-scores", headers=auth("admin"), json=body)
+    assert unavailable_record.status_code == 503
+    assert unavailable_record.json()["error"]["code"] == "service_unavailable"
+
+    forbidden_summary = client.get("/v1/admin/eval-scores", headers=auth("chat"))
+    assert forbidden_summary.status_code == 403
+
+    unavailable_summary = client.get("/v1/admin/eval-scores", headers=auth("admin"))
+    assert unavailable_summary.status_code == 503

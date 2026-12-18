@@ -19,13 +19,30 @@ from ..contracts.admin import (
     UsageSummary,
 )
 from ..contracts.content import ContentReadInput, ContentView
+from ..contracts.evaluation import (
+    EvalScoreInput,
+    EvalScoreView,
+    EvalSummary,
+    EvalSummaryQuery,
+)
 from ..contracts.inputs import ContractInput
-from ..contracts.models import ChatRequest, ChatResponse, ModelCatalogResponse
+from ..contracts.models import (
+    ChatRequest,
+    ChatResponse,
+    EmbeddingsRequest,
+    EmbeddingsResponse,
+    ModelCatalogResponse,
+)
 from ..contracts.principal import PrincipalKey
 from ..contracts.scopes import Scopes
 from ..services.async_ import AsyncChatService
+from ..services.embeddings_async import AsyncEmbeddingsService
 from ..storage.content import AsyncContentRepository
-from ..storage.repositories import AsyncCatalogRepository, AsyncUsageRepository
+from ..storage.repositories import (
+    AsyncCatalogRepository,
+    AsyncEvalScoreRepository,
+    AsyncUsageRepository,
+)
 
 
 class ListModelsInput(ContractInput):
@@ -59,6 +76,22 @@ class ChatCompleteAction(AsyncAction):
         )
 
 
+class EmbeddingsInvokeAction(AsyncAction):
+    """Run one embeddings batch and return vectors, usage and cost."""
+
+    def __init__(self, service: AsyncEmbeddingsService) -> None:
+        self._service = service
+
+    async def run(self, ctx: ActionContext) -> EmbeddingsResponse:
+        identity = ctx.require_identity()
+        request = EmbeddingsRequest.coerce(ctx.input)
+        return await self._service.embed(
+            request,
+            trace_id=ctx.trace_id,
+            principal=PrincipalKey.from_identity(identity),
+        )
+
+
 class StorageBackedAction(AsyncAction):
     """An administration action that refuses when no storage is configured."""
 
@@ -66,9 +99,11 @@ class StorageBackedAction(AsyncAction):
         self,
         catalog: AsyncCatalogRepository | None = None,
         usage: AsyncUsageRepository | None = None,
+        evals: AsyncEvalScoreRepository | None = None,
     ) -> None:
         self._catalog = catalog
         self._usage = usage
+        self._evals = evals
 
     def require_catalog(self) -> AsyncCatalogRepository:
         if self._catalog is None:
@@ -79,6 +114,11 @@ class StorageBackedAction(AsyncAction):
         if self._usage is None:
             raise ServiceUnavailable("operational storage is not configured")
         return self._usage
+
+    def require_evals(self) -> AsyncEvalScoreRepository:
+        if self._evals is None:
+            raise ServiceUnavailable("operational storage is not configured")
+        return self._evals
 
 
 class UpsertProviderAccountAction(StorageBackedAction):
@@ -188,3 +228,21 @@ class ReadContentAction(AsyncAction):
             )
         await repository.audit(principal, action="read", request_id=data.request_id, outcome="ok")
         return view
+
+
+class EvalRecordAction(StorageBackedAction):
+    """Append one evaluation score for a served request."""
+
+    async def run(self, ctx: ActionContext) -> EvalScoreView:
+        ctx.require_identity()
+        data = EvalScoreInput.coerce(ctx.input)
+        return await self.require_evals().record(data)
+
+
+class EvalSummaryAction(StorageBackedAction):
+    """Aggregate evaluation scores by metric and source."""
+
+    async def run(self, ctx: ActionContext) -> EvalSummary:
+        ctx.require_identity()
+        query = EvalSummaryQuery.coerce(ctx.input)
+        return await self.require_evals().summarize(query)

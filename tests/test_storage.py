@@ -22,11 +22,14 @@ from rhosocial.llm_center.app.config import LlmCenterConfig
 from rhosocial.llm_center.cli.database import DatabaseCli
 from rhosocial.llm_center.contracts.cost import CostCalculator
 from rhosocial.llm_center.contracts.errors import InvalidRequest, QuotaExceeded
+from rhosocial.llm_center.contracts.evaluation import EvalScoreInput, EvalSummaryQuery
 from rhosocial.llm_center.contracts.models import (
     AssistantMessage,
     ChatRequest,
     ChatResponse,
     Cost,
+    EmbeddingsRequest,
+    InputUsage,
     ModelPrice,
     ModelSelection,
     TextPart,
@@ -35,14 +38,21 @@ from rhosocial.llm_center.contracts.models import (
 from rhosocial.llm_center.contracts.principal import PrincipalKey
 from rhosocial.llm_center.contracts.quota import QuotaPolicy
 from rhosocial.llm_center.providers.base import (
+    EmbeddingsProviderCall,
+    EmbeddingsProviderReply,
     ProviderFinished,
     ProviderReply,
     ProviderTextDelta,
 )
-from rhosocial.llm_center.services.accounting import AsyncRequestAccounting
+from rhosocial.llm_center.services.accounting import (
+    AsyncEmbeddingsAccounting,
+    AsyncRequestAccounting,
+)
 from rhosocial.llm_center.services.async_ import AsyncChatService
+from rhosocial.llm_center.services.embeddings_async import AsyncEmbeddingsService
 from rhosocial.llm_center.storage import (
     AsyncCatalogRepository,
+    AsyncEvalScoreRepository,
     AsyncIdempotencyRecord,
     AsyncIdempotencyRepository,
     AsyncQuotaRepository,
@@ -461,9 +471,9 @@ async def test_migrator_applies_once(tmp_path: Path) -> None:
     )
     try:
         assert await module.migration_versions() == set()
-        assert await module.migrate() == (1, 2)
+        assert await module.migrate() == (1, 2, 4)
         assert await module.migrate() == ()
-        assert await module.migration_versions() == {1, 2}
+        assert await module.migration_versions() == {1, 2, 4}
         state = await module.inspect_schema()
         assert state.missing_tables == ()
     finally:
@@ -515,7 +525,7 @@ async def test_database_cli_migrates_and_drops_sqlite(
         schema="main",
     )
     try:
-        assert await module.migration_versions() == {1, 2}
+        assert await module.migration_versions() == {1, 2, 4}
         assert (await module.inspect_schema()).missing_tables == ()
     finally:
         await module.close()
@@ -623,3 +633,156 @@ async def test_admin_actions_without_storage_fail_closed() -> None:
     admin = Principal("admin", frozenset({"llm.usage:read"}), issuer="https://id.example")
     with pytest.raises(ServiceUnavailable):
         await app.application.dispatch("usage.summary", ActionContext(input={}, identity=admin))
+
+
+EMBEDDINGS_CONFIG = LlmCenterConfig.from_env(
+    {
+        "LLM_CENTER_INPUT_PRICE_PER_MILLION": "1",
+        "LLM_CENTER_EMBEDDINGS": "true",
+    }
+)
+
+
+class FakeEmbeddingsProvider:
+    """A provider that answers one deterministic vector without any network."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def embed(self, call: EmbeddingsProviderCall) -> EmbeddingsProviderReply:
+        self.calls += 1
+        return EmbeddingsProviderReply(
+            embeddings=((0.1, 0.2),),
+            usage=InputUsage(input_tokens=4, source="provider"),
+        )
+
+
+async def test_embeddings_accounting_records_request(storage: LlmStorageModule) -> None:
+    accounting = AsyncEmbeddingsAccounting(
+        AsyncUsageRepository(storage),
+        AsyncIdempotencyRepository(storage),
+        quota=AsyncQuotaRepository(storage),
+        policy=QuotaPolicy(window_kind="minute", window_tokens=1000),
+    )
+    provider = FakeEmbeddingsProvider()
+    service = AsyncEmbeddingsService(EMBEDDINGS_CONFIG.catalog(), provider, accounting)
+    request = EmbeddingsRequest.from_protocol_data({"input": ["hello"], "idempotency_key": "emb-1"})
+    response = await service.embed(request, principal=PRINCIPAL)
+    assert response.cost.amount == Decimal("0.000004")
+    assert response.usage.input_tokens == 4
+    with pytest.raises(StateConflict):
+        await service.embed(request, principal=PRINCIPAL)
+    assert provider.calls == 1
+
+    async with storage.connection():
+        requests = await AsyncRequestRecord.query().all()
+        window = await AsyncQuotaWindowRecord.query().one()
+        claim = await AsyncIdempotencyRecord.query().one()
+    assert len(requests) == 1
+    assert requests[0].input_tokens == 4
+    assert requests[0].output_tokens == 0
+    assert requests[0].usage_source == "provider"
+    assert window is not None
+    assert window.used_tokens == 4
+    assert window.reserved_tokens == 0
+    assert claim is not None
+    assert claim.state == "completed"
+
+
+async def test_eval_score_record_and_summary(storage: LlmStorageModule) -> None:
+    repository = AsyncEvalScoreRepository(storage)
+    first = await repository.record(
+        EvalScoreInput(
+            request_id=1,
+            metric_name="faithfulness",
+            score=Decimal("0.5"),
+            source="human",
+        )
+    )
+    assert first.id > 0
+    await repository.record(
+        EvalScoreInput(
+            request_id=1,
+            metric_name="faithfulness",
+            score=Decimal("1.0"),
+            source="human",
+        )
+    )
+    await repository.record(
+        EvalScoreInput(
+            request_id=2,
+            metric_name="faithfulness",
+            score=Decimal("0.25"),
+            source="judge",
+        )
+    )
+    await repository.record(
+        EvalScoreInput(
+            request_id=2,
+            metric_name="toxicity",
+            score=Decimal("0"),
+            source="judge",
+        )
+    )
+
+    everything = await repository.summarize(EvalSummaryQuery())
+    assert everything.total == 4
+    groups = {(item.metric_name, item.source): item for item in everything.metrics}
+    human = groups[("faithfulness", "human")]
+    assert human.count == 2
+    assert human.mean == Decimal("0.750000")
+    assert human.minimum == Decimal("0.5")
+    assert human.maximum == Decimal("1.0")
+
+    second = await repository.summarize(EvalSummaryQuery(request_id=2))
+    assert second.total == 2
+    assert {(item.metric_name, item.source) for item in second.metrics} == {
+        ("faithfulness", "judge"),
+        ("toxicity", "judge"),
+    }
+
+
+async def test_eval_admin_actions_record_and_summarize(storage: LlmStorageModule) -> None:
+    app = LlmCenterApp.build(config=CONFIG, provider=FakeProvider(), storage=storage)
+    admin = Principal(
+        "eval-admin",
+        frozenset({"llm.evals:admin", "llm.evals:read"}),
+        issuer="https://id.example",
+    )
+    view = await app.application.dispatch(
+        "evals.record",
+        ActionContext(
+            input={
+                "request_id": 7,
+                "metric_name": "accuracy",
+                "score": "0.9",
+                "source": "suite",
+            },
+            identity=admin,
+        ),
+    )
+    assert view.id > 0
+    assert view.metric_name == "accuracy"
+
+    summary = await app.application.dispatch(
+        "evals.summary",
+        ActionContext(input={"metric_name": "accuracy"}, identity=admin),
+    )
+    assert summary.total == 1
+    assert summary.metrics[0].mean == Decimal("0.9")
+
+    from rhosocial.agentplane.errors import PermissionDenied
+
+    reader = Principal("reader", frozenset({"llm.evals:read"}), issuer="https://id.example")
+    with pytest.raises(PermissionDenied):
+        await app.application.dispatch(
+            "evals.record",
+            ActionContext(
+                input={
+                    "request_id": 8,
+                    "metric_name": "accuracy",
+                    "score": "0.1",
+                },
+                identity=reader,
+            ),
+        )

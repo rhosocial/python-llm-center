@@ -12,7 +12,14 @@ from __future__ import annotations
 import json
 import math
 
-from .models import AssistantMessage, ChatRequest, Usage
+from .models import (
+    AssistantMessage,
+    ChatRequest,
+    EmbeddingsRequest,
+    InputUsage,
+    RerankRequest,
+    Usage,
+)
 
 
 class TokenEstimator:
@@ -62,3 +69,23 @@ class TokenEstimator:
             cached_tokens=0,
             source="estimated",
         )
+
+    @classmethod
+    def estimate_embedding_input(cls, request: EmbeddingsRequest) -> int:
+        """Input tokens of one embeddings batch, estimated from its texts."""
+        return cls.from_chars(sum(len(item) for item in request.input))
+
+    @classmethod
+    def estimate_embedding_usage(cls, request: EmbeddingsRequest) -> InputUsage:
+        """The input-only usage of an embeddings batch when none is reported."""
+        return InputUsage(input_tokens=cls.estimate_embedding_input(request), source="estimated")
+
+    @classmethod
+    def estimate_rerank_input(cls, request: RerankRequest) -> int:
+        """Input tokens of one rerank call: the query plus every document."""
+        return cls.from_chars(len(request.query) + sum(len(item) for item in request.documents))
+
+    @classmethod
+    def estimate_rerank_usage(cls, request: RerankRequest) -> InputUsage:
+        """The input-only usage of a rerank call when none is reported."""
+        return InputUsage(input_tokens=cls.estimate_rerank_input(request), source="estimated")

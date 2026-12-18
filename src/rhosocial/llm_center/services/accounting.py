@@ -20,6 +20,8 @@ from ..contracts.models import (
     ChatRequest,
     ChatResponse,
     Cost,
+    EmbeddingsRequest,
+    EmbeddingsResponse,
     ModelSelection,
     Usage,
 )
@@ -28,13 +30,30 @@ from ..contracts.quota import QuotaPolicy, QuotaReservation
 from ..contracts.tokens import TokenEstimator
 from .ports import (
     AsyncContentPort,
+    AsyncEmbeddingsUsagePort,
     AsyncIdempotencyPort,
+    AsyncNullEmbeddingsUsage,
+    AsyncNullIdempotency,
     AsyncNullQuota,
     AsyncQuotaPort,
     AsyncUsagePort,
 )
 
 logger = logging.getLogger(__name__)
+
+
+class RequestAccounting:
+    """Pure helpers shared by the chat and embeddings accounting paths."""
+
+    @staticmethod
+    def fingerprint(request: BaseModel) -> str:
+        """A stable hash of the request, excluding the idempotency key itself."""
+        payload = request.model_dump_json(exclude={"idempotency_key"})
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def latency_ms(started_at: float) -> int:
+        return max(0, int((time.monotonic() - started_at) * 1000))
 
 
 class RequestClaim(BaseModel):
@@ -56,7 +75,7 @@ class RequestClaim(BaseModel):
         return self.replay is not None
 
 
-class AsyncRequestAccounting:
+class AsyncRequestAccounting(RequestAccounting):
     """Claim, reserve, record and settle one request through the ports."""
 
     def __init__(
@@ -266,12 +285,142 @@ class AsyncRequestAccounting:
                 exc_info=True,
             )
 
-    @staticmethod
-    def fingerprint(request: ChatRequest) -> str:
-        """A stable hash of the request, excluding the idempotency key itself."""
-        payload = request.model_dump_json(exclude={"idempotency_key"})
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
-    @staticmethod
-    def latency_ms(started_at: float) -> int:
-        return max(0, int((time.monotonic() - started_at) * 1000))
+class EmbeddingsClaim(BaseModel):
+    """What one in-flight embeddings request holds: claim and reservation."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    claim_id: int | None = None
+    key: str | None = None
+    reservation: QuotaReservation = QuotaReservation()
+
+    @property
+    def active(self) -> bool:
+        return self.claim_id is not None
+
+
+class AsyncEmbeddingsAccounting(RequestAccounting):
+    """Claim, reserve, record and settle one embeddings request.
+
+    Embeddings have no output side and nothing to replay: a completed
+    idempotency key is a conflict (the response is not stored), and the quota
+    reservation covers the estimated input tokens only.
+    """
+
+    def __init__(
+        self,
+        usage: AsyncEmbeddingsUsagePort,
+        idempotency: AsyncIdempotencyPort,
+        quota: AsyncQuotaPort | None = None,
+        policy: QuotaPolicy | None = None,
+    ) -> None:
+        self._usage = usage
+        self._idempotency = idempotency
+        self._quota = quota or AsyncNullQuota()
+        self._policy = policy or QuotaPolicy()
+
+    @classmethod
+    def null(cls) -> AsyncEmbeddingsAccounting:
+        """The no-database accounting used when none is injected."""
+        return cls(AsyncNullEmbeddingsUsage(), AsyncNullIdempotency())
+
+    @property
+    def policy(self) -> QuotaPolicy:
+        return self._policy
+
+    async def begin(
+        self,
+        request: EmbeddingsRequest,
+        selection: ModelSelection,
+        principal: PrincipalKey | None,
+    ) -> EmbeddingsClaim:
+        """Claim the key, then reserve the estimated input token budget."""
+        if principal is None:
+            return EmbeddingsClaim()
+        claim_id: int | None = None
+        if request.idempotency_key is not None:
+            found = await self._idempotency.claim(
+                principal,
+                request.idempotency_key,
+                self.fingerprint(request),
+            )
+            claim_id = found.claim_id
+            if found.completed:
+                raise StateConflict(
+                    "idempotency key is already completed",
+                    details={
+                        "idempotency_key": request.idempotency_key,
+                        "request_id": found.request_id,
+                    },
+                )
+            if found.in_progress:
+                raise StateConflict(
+                    "idempotency key is in progress",
+                    details={"idempotency_key": request.idempotency_key},
+                )
+        if not self._policy.enabled:
+            return EmbeddingsClaim(claim_id=claim_id, key=request.idempotency_key)
+        tokens = TokenEstimator.estimate_embedding_input(request)
+        try:
+            reservation = await self._quota.reserve(
+                principal,
+                tokens,
+                selection.binding.price_version,
+                self._policy,
+            )
+        except BaseException:
+            await self.abandon(claim_id)
+            raise
+        return EmbeddingsClaim(
+            claim_id=claim_id,
+            key=request.idempotency_key,
+            reservation=reservation,
+        )
+
+    async def settle(
+        self,
+        claim: EmbeddingsClaim,
+        request: EmbeddingsRequest,
+        selection: ModelSelection,
+        principal: PrincipalKey | None,
+        response: EmbeddingsResponse,
+        *,
+        started_at: float,
+    ) -> int | None:
+        """Settle quota, record the request and its ledger entry, complete the claim."""
+        if claim.reservation.active:
+            await self._quota.settle(claim.reservation, response.usage, response.cost)
+        request_id: int | None = None
+        if principal is not None:
+            request_id = await self._usage.record_embeddings_request(
+                request,
+                selection,
+                principal,
+                response,
+                status="succeeded",
+                usage=response.usage,
+                cost=response.cost,
+                latency_ms=self.latency_ms(started_at),
+                trace_id=response.trace_id,
+            )
+        if claim.claim_id is not None:
+            await self._idempotency.complete(claim.claim_id, request_id or 0)
+        return request_id
+
+    async def release(self, claim: EmbeddingsClaim) -> None:
+        """Give back an unfinished request: best effort, never masking its error."""
+        if claim.reservation.active:
+            try:
+                await self._quota.release(claim.reservation)
+            except Exception:  # noqa: BLE001 - the original error is the answer
+                logger.warning("failed to release a quota reservation", exc_info=True)
+        await self.abandon(claim.claim_id)
+
+    async def abandon(self, claim_id: int | None) -> None:
+        if claim_id is None:
+            return
+        try:
+            await self._idempotency.abandon(claim_id)
+        except Exception:  # noqa: BLE001 - the claim expires with its TTL
+            logger.warning("failed to abandon an idempotency claim", exc_info=True)

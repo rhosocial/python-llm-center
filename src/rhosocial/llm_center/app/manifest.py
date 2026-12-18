@@ -62,6 +62,10 @@ class LlmCenterManifest:
                     label={"en": "Invoke chat completions"},
                 ),
                 PermissionDescriptor(
+                    name=Scopes.EMBEDDINGS_INVOKE,
+                    label={"en": "Invoke embeddings"},
+                ),
+                PermissionDescriptor(
                     name=Scopes.MODELS_READ,
                     label={"en": "Read the model catalog"},
                 ),
@@ -84,6 +88,14 @@ class LlmCenterManifest:
                 PermissionDescriptor(
                     name=Scopes.CONTENT_ADMIN,
                     label={"en": "Read any principal's retained content"},
+                ),
+                PermissionDescriptor(
+                    name=Scopes.EVALS_ADMIN,
+                    label={"en": "Record evaluation scores"},
+                ),
+                PermissionDescriptor(
+                    name=Scopes.EVALS_READ,
+                    label={"en": "Read evaluation summaries"},
                 ),
             ),
             capabilities={
@@ -109,5 +121,25 @@ class LlmCenterManifest:
                         "error",
                     ],
                 },
+                "embeddings": {
+                    "wire": "openai-compatible",
+                    "usage": "input-only",
+                    "models": [
+                        descriptor.id
+                        for descriptor in config.catalog().models
+                        if descriptor.capabilities.embeddings
+                    ],
+                },
+                "rerank": {
+                    # No standard wire protocol exists yet, so no adapter ships.
+                    "wire": None,
+                    "provider_required": True,
+                    "models": [
+                        descriptor.id
+                        for descriptor in config.catalog().models
+                        if descriptor.capabilities.rerank
+                    ],
+                },
+                "evaluation_scores": {"storage": "llm_eval_scores"},
             },
         )
