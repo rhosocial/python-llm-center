@@ -108,17 +108,22 @@ bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer,
 | MCP | `llm_models_list` | non-streaming catalog |
 | MCP | `llm_chat` | non-streaming completion; the center never executes tools |
 | REST admin | `POST /v1/admin/provider-accounts` | scope `llm.providers:admin`; key reference only |
+| REST admin | `GET /v1/admin/provider-accounts` | scope `llm.providers:read`; registered accounts |
+| REST admin | `GET /v1/admin/provider-accounts/{account_id}` | scope `llm.providers:read`; one account |
+| REST admin | `GET /v1/admin/providers` | scope `llm.providers:read`; known catalog incl. `custom` |
+| REST admin | `POST /v1/admin/provider-accounts/{account_id}/disable` | scope `llm.providers:admin`; state change only |
+| REST admin | `DELETE /v1/admin/provider-accounts/{account_id}` | scope `llm.providers:admin`; state change only |
 | REST admin | `POST /v1/admin/models` | scope `llm.models:admin`; model version + price |
 | REST admin | `POST /v1/admin/prices` | scope `llm.models:admin`; immutable price version |
 | REST admin | `GET /v1/admin/usage` | scope `llm.usage:read`; filtered usage/cost summary |
 | REST admin | `GET /v1/admin/content/{request_id}` | scope `llm.content:read`; own content, `llm.content:admin` crosses principals |
-| MCP admin | `llm_providers_upsert`, `llm_models_upsert`, `llm_prices_upsert`, `llm_usage_summary` | same actions over MCP |
+| MCP admin | `llm_providers_upsert`, `llm_providers_list`, `llm_providers_get`, `llm_providers_known`, `llm_models_upsert`, `llm_prices_upsert`, `llm_usage_summary` | same actions over MCP |
 | Manifest | `GET /.well-known/agent-app.json` | `app_id="llm"`, permissions, capabilities |
 | Probes | `/livez`, `/readyz` | mounted by the agentplane REST surface |
 
 App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.models:read`,
-`llm.providers:admin`, `llm.models:admin`, `llm.usage:read`, `llm.content:read`,
-`llm.content:admin`.
+`llm.providers:read`, `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`,
+`llm.content:read`, `llm.content:admin`.
 
 ### Chat contract (P0)
 
@@ -153,7 +158,7 @@ models on SQLite.
 
 | Table | Holds |
 |---|---|
-| `llm_provider_accounts` | provider, base URL, key *reference*, fingerprint, version, region |
+| `llm_provider_accounts` | provider, protocol, display name, base URL, key *reference*, fingerprint, version, region |
 | `llm_model_versions` | catalog model versions, capability snapshot, price version |
 | `llm_price_versions` | immutable captured prices (`numeric`, never float) |
 | `llm_requests` | request metadata: trace id, principal key/client, binding, usage, cost, latency |

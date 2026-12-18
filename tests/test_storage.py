@@ -138,24 +138,24 @@ async def test_catalog_upsert_and_listing(storage: LlmStorageModule) -> None:
 
 async def test_provider_account_stores_only_a_reference(storage: LlmStorageModule) -> None:
     repository = AsyncCatalogRepository(storage)
-    account_id = await repository.save_provider_account(
-        "openai-compatible",
-        "https://api.example/v1",
-        "kms://llm/openai/primary",
-        "sha256:abcd",
-        "3",
+    account = ProviderAccountInput(
+        provider="openai",
+        protocol="openai_chat",
+        display_name="OpenAI primary",
+        base_url="https://api.example/v1",
+        key_reference="kms://llm/openai/primary",
+        key_fingerprint="sha256:abcd",
+        key_version="3",
     )
-    assert account_id > 0
-    assert (
-        await repository.save_provider_account(
-            "openai-compatible",
-            "https://api.example/v2",
-            "kms://llm/openai/primary",
-            "sha256:efgh",
-            "4",
-        )
-        == account_id
+    saved = await repository.upsert_provider_account(account)
+    assert saved.id > 0
+    assert saved.protocol == "openai_chat"
+    again = await repository.upsert_provider_account(
+        account.model_copy(update={"base_url": "https://api.example/v2", "key_version": "4"})
     )
+    assert again.id == saved.id
+    assert again.base_url == "https://api.example/v2"
+    assert again.key_version == "4"
 
 
 async def test_usage_repository_records_request_and_ledger(storage: LlmStorageModule) -> None:
@@ -461,9 +461,9 @@ async def test_migrator_applies_once(tmp_path: Path) -> None:
     )
     try:
         assert await module.migration_versions() == set()
-        assert await module.migrate() == (1, 2)
+        assert await module.migrate() == (1, 2, 3)
         assert await module.migrate() == ()
-        assert await module.migration_versions() == {1, 2}
+        assert await module.migration_versions() == {1, 2, 3}
         state = await module.inspect_schema()
         assert state.missing_tables == ()
     finally:
@@ -515,7 +515,7 @@ async def test_database_cli_migrates_and_drops_sqlite(
         schema="main",
     )
     try:
-        assert await module.migration_versions() == {1, 2}
+        assert await module.migration_versions() == {1, 2, 3}
         assert (await module.inspect_schema()).missing_tables == ()
     finally:
         await module.close()
@@ -582,7 +582,7 @@ async def test_admin_actions_require_storage_and_scopes(storage: LlmStorageModul
         "providers.upsert",
         ActionContext(
             input=ProviderAccountInput(
-                provider="openai-compatible",
+                provider="openai",
                 base_url="https://api.example/v1",
                 key_reference="kms://llm/openai",
                 key_fingerprint="sha256:abcd",
@@ -607,7 +607,7 @@ async def test_admin_actions_require_storage_and_scopes(storage: LlmStorageModul
             "providers.upsert",
             ActionContext(
                 input=ProviderAccountInput(
-                    provider="openai-compatible",
+                    provider="openai",
                     base_url="https://api.example/v1",
                     key_reference="kms://llm/openai",
                     key_fingerprint="sha256:abcd",

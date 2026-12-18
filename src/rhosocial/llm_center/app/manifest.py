@@ -66,6 +66,10 @@ class LlmCenterManifest:
                     label={"en": "Read the model catalog"},
                 ),
                 PermissionDescriptor(
+                    name=Scopes.PROVIDERS_READ,
+                    label={"en": "Read provider accounts and the known catalog"},
+                ),
+                PermissionDescriptor(
                     name=Scopes.PROVIDERS_ADMIN,
                     label={"en": "Manage provider accounts"},
                 ),
