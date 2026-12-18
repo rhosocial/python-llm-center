@@ -79,6 +79,12 @@ class RequestLogEntry(BaseModel):
     principal_subject: str = ""
     principal_type: str = "user"
     principal_client_id: str = ""
+    #: The center's local user row for this principal (None before migration 9).
+    local_user_id: int | None = None
+    #: The OAuth client that presented the credential.
+    caller_app_id: str = ""
+    #: The inbound ``X-Request-Id`` of the calling application.
+    parent_request_id: str = ""
     model_id: str = ""
     provider: str = ""
     upstream_model: str = ""

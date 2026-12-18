@@ -127,6 +127,29 @@ class LlmMigrator:
             tables=LlmSchema.ATTEMPT_MODELS,
             indexes=LlmSchema.ATTEMPT_INDEXES,
         ),
+        Migration(
+            version=9,
+            name="local users and call chain",
+            tables=LlmSchema.USER_MODELS,
+            indexes=LlmSchema.USER_INDEXES,
+            columns=(
+                (
+                    AsyncRequestRecord.table_name(),
+                    "local_user_id",
+                    "INTEGER",
+                ),
+                (
+                    AsyncRequestRecord.table_name(),
+                    "caller_app_id",
+                    "VARCHAR(200)",
+                ),
+                (
+                    AsyncRequestRecord.table_name(),
+                    "parent_request_id",
+                    "VARCHAR(200)",
+                ),
+            ),
+        ),
     )
 
     def __init__(self, backend: Any, *, schema: str | None = LlmSchema.SCHEMA) -> None:

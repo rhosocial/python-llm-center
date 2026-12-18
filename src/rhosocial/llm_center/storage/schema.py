@@ -13,8 +13,9 @@ the operational state (migration 1), ``CONTENT_MODELS`` the optional governed
 content retention (migration 2), ``POLICY_MODELS`` the provider key versions
 and quota policies (migration 4), ``EVAL_MODELS`` the evaluation scores
 (migration 5), ``DELEGATION_MODELS`` the delegated access links and their
-use audit (migration 7) and ``ATTEMPT_MODELS`` the per-attempt facts behind
-provider health (migration 8). ``MODELS`` is the union used by bootstrap and
+use audit (migration 7), ``ATTEMPT_MODELS`` the per-attempt facts behind
+provider health (migration 8) and ``USER_MODELS`` the local users with their
+lifecycle audit (migration 9). ``MODELS`` is the union used by bootstrap and
 tests.
 
 Uniqueness is part of the design, not an optimization: one catalog entry per
@@ -36,6 +37,8 @@ from .records import (
     AsyncDelegatedUseRecord,
     AsyncEvalScoreRecord,
     AsyncIdempotencyRecord,
+    AsyncLocalUserAuditRecord,
+    AsyncLocalUserRecord,
     AsyncModelVersionRecord,
     AsyncPriceVersionRecord,
     AsyncProviderAccountRecord,
@@ -95,6 +98,12 @@ class LlmSchema:
     #: Migration 8: per-attempt facts behind provider health.
     ATTEMPT_MODELS: tuple[Any, ...] = (AsyncRequestAttemptRecord,)
 
+    #: Migration 9: local users (opaque identifiers) and their lifecycle audit.
+    USER_MODELS: tuple[Any, ...] = (
+        AsyncLocalUserRecord,
+        AsyncLocalUserAuditRecord,
+    )
+
     MODELS: tuple[Any, ...] = (
         BASE_MODELS
         + CONTENT_MODELS
@@ -102,6 +111,7 @@ class LlmSchema:
         + EVAL_MODELS
         + DELEGATION_MODELS
         + ATTEMPT_MODELS
+        + USER_MODELS
     )
 
     #: ``(table, index name, columns)`` -- enforced by the database, not by hope.
@@ -261,11 +271,36 @@ class LlmSchema:
         ),
     )
 
+    #: Migration 9: one local user per opaque principal key; audit by user.
+    USER_UNIQUE_INDEXES: tuple[Index, ...] = (
+        (
+            "llm_users",
+            "uq_llm_users_identity",
+            ("issuer", "subject", "principal_type"),
+        ),
+    )
+
+    USER_SECONDARY_INDEXES: tuple[Index, ...] = (
+        (
+            "llm_user_audit",
+            "ix_llm_user_audit_user",
+            ("local_user_id", "created_at"),
+        ),
+        (
+            "llm_users",
+            "ix_llm_users_status",
+            ("status", "last_seen_at"),
+        ),
+    )
+
+    USER_INDEXES: tuple[Index, ...] = USER_UNIQUE_INDEXES + USER_SECONDARY_INDEXES
+
     UNIQUE_INDEXES: tuple[Index, ...] = (
         BASE_UNIQUE_INDEXES
         + CONTENT_UNIQUE_INDEXES
         + POLICY_UNIQUE_INDEXES
         + DELEGATION_UNIQUE_INDEXES
+        + USER_UNIQUE_INDEXES
     )
     SECONDARY_INDEXES: tuple[Index, ...] = (
         BASE_SECONDARY_INDEXES
@@ -274,6 +309,7 @@ class LlmSchema:
         + EVAL_INDEXES
         + DELEGATION_SECONDARY_INDEXES
         + ATTEMPT_INDEXES
+        + USER_SECONDARY_INDEXES
     )
 
     @classmethod
@@ -307,6 +343,10 @@ class LlmSchema:
         return tuple(model.table_name() for model in cls.ATTEMPT_MODELS)
 
     @classmethod
+    def user_table_names(cls) -> tuple[str, ...]:
+        return tuple(model.table_name() for model in cls.USER_MODELS)
+
+    @classmethod
     async def create_schema(cls, backend: Any, schema: str | None = None) -> None:
         """Create the application schema (PostgreSQL only; SQLite has none)."""
         target = schema or cls.SCHEMA
@@ -338,6 +378,7 @@ class LlmSchema:
             + cls.EVAL_INDEXES
             + cls.DELEGATION_INDEXES
             + cls.ATTEMPT_INDEXES
+            + cls.USER_INDEXES
         )
         unique = {entry[:2] for entry in cls.UNIQUE_INDEXES}
         for table, name, columns in selected:

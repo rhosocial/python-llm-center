@@ -44,6 +44,7 @@ from ..contracts.models import (
 )
 from ..contracts.principal import PrincipalKey
 from ..contracts.tokens import TokenEstimator
+from ..contracts.tracing import RequestProvenance
 from ..providers.base import (
     AsyncChatProvider,
     ProviderCall,
@@ -103,6 +104,7 @@ class AsyncChatService:
         *,
         trace_id: str = "",
         principal: PrincipalKey | None = None,
+        provenance: RequestProvenance | None = None,
     ) -> ChatResponse:
         if request.stream:
             raise InvalidRequest(
@@ -112,7 +114,13 @@ class AsyncChatService:
         started_at = time.monotonic()
         self._metrics.request()
         try:
-            response = await self.routed_complete(request, trace_id, principal, started_at)
+            response = await self.routed_complete(
+                request,
+                trace_id,
+                principal,
+                started_at,
+                provenance=provenance,
+            )
         except asyncio.CancelledError:
             self._metrics.error("cancelled", started_at)
             raise
@@ -129,6 +137,7 @@ class AsyncChatService:
         trace_id: str,
         principal: PrincipalKey | None,
         started_at: float,
+        provenance: RequestProvenance | None = None,
     ) -> ChatResponse:
         """One accounting claim, up to three attempts across eligible models."""
         candidates = self._catalog.candidates(request)
@@ -199,6 +208,7 @@ class AsyncChatService:
                         error=error,
                         started_at=started_at,
                         attempts=tuple(attempts),
+                        provenance=provenance,
                     )
                     if error is exc:
                         raise
@@ -221,6 +231,7 @@ class AsyncChatService:
                 response,
                 started_at=started_at,
                 attempts=tuple(attempts),
+                provenance=provenance,
             )
             return response
         raise UpstreamUnavailable("no eligible model remained for the request")
@@ -323,6 +334,7 @@ class AsyncChatService:
         *,
         trace_id: str = "",
         principal: PrincipalKey | None = None,
+        provenance: RequestProvenance | None = None,
     ) -> AsyncIterator[StreamEvent]:
         """Validate eagerly, then return the async event iterator."""
         if not request.stream:
@@ -332,7 +344,14 @@ class AsyncChatService:
             )
         candidates = self._catalog.candidates(request)
         deadline = Deadline.start(request.deadline_ms)
-        return self.run_stream(request, candidates, deadline, trace_id, principal)
+        return self.run_stream(
+            request,
+            candidates,
+            deadline,
+            trace_id,
+            principal,
+            provenance=provenance,
+        )
 
     async def run_stream(
         self,
@@ -341,6 +360,7 @@ class AsyncChatService:
         deadline: Deadline,
         trace_id: str,
         principal: PrincipalKey | None = None,
+        provenance: RequestProvenance | None = None,
     ) -> AsyncIterator[StreamEvent]:
         started_at = time.monotonic()
         ttft_ms: int | None = None
@@ -410,6 +430,7 @@ class AsyncChatService:
                             assembler,
                             started_at,
                             attempts=tuple(attempts),
+                            provenance=provenance,
                         )
                         for event in final_events:
                             if ttft_pending:
@@ -441,6 +462,7 @@ class AsyncChatService:
                     assembler,
                     started_at,
                     attempts=tuple(attempts),
+                    provenance=provenance,
                 )
                 for event in final_events:
                     if ttft_pending:
@@ -475,6 +497,7 @@ class AsyncChatService:
                             assembler,
                             started_at,
                             attempts=tuple(attempts),
+                            provenance=provenance,
                         )
                     )
                 except asyncio.CancelledError:
@@ -520,6 +543,7 @@ class AsyncChatService:
                         error=error,
                         started_at=started_at,
                         attempts=tuple(attempts),
+                        provenance=provenance,
                     )
                     self._metrics.error(error.code, started_at)
                     if error is exc:
@@ -533,6 +557,7 @@ class AsyncChatService:
                     assembler,
                     started_at,
                     attempts=tuple(attempts),
+                    provenance=provenance,
                 )
                 self._metrics.error(error.code, started_at)
                 yield ErrorEvent(error=ErrorBody.from_error(error))
@@ -548,6 +573,7 @@ class AsyncChatService:
         started_at: float,
         *,
         attempts: tuple[RequestAttempt, ...] = (),
+        provenance: RequestProvenance | None = None,
     ) -> None:
         """Record a finished stream before its terminal events are yielded."""
         response = assembler.response
@@ -561,6 +587,7 @@ class AsyncChatService:
             response,
             started_at=started_at,
             attempts=attempts,
+            provenance=provenance,
         )
 
     async def fail(
@@ -573,6 +600,7 @@ class AsyncChatService:
         started_at: float,
         *,
         attempts: tuple[RequestAttempt, ...] = (),
+        provenance: RequestProvenance | None = None,
     ) -> None:
         """Settle the tokens already produced when a stream fails after output."""
         usage = assembler.partial_usage()
@@ -587,4 +615,5 @@ class AsyncChatService:
             finish_reason="error",
             started_at=started_at,
             attempts=attempts,
+            provenance=provenance,
         )
