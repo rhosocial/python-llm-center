@@ -377,9 +377,9 @@ async def test_fresh_database_migrates_without_duplicate_columns(tmp_path: Path)
         schema=None,
     )
     try:
-        assert await module.migrate() == (1, 2, 3, 4, 5, 6, 7, 8, 9)
+        assert await module.migrate() == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
         assert await module.migrate() == ()
-        assert await module.migration_versions() == {1, 2, 3, 4, 5, 6, 7, 8, 9}
+        assert await module.migration_versions() == {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
         async with module.connection() as backend:
             columns = {
                 info.name
@@ -409,8 +409,8 @@ async def test_existing_database_gains_provider_columns(tmp_path: Path) -> None:
         assert "protocol" not in old_columns
         assert "display_name" not in old_columns
 
-        assert await module.migrate() == (3, 4, 5, 6, 7, 8, 9)
-        assert await module.migration_versions() == {1, 2, 3, 4, 5, 6, 7, 8, 9}
+        assert await module.migrate() == (3, 4, 5, 6, 7, 8, 9, 10)
+        assert await module.migration_versions() == {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
         async with module.connection() as backend:
             upgraded = {
                 info.name

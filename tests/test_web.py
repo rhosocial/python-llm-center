@@ -251,7 +251,8 @@ def test_session_codec_rejects_tampering() -> None:
     codec = SessionCodec(SecretStr(WEB_KEY), max_age_seconds=600, clock=clock)
     token = codec.sign(make_session(make_identity(), clock=clock))
     version, stamp, body, signature = token.split(".")
-    assert codec.verify(".".join([version, stamp, body, "A" + signature[1:]])) is None
+    tampered = ("A" if signature[0] != "A" else "B") + signature[1:]
+    assert codec.verify(".".join([version, stamp, body, tampered])) is None
     flipped = ("B" if body[0] != "B" else "C") + body[1:]
     assert codec.verify(".".join([version, stamp, flipped, signature])) is None
     assert codec.verify("not-a-cookie") is None
