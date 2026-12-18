@@ -50,6 +50,14 @@
     accounting for complete, successful stream and partial failed stream, quota
     reserve/settle/release and rollover, cancellation settlement, migration history and
     the `llm-center-db` CLI on SQLite, usage summaries and admin actions/scopes.
+  - `tests/test_attempts.py`: `RequestAttempt` / provider-health contract validation,
+    attempt rows written in the request transaction, a terminal pre-output failure
+    keeping a failed request row (normalized reason, zero estimated usage, zero cost,
+    released reservation, abandoned claim), a fallback chain recording every attempt's
+    outcome/error/retryable/output flag, post-output stream failure keeping its partial
+    settlement, sync attempt metrics, provider-health aggregation (failure rate, average,
+    nearest-rank p95, window exclusion), the failed row in the request log, replay
+    adding no request or attempt row, and the provider-health table on `/admin/usage`.
   - `tests/test_byok_quota.py`: key-version lifecycle and the single-active rotation
     invariant, no reference/secret in any key output, revoked keys are terminal, quota
     policy precedence at every level (exact > subject > client > issuer > default),

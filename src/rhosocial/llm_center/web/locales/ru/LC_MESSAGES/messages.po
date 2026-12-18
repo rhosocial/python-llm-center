@@ -470,3 +470,21 @@ msgstr "Эта ссылка недействительна, истекла, от
 msgid "Ask the person who issued the link for a new one."
 msgstr "Запросите новую ссылку у того, кто её выдал."
 
+
+msgid "Provider health"
+msgstr "Состояние провайдера"
+
+msgid "Attempts"
+msgstr "Попытки"
+
+msgid "Failures"
+msgstr "Сбои"
+
+msgid "Failure rate"
+msgstr "Доля сбоев"
+
+msgid "p95 latency"
+msgstr "Задержка p95"
+
+msgid "No attempts in this window."
+msgstr "В этом окне нет попыток."

@@ -28,7 +28,7 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   CSRF-checked, and retained-content reads need step-up and reuse `ReadContentAction`.
   The request log pages show metadata only (the caller's own principal unless
   `llm.usage:read`), and `/admin/usage` aggregates the same rows into UTC buckets with
-  server-rendered SVG charts. `/delegated/{token}` is the login-free read-only page of a
+  server-rendered SVG charts and a provider-health table derived from the attempt rows. `/delegated/{token}` is the login-free read-only page of a
   delegated link: it consumes one use and renders that principal's usage, using our own
   route (agentplane's delegated pages model an approve/deny/execute flow, not a one-shot
   read).
@@ -113,6 +113,16 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   branches for "metrics absent". `GET /metrics` exists only with
   `LLM_CENTER_METRICS_ENABLED`, and requires `llm.metrics:read` unless
   `LLM_CENTER_METRICS_PUBLIC` deliberately makes it unauthenticated.
+- Attempt facts are persisted, not guessed: every provider attempt of a chat request
+  becomes one `llm_request_attempts` row (request id, attempt index, provider, protocol,
+  upstream model, revision, latency, TTFT, outcome, normalized error code, retryable,
+  produced output) in the same transaction as its request row. A terminal failure before
+  any output keeps a failed `llm_requests` row (normalized reason, zero usage marked
+  `estimated`, zero cost against the captured price) instead of only releasing the claim;
+  the quota reservation is released and the idempotency claim abandoned. Post-output
+  failures keep their partial-usage settlement. Provider health (attempts, failures,
+  failure rate, average and p95 latency per `(provider, protocol)`) is aggregated from
+  these rows over a bounded window, never counted separately.
 - `deadline_ms` is an end-to-end budget: remaining time is passed to the provider call,
   checked after non-streaming completion and after every stream delta; async streaming reads
   each chunk under the remaining budget. Sync streaming relies on httpx timeouts plus the
@@ -218,7 +228,7 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - Replay: a completed idempotency key returns the stored response only when retention is
   enabled and the content is present and unexpired; otherwise it is `conflict` with the
   request id. Storage or decryption failure is `service_unavailable`, never a silent
-  re-execution. Replays create no request row and no ledger entry.
+  re-execution. Replays create no request row, no ledger entry and no attempt row.
 - REST conventions: list endpoints paginate with bounded `limit`/`offset` and return
   `total`; `Idempotency-Key` is merged into the chat request (a conflicting body value is
   422); SSE emits keep-alive comments while the provider is idle; rate limiting is a fixed

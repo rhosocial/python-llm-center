@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from ..contracts.attempts import RequestAttempt
 from ..contracts.idempotency import IdempotencyClaim
 from ..contracts.models import (
     ChatRequest,
@@ -94,6 +95,7 @@ class AsyncUsagePort(Protocol):
         latency_ms: int,
         trace_id: str = "",
         ttft_ms: int | None = None,
+        attempts: tuple[RequestAttempt, ...] = (),
     ) -> int: ...
 
 
@@ -190,6 +192,7 @@ class AsyncNullUsage:
         latency_ms: int,
         trace_id: str = "",
         ttft_ms: int | None = None,
+        attempts: tuple[RequestAttempt, ...] = (),
     ) -> int:
         return 0
 

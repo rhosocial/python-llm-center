@@ -30,6 +30,7 @@ from ..contracts.admin import (
     UsageQuery,
     UsageSummary,
 )
+from ..contracts.attempts import ProviderHealthEntry, ProviderHealthQuery, RequestAttempt
 from ..contracts.delegation import (
     DelegatedChannel,
     DelegatedLinkCreateInput,
@@ -86,6 +87,7 @@ from .records import (
     AsyncProviderAccountRecord,
     AsyncProviderKeyVersionRecord,
     AsyncQuotaWindowRecord,
+    AsyncRequestAttemptRecord,
     AsyncRequestRecord,
     AsyncUsageLedgerRecord,
 )
@@ -687,8 +689,9 @@ class AsyncUsageRepository(AsyncRepository):
         latency_ms: int,
         trace_id: str = "",
         ttft_ms: int | None = None,
+        attempts: tuple[RequestAttempt, ...] = (),
     ) -> int:
-        """Append the request row and its ledger entry in one transaction."""
+        """Append the request row, its ledger entry and its attempt rows in one transaction."""
         binding = selection.binding
         record = AsyncRequestRecord(
             principal_issuer=principal.issuer,
@@ -713,7 +716,12 @@ class AsyncUsageRepository(AsyncRepository):
             cost_currency=cost.currency,
             latency_ms=latency_ms,
             ttft_ms=ttft_ms,
-            fallback_count=len(response.fallback) if response is not None else 0,
+            # A failed request has no response to read the chain from; the
+            # attempt rows are then the source: every attempt after the first
+            # one followed a fallback.
+            fallback_count=(
+                len(response.fallback) if response is not None else max(0, len(attempts) - 1)
+            ),
         )
         ledger = AsyncUsageLedgerRecord(
             principal_issuer=principal.issuer,
@@ -727,7 +735,7 @@ class AsyncUsageRepository(AsyncRepository):
             price_version=cost.price_version,
             idempotency_key=request.idempotency_key,
         )
-        return await self.save_accounting_rows(record, ledger)
+        return await self.save_accounting_rows(record, ledger, attempts)
 
     async def record_embeddings_request(
         self,
@@ -788,15 +796,38 @@ class AsyncUsageRepository(AsyncRepository):
         self,
         record: AsyncRequestRecord,
         ledger: AsyncUsageLedgerRecord,
+        attempts: tuple[RequestAttempt, ...] = (),
     ) -> int:
-        """Write one request row and its ledger entry in one transaction."""
+        """Write one request row, its ledger entry and its attempt rows in one transaction.
+
+        The attempts share the request row's unit of work on purpose: a
+        request is never visible without the attempts it was made of, and a
+        failure rolls all of them back together.
+        """
         try:
             async with self._storage.connection():
                 async with AsyncRequestRecord.transaction():
                     await record.save()
                     ledger.request_id = record.id
                     await ledger.save()
-                    return int(record.id or 0)
+                    request_id = int(record.id or 0)
+                    for attempt in attempts:
+                        await AsyncRequestAttemptRecord(
+                            request_id=request_id,
+                            attempt_index=attempt.attempt_index,
+                            provider=attempt.provider,
+                            protocol=attempt.protocol,
+                            upstream_model=attempt.upstream_model,
+                            revision=attempt.revision,
+                            latency_ms=attempt.latency_ms,
+                            ttft_ms=attempt.ttft_ms,
+                            outcome=attempt.outcome,
+                            error_code=attempt.error_code,
+                            retryable=attempt.retryable,
+                            produced_output=attempt.produced_output,
+                            created_at=record.created_at,
+                        ).save()
+                    return request_id
         except Exception as exc:  # noqa: BLE001
             raise AsyncRepository.unavailable("usage storage unavailable", exc) from exc
 
@@ -896,6 +927,76 @@ class AsyncUsageRepository(AsyncRepository):
         except Exception as exc:  # noqa: BLE001
             raise self.unavailable("usage storage unavailable", exc) from exc
         return self.series_of(query, since, until, rows)
+
+    async def provider_health(
+        self,
+        query: ProviderHealthQuery,
+        *,
+        now: datetime | None = None,
+    ) -> tuple[ProviderHealthEntry, ...]:
+        """Aggregate the attempt facts of one bounded window by provider and protocol.
+
+        ``now`` resolves the window defaults (last seven days); tests pass an
+        explicit moment instead of reading the wall clock. Rows are aggregated
+        in Python so the result is identical on PostgreSQL and SQLite.
+        """
+        since, until = query.window(now or datetime.now(timezone.utc))
+        try:
+            async with self._storage.connection():
+                builder = AsyncRequestAttemptRecord.query()
+                builder = builder.where(
+                    AsyncRequestAttemptRecord.c.created_at >= self.as_utc(since)
+                )
+                builder = builder.where(
+                    AsyncRequestAttemptRecord.c.created_at <= self.as_utc(until)
+                )
+                rows = await builder.all()
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("usage storage unavailable", exc) from exc
+        return self.health_of(rows)
+
+    @classmethod
+    def health_of(
+        cls,
+        rows: Sequence[AsyncRequestAttemptRecord],
+    ) -> tuple[ProviderHealthEntry, ...]:
+        """Group attempt rows by ``(provider, protocol)``, key-sorted."""
+        grouped: dict[tuple[str, str], list[AsyncRequestAttemptRecord]] = {}
+        for row in rows:
+            grouped.setdefault((row.provider, row.protocol), []).append(row)
+        entries: list[ProviderHealthEntry] = []
+        for (provider, protocol), group in sorted(grouped.items()):
+            attempts = len(group)
+            failures = sum(1 for row in group if row.outcome != "served")
+            latencies = [row.latency_ms for row in group]
+            entries.append(
+                ProviderHealthEntry(
+                    provider=provider,
+                    protocol=protocol,
+                    attempts=attempts,
+                    failures=failures,
+                    failure_rate=cls.rate(failures, attempts),
+                    average_latency_ms=cls.average(sum(latencies), attempts),
+                    p95_latency_ms=cls.percentile(latencies, 95),
+                )
+            )
+        return tuple(entries)
+
+    @staticmethod
+    def rate(numerator: int, denominator: int) -> Decimal:
+        """An exact ratio with six decimal places (zero without a denominator)."""
+        if denominator <= 0:
+            return Decimal("0")
+        return (Decimal(numerator) / Decimal(denominator)).quantize(Decimal("0.000001"))
+
+    @staticmethod
+    def percentile(values: Sequence[int], rank: int) -> int:
+        """Nearest-rank percentile of unsorted values (0 for an empty list)."""
+        if not values:
+            return 0
+        ordered = sorted(values)
+        position = max(1, -(-len(ordered) * rank // 100))  # ceil(n * rank / 100)
+        return ordered[min(position, len(ordered)) - 1]
 
     @classmethod
     def request_query(cls, query: RequestLogQuery) -> Any:

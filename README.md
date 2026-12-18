@@ -18,7 +18,11 @@ windows with principal/client policy resolution, administration actions
 retention (off by default) and exact idempotent replay are implemented on top of the
 same storage; the default deployment keeps no content. Chat routing supports an
 affinity hint, a bounded pre-output fallback across the catalog, and optional
-Prometheus metrics. The embeddings operation family (contracts, OpenAI-compatible
+Prometheus metrics. Every provider attempt is persisted as a fact row (binding,
+latency, outcome, normalized error code, retryable flag, whether output had
+started) and terminal pre-output failures keep a failed request row, so failure
+rates and provider health are derived from history instead of guessed. The
+embeddings operation family (contracts, OpenAI-compatible
 adapter, service and REST/MCP action), the declared rerank contract with its
 documented refusal, and evaluation-score storage with its admin actions are included
 as well; rerank ships no wire adapter yet. Chat input accepts image parts (https URL or
@@ -264,9 +268,11 @@ REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session k
   `llm.content:read` gets the link to the step-up content page.
 - **Usage**: `/admin/usage` (scope `llm.usage:read`) aggregates the request rows into UTC
   hour or day buckets over a bounded window (last 7 days by default, at most 90), with
-  totals, per-model and per-status tables and server-rendered SVG charts for requests,
-  tokens, cost and average latency. No JavaScript chart library is involved; bucketing is
-  done in Python so PostgreSQL and SQLite behave alike.
+  totals, per-model and per-status tables, a provider-health table (attempts, failures,
+  failure rate, average and p95 latency per `(provider, protocol)` derived from the
+  attempt rows) and server-rendered SVG charts for requests, tokens, cost and average
+  latency. No JavaScript chart library is involved; bucketing and aggregation are done
+  in Python so PostgreSQL and SQLite behave alike.
 - **Playground**: `/playground/chat` posts one message through the async chat service with
   the session principal (`llm.chat:invoke`); errors keep their normalized code. A streaming
   variant is a later slice.
@@ -406,6 +412,7 @@ models on SQLite.
 | `llm_model_versions` | catalog model versions, capability snapshot, price version |
 | `llm_price_versions` | immutable captured prices (`numeric`, never float) |
 | `llm_requests` | request metadata: trace id, principal key/client, binding, usage, cost, latency, TTFT, fallback count |
+| `llm_request_attempts` | one row per provider attempt: request id, attempt index, provider, protocol, upstream model, revision, latency, TTFT, outcome, error code, retryable, produced output |
 | `llm_usage_ledger` | append-only accounting entries tied to request and idempotency key |
 | `llm_quota_windows` | fixed-window counters: limit, reserved and used tokens |
 | `llm_quota_policies` | per-scope limits: issuer, subject/client wildcards, window, priority |
@@ -431,7 +438,14 @@ Guarantees and boundaries:
 - Idempotency: one key per principal. A duplicate in-flight key is `conflict` (409); reusing
   a key with a different request is `invalid_request` (422); an expired claim is recycled.
   A completed key replays the stored response when retention is enabled, otherwise it is
-  `conflict` with the stored request id.
+  `conflict` with the stored request id. A replay writes no request row, no ledger entry
+  and no attempt row.
+- Attempt facts: each provider attempt of a chat request is one `llm_request_attempts` row,
+  written in the same transaction as its request row. A terminal failure before any output
+  keeps a failed request row (normalized reason, zero usage marked `estimated`, zero cost
+  against the captured price) so failure rates have a denominator; the quota reservation
+  is released and the idempotency claim abandoned, so the caller may retry. Attempts from
+  a fallback chain are all kept, in attempt order.
 - Storage failures are fail-closed: repositories raise `service_unavailable` (503) instead of
   silently skipping accounting. A retention write is the one auxiliary exception: it is
   logged and the served response is not lost.
@@ -526,9 +540,11 @@ the surfaces design, not a second login system.
 nothing is collected and the route does not exist unless a deployment asks for it.
 
 Recorded series: `llm_requests_total`, `llm_successes_total`, `llm_errors_total{code}`
-(normalized error code), `llm_fallbacks_total{from,to}` (catalog model ids) and the
-summary observations `llm_time_to_first_output_seconds` and
-`llm_request_latency_seconds` (`_sum` / `_count`).
+(normalized error code), `llm_fallbacks_total{from,to}` (catalog model ids),
+`llm_attempts_total{provider,protocol,outcome,code}` (one per provider attempt, the same
+facts the attempt rows persist) and the summary observations
+`llm_time_to_first_output_seconds`, `llm_request_latency_seconds` and
+`llm_attempt_latency_seconds` (`_sum` / `_count`).
 
 Access: when enabled, the route requires the `llm.metrics:read` scope unless
 `LLM_CENTER_METRICS_PUBLIC=true` makes it unauthenticated. Only make it public behind

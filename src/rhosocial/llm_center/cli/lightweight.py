@@ -149,7 +149,7 @@ class LightweightCli:
                 config.provider_protocol,
                 config.provider_settings(),
             )
-        return ChatService(config.catalog(), provider)
+        return ChatService(config.catalog(), provider, protocol=config.provider_protocol)
 
     def main(self, argv: Sequence[str] | None = None) -> int:
         parser = self.build_parser()

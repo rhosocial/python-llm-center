@@ -471,3 +471,21 @@ msgstr "Este enlace no es válido, ha expirado, ha sido revocado o ya se usó."
 msgid "Ask the person who issued the link for a new one."
 msgstr "Pide un enlace nuevo a quien lo emitió."
 
+
+msgid "Provider health"
+msgstr "Estado del proveedor"
+
+msgid "Attempts"
+msgstr "Intentos"
+
+msgid "Failures"
+msgstr "Fallos"
+
+msgid "Failure rate"
+msgstr "Tasa de fallos"
+
+msgid "p95 latency"
+msgstr "Latencia p95"
+
+msgid "No attempts in this window."
+msgstr "No hay intentos en esta ventana."

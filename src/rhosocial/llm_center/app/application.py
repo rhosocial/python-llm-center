@@ -324,7 +324,13 @@ class LlmCenterApp:
                 quota=quota_port,
                 policy=settings.quota_policy(),
             )
-        service = AsyncChatService(models, chat_provider, accounting, metrics_port)
+        service = AsyncChatService(
+            models,
+            chat_provider,
+            accounting,
+            metrics_port,
+            protocol=settings.provider_protocol,
+        )
         embeddings_service = AsyncEmbeddingsService(
             models,
             embedding_provider,

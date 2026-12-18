@@ -39,6 +39,11 @@ class FallbackPolicy:
     )
 
     @classmethod
+    def retryable(cls, code: str) -> bool:
+        """Whether a normalized error code belongs to the pre-output fallback set."""
+        return code in cls.RETRYABLE_CODES
+
+    @classmethod
     def normalized(
         cls,
         error: BaseException,

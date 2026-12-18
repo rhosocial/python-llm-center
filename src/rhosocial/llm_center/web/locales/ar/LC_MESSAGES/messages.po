@@ -470,3 +470,21 @@ msgstr "هذا الرابط غير صالح أو منتهٍ أو ملغى أو �
 msgid "Ask the person who issued the link for a new one."
 msgstr "اطلب رابطًا جديدًا من الشخص الذي أصدره."
 
+
+msgid "Provider health"
+msgstr "صحة المزوّد"
+
+msgid "Attempts"
+msgstr "المحاولات"
+
+msgid "Failures"
+msgstr "الإخفاقات"
+
+msgid "Failure rate"
+msgstr "معدل الإخفاق"
+
+msgid "p95 latency"
+msgstr "زمن الاستجابة p95"
+
+msgid "No attempts in this window."
+msgstr "لا توجد محاولات في هذه النافذة."
