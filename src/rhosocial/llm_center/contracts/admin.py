@@ -305,8 +305,13 @@ class UsageSummary(BaseModel):
     failed: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    cached_tokens: int = 0
+    reasoning_tokens: int = 0
+    cache_write_tokens: int = 0
     cost_total: Decimal = Decimal("0")
     cost_currency: str = "USD"
+    latency_ms_total: int = 0
+    average_latency_ms: Decimal = Decimal("0")
 
     def as_dict(self) -> dict[str, Any]:
         return self.model_dump(mode="json")

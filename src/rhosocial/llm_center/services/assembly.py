@@ -156,7 +156,7 @@ class StreamAssembler:
             self._usage = delta.usage
         return events
 
-    def finish(self) -> list[StreamEvent]:
+    def finish(self, *, latency_ms: int = 0, ttft_ms: int | None = None) -> list[StreamEvent]:
         if self._finished:
             return []
         self._finished = True
@@ -183,6 +183,8 @@ class StreamAssembler:
             binding=self._selection.binding,
             fallback=self._fallback,
             trace_id=self._trace_id,
+            latency_ms=latency_ms,
+            ttft_ms=ttft_ms,
         )
         self._response = response
         events.append(UsageEvent(usage=usage))
