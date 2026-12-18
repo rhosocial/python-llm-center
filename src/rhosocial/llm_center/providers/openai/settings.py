@@ -9,7 +9,15 @@ environment; the lightweight CLI accepts only an environment variable name.
 
 from __future__ import annotations
 
+from typing import Literal, TypeAlias
+
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+
+#: Wire field carrying the output budget on OpenAI Chat Completions.
+#: ``max_completion_tokens`` is the current documented name (``max_tokens`` is
+#: deprecated and rejected by o-series models); legacy OpenAI-compatible
+#: gateways that only accept the old name are served with ``max_tokens``.
+MaxTokensField: TypeAlias = Literal["max_completion_tokens", "max_tokens"]
 
 
 class OpenAICompatibleSettings(BaseModel):
@@ -22,6 +30,8 @@ class OpenAICompatibleSettings(BaseModel):
     provider_name: str = Field(default="openai-compatible", min_length=1, max_length=64)
     timeout_seconds: float = Field(default=60.0, gt=0)
     stream_usage: bool = True
+    #: Output-budget wire field; see :data:`MaxTokensField`.
+    max_tokens_field: MaxTokensField = "max_completion_tokens"
     #: Optional app attribution. OpenRouter shows it in its dashboard as the
     #: application name and referrer instead of "Unknown".
     app_name: str = Field(default="", max_length=200)

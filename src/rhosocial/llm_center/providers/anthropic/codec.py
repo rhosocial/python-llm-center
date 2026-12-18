@@ -27,7 +27,9 @@ from ...contracts.models import (
     AssistantMessage,
     ChatRequest,
     FinishReason,
+    JsonSchemaFormat,
     Message,
+    ResponseFormat,
     TextPart,
     ToolCall,
     ToolDefinition,
@@ -81,10 +83,13 @@ class AnthropicCodec(WireCodec):
     def build_payload(cls, call: ProviderCall, *, stream: bool) -> dict[str, Any]:
         """Translate one normalized request into a Messages body.
 
-        Every wire-relevant contract field is mapped: model, system prompt,
-        messages, tools, tool choice, ``max_tokens`` and streaming. Center-only
-        fields never belong on the provider wire; ``extensions`` are already
-        rejected by the contract.
+        Every contract parameter is either mapped onto its documented
+        Messages field or explicitly rejected: ``stop`` becomes
+        ``stop_sequences``, ``response_format`` becomes ``output_config.format``
+        for JSON Schema, while ``temperature``, ``top_p`` and ``seed`` are
+        refused because the current Messages reference does not list them.
+        Center-only fields never belong on the provider wire; ``extensions``
+        are already rejected by the contract.
         """
         request = call.request
         payload: dict[str, Any] = {
@@ -96,6 +101,28 @@ class AnthropicCodec(WireCodec):
         system = cls.build_system(request)
         if system:
             payload["system"] = system
+        if request.temperature is not None:
+            cls.reject_unsupported(
+                "temperature",
+                protocol="anthropic_messages",
+                reason="the current Messages API reference does not list temperature",
+            )
+        if request.top_p is not None:
+            cls.reject_unsupported(
+                "top_p",
+                protocol="anthropic_messages",
+                reason="the current Messages API reference does not list top_p",
+            )
+        if request.seed is not None:
+            cls.reject_unsupported(
+                "seed",
+                protocol="anthropic_messages",
+                reason="the Messages API has no seed parameter",
+            )
+        if request.stop:
+            payload["stop_sequences"] = list(request.stop)
+        if request.response_format != "text":
+            payload["output_config"] = {"format": cls.build_output_format(request.response_format)}
         if request.tools:
             payload["tools"] = [cls.build_tool(tool) for tool in request.tools]
             payload["tool_choice"] = cls.build_tool_choice(request)
@@ -110,6 +137,34 @@ class AnthropicCodec(WireCodec):
                 details={"field": "tool_choice"},
             )
         return payload
+
+    @classmethod
+    def build_output_format(cls, response_format: ResponseFormat) -> dict[str, Any]:
+        """Translate the structured-output shape into ``output_config.format``.
+
+        Anthropic documents only ``{type: "json_schema", schema}``: there is
+        no ``json_object`` mode and no non-strict variant. ``name`` and
+        ``description`` are contract-side labels with no documented Messages
+        slot and are intentionally not transmitted.
+        """
+        if response_format == "json_object":
+            cls.reject_unsupported(
+                "response_format",
+                protocol="anthropic_messages",
+                reason="the Messages API has no json_object output mode",
+            )
+        if isinstance(response_format, JsonSchemaFormat):
+            if not response_format.strict:
+                cls.reject_unsupported(
+                    "response_format.strict",
+                    protocol="anthropic_messages",
+                    reason="the Messages API has no non-strict JSON Schema mode",
+                )
+            return {"type": "json_schema", "schema": response_format.json_schema}
+        raise InvalidRequest(
+            "response_format is not a provider payload",
+            details={"field": "response_format"},
+        )
 
     @classmethod
     def build_system(cls, request: ChatRequest) -> str:

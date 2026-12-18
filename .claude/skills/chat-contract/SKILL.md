@@ -15,6 +15,13 @@ empty in this slice — non-empty is rejected with `invalid_request`).
 Unknown fields and non-text content parts are rejected with `invalid_request`. Tool
 declarations are caller-supplied; the center never executes tools.
 
+Protocol fidelity: each codec maps a parameter onto its documented wire field or rejects
+it with `invalid_request` (`details.field` names it). Anthropic Messages refuses
+`temperature`/`top_p`/`seed` and `json_object`, maps `stop` to `stop_sequences` and
+`json_schema` to `output_config.format`; OpenAI Responses refuses `seed`/`stop` and maps
+`response_format` to `text.format`; OpenAI Chat sends `max_completion_tokens` by default
+(`LLM_CENTER_MAX_TOKENS_FIELD=max_tokens` for legacy gateways).
+
 ## Response
 
 `message` (`content`, `tool_calls`), `finish_reason`

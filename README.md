@@ -109,6 +109,29 @@ requested track. Non-streaming and streaming calls both support text, tool calls
 and error normalization (rate limit with `Retry-After`, context length, content filter,
 invalid request, timeout, unavailable, malformed replies).
 
+### Request parameter fidelity
+
+A protocol adapter either maps a contract parameter onto its documented wire field or
+rejects the request with `invalid_request` whose `details.field` names the parameter;
+nothing is silently dropped.
+
+| Contract parameter | `openai_chat` | `openai_responses` | `anthropic_messages` |
+|---|---|---|---|
+| `temperature`, `top_p` | `temperature`, `top_p` | `temperature`, `top_p` | rejected: the current Messages reference does not list them |
+| `seed` | `seed` (documented but deprecated by OpenAI) | rejected: no Responses parameter | rejected: no Messages parameter |
+| `stop` | `stop` | rejected: no Responses parameter | `stop_sequences` |
+| `response_format: json_object` | `response_format` | `text.format` | rejected: no `json_object` mode |
+| `response_format: json_schema` | `response_format.json_schema` | `text.format` | `output_config.format` (strict schemas only) |
+| `tool_choice` | `tool_choice` | `tool_choice` | `tool_choice` (`required` → `any`, named → `tool`) |
+| `max_output_tokens` | `max_completion_tokens` (default) or `max_tokens` | `max_output_tokens` | `max_tokens` |
+
+`LLM_CENTER_MAX_TOKENS_FIELD` selects the OpenAI Chat Completions output-budget field:
+`max_completion_tokens` (default; the current OpenAI name, required by o-series models)
+or `max_tokens` for legacy OpenAI-compatible gateways that only accept the old name.
+`response_format`'s `name` and `description` are labels: each is sent only where the
+protocol documents a slot for it (Chat Completions sends both, Responses sends `name`,
+Messages sends neither) and the schema itself is always transmitted.
+
 A future protocol plugs in at the registry: add a codec package under
 `providers/<protocol>/`, extend the protocol name type, and register the name with its
 settings/client branches. Protocols are only added from a confirmed public specification;
@@ -191,6 +214,8 @@ and the agentplane CLI.
 - Capability-gated P1 parameters: `temperature`, `top_p`, `seed`, `stop` and
   `response_format` (`text | json_object | json_schema`). A model descriptor declares what it
   accepts; anything it does not accept is refused with `invalid_request`, never dropped.
+  The selected wire protocol then maps or explicitly refuses each parameter it receives
+  (see "Request parameter fidelity" above), also with `invalid_request`.
 - Unknown fields are rejected. Non-empty `extensions` are explicitly rejected in this
   slice instead of being ignored. Non-text content parts are rejected.
 - Responses include the normalized assistant message, `finish_reason`, `usage`
@@ -374,8 +399,9 @@ never prompts, responses or credentials.
 `LLM_CENTER_NAME`, `LLM_CENTER_APP_NAME`, `LLM_CENTER_APP_URL`,
 `LLM_CENTER_PROVIDER_NAME`, `LLM_CENTER_PROVIDER_PROTOCOL`
 (`openai_chat` | `openai_responses` | `anthropic_messages`), `LLM_CENTER_PROVIDER_BASE_URL`,
-`LLM_CENTER_PROVIDER_API_KEY` (kept as `SecretStr`), `LLM_CENTER_ANTHROPIC_VERSION`,
-`LLM_CENTER_MODEL_ID`,
+`LLM_CENTER_PROVIDER_API_KEY` (kept as `SecretStr`),
+`LLM_CENTER_MAX_TOKENS_FIELD` (`max_completion_tokens` | `max_tokens`),
+`LLM_CENTER_ANTHROPIC_VERSION`, `LLM_CENTER_MODEL_ID`,
 `LLM_CENTER_UPSTREAM_MODEL`, `LLM_CENTER_MODEL_REVISION`,
 `LLM_CENTER_MODEL_DISPLAY_NAME`, `LLM_CENTER_CONTEXT_WINDOW`,
 `LLM_CENTER_MODEL_MAX_OUTPUT_TOKENS`, `LLM_CENTER_TOOL_CALLING`,
