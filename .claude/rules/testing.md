@@ -57,6 +57,15 @@
     non-streaming and streaming replay (provider not called, one request row), conflict on
     expired content, 503 on tampered ciphertext, content-read action scoping/audit, and
     503 without storage.
+  - `tests/test_web.py`: session codec round trip/tamper/expiry/empty key and cookie
+    flags, the language-negotiation table (zh variants, nearest languages, English
+    fallback, q-values, cookie precedence), static template rendering in English, zh_CN
+    and Arabic (RTL, autoescaping), the Web-off default and `/docs` relocation, the OIDC
+    login/callback flow with a fake provider, the page authorization matrix, CSRF
+    rejection on every POST, the playground through a fake chat provider, provider-account
+    listing, and the step-up content read (fresh vs stale `auth_time`) with its audit row
+    plus principal scoping. Keycloak itself is exercised only over `httpx.MockTransport`
+    with a locally generated RSA key -- never a real issuer.
 - `tests/test_postgres_operational_state_round_trip` (in `tests/test_postgres_integration.py`)
   is opt-in: it runs the real migrations and repositories against a scratch schema on a
   real PostgreSQL server when `LLM_CENTER_TEST_POSTGRES_HOST` is set, and is skipped

@@ -1,0 +1,282 @@
+# Chinese (Simplified, China) translations for python-llm-center.
+# Copyright (C) 2026 ORGANIZATION
+# This file is distributed under the same license as the python-llm-center
+# project.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: python-llm-center 1.0.0.dev1\n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-18 16:32+0800\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language: zh_CN\n"
+"Language-Team: zh_CN <LL@li.org>\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.19.0\n"
+
+msgid "Admin"
+msgstr "管理"
+
+msgid "Administration"
+msgstr "管理"
+
+msgid "The console shows only the sections your scopes allow."
+msgstr "控制台只显示您的权限范围允许的栏目。"
+
+msgid "No administration section is available for this account."
+msgstr "此账户没有可用的管理栏目。"
+
+msgid "Read retained content"
+msgstr "读取留存内容"
+
+msgid "Retained content needs a fresh sign-in (step-up)."
+msgstr "读取留存内容需要重新登录（step-up）。"
+
+msgid "Request id"
+msgstr "请求 ID"
+
+msgid "Open"
+msgstr "打开"
+
+msgid "Retained content"
+msgstr "留存内容"
+
+msgid "Request"
+msgstr "请求"
+
+msgid "Owner"
+msgstr "所有者"
+
+msgid "Expires"
+msgstr "过期时间"
+
+msgid "Response"
+msgstr "响应"
+
+msgid "Finish reason"
+msgstr "结束原因"
+
+msgid "Provider accounts"
+msgstr "提供商账户"
+
+msgid ""
+"Key references are never shown here: only the provider, endpoint, "
+"fingerprint and version."
+msgstr "此处不显示密钥引用：只显示提供商、端点、指纹和版本。"
+
+msgid "Id"
+msgstr "ID"
+
+msgid "Provider"
+msgstr "提供商"
+
+msgid "Protocol"
+msgstr "协议"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Region"
+msgstr "区域"
+
+msgid "Base URL"
+msgstr "基础 URL"
+
+msgid "Key fingerprint"
+msgstr "密钥指纹"
+
+msgid "Key version"
+msgstr "密钥版本"
+
+msgid "Active"
+msgstr "启用"
+
+msgid "Yes"
+msgstr "是"
+
+msgid "No"
+msgstr "否"
+
+msgid "Showing"
+msgstr "显示"
+
+msgid "No provider account is registered."
+msgstr "未注册任何提供商账户。"
+
+msgid "Main navigation"
+msgstr "主导航"
+
+msgid "Home"
+msgstr "首页"
+
+msgid "Models"
+msgstr "模型"
+
+msgid "Playground"
+msgstr "在线调试"
+
+msgid "Docs"
+msgstr "文档"
+
+msgid "Language"
+msgstr "语言"
+
+msgid "Apply"
+msgstr "应用"
+
+msgid "Sign out"
+msgstr "退出登录"
+
+msgid "Sign in"
+msgstr "登录"
+
+msgid "Connecting an application"
+msgstr "接入应用"
+
+msgid ""
+"The center speaks REST (including SSE streaming) and MCP. Authenticate "
+"with a Keycloak bearer token that carries the scope of the operation you "
+"call."
+msgstr "中心提供 REST（含 SSE 流式）与 MCP。请使用携带所调用操作权限范围的 Keycloak bearer 令牌进行认证。"
+
+msgid "Configured by the deployment."
+msgstr "由部署配置。"
+
+msgid "Endpoints"
+msgstr "端点"
+
+msgid "Endpoint"
+msgstr "端点"
+
+msgid "Scope"
+msgstr "权限范围"
+
+msgid "MCP tools: the same scopes"
+msgstr "MCP 工具：相同的权限范围"
+
+msgid "Example"
+msgstr "示例"
+
+msgid "Back to the portal"
+msgstr "返回门户"
+
+msgid "Developer portal"
+msgstr "开发者门户"
+
+msgid "Signed in as"
+msgstr "登录身份"
+
+msgid "Your usage"
+msgstr "您的用量"
+
+msgid "Requests"
+msgstr "请求数"
+
+msgid "Succeeded"
+msgstr "成功"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "Input tokens"
+msgstr "输入 Token"
+
+msgid "Output tokens"
+msgstr "输出 Token"
+
+msgid "Cost"
+msgstr "费用"
+
+msgid "Average latency"
+msgstr "平均延迟"
+
+msgid "No usage data is available for this account."
+msgstr "此账户暂无用量数据。"
+
+msgid "Quick links"
+msgstr "快捷链接"
+
+msgid "Browse the model catalog"
+msgstr "浏览模型目录"
+
+msgid "Try a model in the playground"
+msgstr "在在线调试中试用模型"
+
+msgid "Connect an application"
+msgstr "接入应用"
+
+msgid "Model catalog"
+msgstr "模型目录"
+
+msgid "Model"
+msgstr "模型"
+
+msgid "Upstream model"
+msgstr "上游模型"
+
+msgid "Context window"
+msgstr "上下文窗口"
+
+msgid "Max output"
+msgstr "最大输出"
+
+msgid "Input price"
+msgstr "输入价格"
+
+msgid "Output price"
+msgstr "输出价格"
+
+msgid "The catalog is empty."
+msgstr "模型目录为空。"
+
+msgid "Chat playground"
+msgstr "聊天在线调试"
+
+msgid ""
+"Send one message through the same chat service the REST surface uses. "
+"Nothing is stored unless content retention is enabled."
+msgstr "通过 REST 接口使用的同一聊天服务发送一条消息。除非启用内容留存，否则不会保存任何内容。"
+
+msgid "Default model"
+msgstr "默认模型"
+
+msgid "Message"
+msgstr "消息"
+
+msgid "Send"
+msgstr "发送"
+
+msgid "The request failed"
+msgstr "请求失败"
+
+msgid "Latency"
+msgstr "延迟"
+
+#, python-format
+msgid "This page requires the scope: %(scope)s."
+msgstr "此页面需要权限范围：%(scope)s。"
+
+msgid "Step-up authentication is required for this page."
+msgstr "此页面需要二次认证（step-up）。"
+
+msgid "Sign in again"
+msgstr "重新登录"
+
+msgid "The form token is missing or does not match this session."
+msgstr "表单令牌缺失或与会话不匹配。"
+
+msgid "The identity provider could not complete the login."
+msgstr "身份提供商未能完成登录。"
+
+msgid "The Web identity provider is not configured."
+msgstr "未配置 Web 身份提供商。"
+
+msgid "The login could not be completed. Start again."
+msgstr "登录未能完成，请重新开始。"
+

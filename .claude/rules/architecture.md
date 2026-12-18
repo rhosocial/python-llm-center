@@ -17,6 +17,9 @@ app/        (agentplane AsyncApplication, actions, manifest, config, REST/SSE/MC
                           content, principal)
         └── providers/   (base protocols; per-protocol codecs and sync/async httpx
                            clients; registry.py maps stable protocol names)
+web/        (optional Web adapter, mounted by app/ behind LLM_CENTER_WEB_ENABLED:
+             OIDC login, HMAC-signed session cookie, CSRF, gettext catalogs and
+             Jinja templates for the developer portal and administration console)
 cli/        (standalone lightweight CLI; sync track only)
 ```
 
@@ -38,6 +41,30 @@ cli/        (standalone lightweight CLI; sync track only)
   (`openai_chat` default, `openai_responses`, `anthropic_messages`). Adding a protocol
   means adding a codec package plus sync/async clients and registering the name; it must
   not change services or contracts.
+
+## Web surface (optional adapter)
+
+- `web/` is mounted by `app/application.py:mount_web` only when
+  `LLM_CENTER_WEB_ENABLED=true`; disabled is the default and leaves REST/MCP untouched.
+- It is an adapter over the same services and repositories: pages read in-process, never
+  through an HTTP round trip to the center's own REST surface. No core module imports it
+  except the lazy import in `mount_web`.
+- Identity: OIDC authorization code + PKCE against Keycloak; the ID token is verified
+  locally against JWKS and reduced to a `WebIdentity`. The session is one compact
+  HMAC-SHA256-signed cookie (`SecretStr` key, HttpOnly, SameSite=Lax, Secure under https,
+  bounded max age) holding the principal key, scopes, `issued_at`, `auth_time`, CSRF token
+  and language. No access token is stored or forwarded.
+- Every POST is CSRF-checked against the session-bound token (hidden form field or
+  `X-CSRF-Token`), and page authorization is a server-side scope check: developers see
+  their own data only; `/admin/*` requires the administration scopes.
+- Retained content (`/admin/content/{request_id}`) needs `llm.content:read` **and** an
+  `auth_time` no older than `LLM_CENTER_WEB_STEP_UP_SECONDS` (default 300); stale sessions
+  get a 403 step-up page. The read reuses `ReadContentAction`/`AsyncContentRepository`, so
+  principal scoping and the audit row are the REST ones.
+- Interface languages are the six UN working languages through Babel catalogs
+  (`locales/<code>/LC_MESSAGES/messages.po`); Chinese is simplified only and Arabic renders
+  `dir="rtl"`. Templates autoescape, pages send a CSP and `Cache-Control: no-store`.
+- When Web is enabled, FastAPI's own docs move to `/api/docs` so `/docs` is the portal page.
 
 ## Operation families
 

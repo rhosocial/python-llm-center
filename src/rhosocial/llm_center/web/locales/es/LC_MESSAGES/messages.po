@@ -1,0 +1,291 @@
+# Spanish translations for python-llm-center.
+# Copyright (C) 2026 ORGANIZATION
+# This file is distributed under the same license as the python-llm-center
+# project.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: python-llm-center 1.0.0.dev1\n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-18 16:32+0800\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language: es\n"
+"Language-Team: es <LL@li.org>\n"
+"Plural-Forms: nplurals=3; plural=(n == 1 ? 0 : n != 0 && n % 1000000 == 0"
+" ? 1 : 2);\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.19.0\n"
+
+msgid "Admin"
+msgstr "Administración"
+
+msgid "Administration"
+msgstr "Administración"
+
+msgid "The console shows only the sections your scopes allow."
+msgstr "La consola muestra solo las secciones que permiten tus ámbitos."
+
+msgid "No administration section is available for this account."
+msgstr "No hay ninguna sección de administración disponible para esta cuenta."
+
+msgid "Read retained content"
+msgstr "Leer contenido conservado"
+
+msgid "Retained content needs a fresh sign-in (step-up)."
+msgstr "El contenido conservado requiere un inicio de sesión reciente (step-up)."
+
+msgid "Request id"
+msgstr "ID de solicitud"
+
+msgid "Open"
+msgstr "Abrir"
+
+msgid "Retained content"
+msgstr "Contenido conservado"
+
+msgid "Request"
+msgstr "Solicitud"
+
+msgid "Owner"
+msgstr "Propietario"
+
+msgid "Expires"
+msgstr "Caduca"
+
+msgid "Response"
+msgstr "Respuesta"
+
+msgid "Finish reason"
+msgstr "Motivo de finalización"
+
+msgid "Provider accounts"
+msgstr "Cuentas de proveedor"
+
+msgid ""
+"Key references are never shown here: only the provider, endpoint, "
+"fingerprint and version."
+msgstr ""
+"Las referencias de claves nunca se muestran aquí: solo el proveedor, el "
+"punto de conexión, la huella y la versión."
+
+msgid "Id"
+msgstr "ID"
+
+msgid "Provider"
+msgstr "Proveedor"
+
+msgid "Protocol"
+msgstr "Protocolo"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "Region"
+msgstr "Región"
+
+msgid "Base URL"
+msgstr "URL base"
+
+msgid "Key fingerprint"
+msgstr "Huella de la clave"
+
+msgid "Key version"
+msgstr "Versión de la clave"
+
+msgid "Active"
+msgstr "Activa"
+
+msgid "Yes"
+msgstr "Sí"
+
+msgid "No"
+msgstr "No"
+
+msgid "Showing"
+msgstr "Mostrando"
+
+msgid "No provider account is registered."
+msgstr "No hay ninguna cuenta de proveedor registrada."
+
+msgid "Main navigation"
+msgstr "Navegación principal"
+
+msgid "Home"
+msgstr "Inicio"
+
+msgid "Models"
+msgstr "Modelos"
+
+msgid "Playground"
+msgstr "Zona de pruebas"
+
+msgid "Docs"
+msgstr "Documentación"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Apply"
+msgstr "Aplicar"
+
+msgid "Sign out"
+msgstr "Cerrar sesión"
+
+msgid "Sign in"
+msgstr "Iniciar sesión"
+
+msgid "Connecting an application"
+msgstr "Conectar una aplicación"
+
+msgid ""
+"The center speaks REST (including SSE streaming) and MCP. Authenticate "
+"with a Keycloak bearer token that carries the scope of the operation you "
+"call."
+msgstr ""
+"El centro habla REST (incluido el streaming SSE) y MCP. Autentícate con "
+"un token bearer de Keycloak que lleve el ámbito de la operación que "
+"llamas."
+
+msgid "Configured by the deployment."
+msgstr "Configurado por el despliegue."
+
+msgid "Endpoints"
+msgstr "Puntos de conexión"
+
+msgid "Endpoint"
+msgstr "Punto de conexión"
+
+msgid "Scope"
+msgstr "Ámbito"
+
+msgid "MCP tools: the same scopes"
+msgstr "Herramientas MCP: los mismos ámbitos"
+
+msgid "Example"
+msgstr "Ejemplo"
+
+msgid "Back to the portal"
+msgstr "Volver al portal"
+
+msgid "Developer portal"
+msgstr "Portal del desarrollador"
+
+msgid "Signed in as"
+msgstr "Sesión iniciada como"
+
+msgid "Your usage"
+msgstr "Tu uso"
+
+msgid "Requests"
+msgstr "Solicitudes"
+
+msgid "Succeeded"
+msgstr "Correctas"
+
+msgid "Failed"
+msgstr "Fallidas"
+
+msgid "Input tokens"
+msgstr "Tokens de entrada"
+
+msgid "Output tokens"
+msgstr "Tokens de salida"
+
+msgid "Cost"
+msgstr "Coste"
+
+msgid "Average latency"
+msgstr "Latencia media"
+
+msgid "No usage data is available for this account."
+msgstr "No hay datos de uso disponibles para esta cuenta."
+
+msgid "Quick links"
+msgstr "Enlaces rápidos"
+
+msgid "Browse the model catalog"
+msgstr "Explorar el catálogo de modelos"
+
+msgid "Try a model in the playground"
+msgstr "Probar un modelo en la zona de pruebas"
+
+msgid "Connect an application"
+msgstr "Conectar una aplicación"
+
+msgid "Model catalog"
+msgstr "Catálogo de modelos"
+
+msgid "Model"
+msgstr "Modelo"
+
+msgid "Upstream model"
+msgstr "Modelo de origen"
+
+msgid "Context window"
+msgstr "Ventana de contexto"
+
+msgid "Max output"
+msgstr "Salida máxima"
+
+msgid "Input price"
+msgstr "Precio de entrada"
+
+msgid "Output price"
+msgstr "Precio de salida"
+
+msgid "The catalog is empty."
+msgstr "El catálogo está vacío."
+
+msgid "Chat playground"
+msgstr "Zona de pruebas de chat"
+
+msgid ""
+"Send one message through the same chat service the REST surface uses. "
+"Nothing is stored unless content retention is enabled."
+msgstr ""
+"Envía un mensaje a través del mismo servicio de chat que usa la interfaz "
+"REST. No se guarda nada salvo que la retención de contenido esté "
+"activada."
+
+msgid "Default model"
+msgstr "Modelo predeterminado"
+
+msgid "Message"
+msgstr "Mensaje"
+
+msgid "Send"
+msgstr "Enviar"
+
+msgid "The request failed"
+msgstr "La solicitud falló"
+
+msgid "Latency"
+msgstr "Latencia"
+
+#, python-format
+msgid "This page requires the scope: %(scope)s."
+msgstr "Esta página requiere el ámbito: %(scope)s."
+
+msgid "Step-up authentication is required for this page."
+msgstr "Esta página requiere una autenticación reforzada (step-up)."
+
+msgid "Sign in again"
+msgstr "Iniciar sesión de nuevo"
+
+msgid "The form token is missing or does not match this session."
+msgstr "Falta el token del formulario o no coincide con esta sesión."
+
+msgid "The identity provider could not complete the login."
+msgstr "El proveedor de identidad no pudo completar el inicio de sesión."
+
+msgid "The Web identity provider is not configured."
+msgstr "El proveedor de identidad web no está configurado."
+
+msgid "The login could not be completed. Start again."
+msgstr "No se pudo completar el inicio de sesión. Inténtalo de nuevo."
+

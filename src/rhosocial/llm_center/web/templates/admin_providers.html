@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Provider accounts") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Provider accounts") }}</h1>
+<p class="muted">{{ _("Key references are never shown here: only the provider, endpoint, fingerprint and version.") }}</p>
+
+{% if accounts %}
+<table class="data">
+  <thead>
+    <tr>
+      <th>{{ _("Id") }}</th>
+      <th>{{ _("Provider") }}</th>
+      <th>{{ _("Protocol") }}</th>
+      <th>{{ _("Name") }}</th>
+      <th>{{ _("Region") }}</th>
+      <th>{{ _("Base URL") }}</th>
+      <th>{{ _("Key fingerprint") }}</th>
+      <th>{{ _("Key version") }}</th>
+      <th>{{ _("Active") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for account in accounts.accounts %}
+    <tr>
+      <td>{{ account.id }}</td>
+      <td>{{ account.provider }}</td>
+      <td>{{ account.protocol }}</td>
+      <td>{{ account.display_name }}</td>
+      <td>{{ account.region }}</td>
+      <td><code>{{ account.base_url }}</code></td>
+      <td><code>{{ account.key_fingerprint }}</code></td>
+      <td>{{ account.key_version }}</td>
+      <td>{{ _("Yes") if account.is_active else _("No") }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="muted">{{ _("Showing") }} {{ accounts.accounts | length }} / {{ accounts.total }}</p>
+{% else %}
+<p class="muted">{{ _("No provider account is registered.") }}</p>
+{% endif %}
+{% endblock %}

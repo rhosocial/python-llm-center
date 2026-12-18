@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Docs") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Connecting an application") }}</h1>
+<p>{{ _("The center speaks REST (including SSE streaming) and MCP. Authenticate with a Keycloak bearer token that carries the scope of the operation you call.") }}</p>
+
+<section class="card">
+  <h2>{{ _("Base URL") }}</h2>
+  <pre><code>{{ base_url or _("Configured by the deployment.") }}</code></pre>
+</section>
+
+<section class="card">
+  <h2>{{ _("Endpoints") }}</h2>
+  <table class="data">
+    <thead>
+      <tr><th>{{ _("Endpoint") }}</th><th>{{ _("Scope") }}</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>GET /v1/models</code></td><td><code>llm.models:read</code></td></tr>
+      <tr><td><code>POST /v1/chat</code></td><td><code>llm.chat:invoke</code></td></tr>
+      <tr><td><code>POST /v1/chat/stream</code></td><td><code>llm.chat:invoke</code></td></tr>
+      <tr><td><code>POST /v1/embeddings</code></td><td><code>llm.embeddings:invoke</code></td></tr>
+      <tr><td><code>POST /mcp</code></td><td>{{ _("MCP tools: the same scopes") }}</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>{{ _("Example") }}</h2>
+<pre><code>curl -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}' \
+  {{ base_url or "https://llm.example" }}/v1/chat</code></pre>
+</section>
+{% endblock %}

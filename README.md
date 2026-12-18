@@ -23,7 +23,9 @@ adapter, service and REST/MCP action), the declared rerank contract with its
 documented refusal, and evaluation-score storage with its admin actions are included
 as well; rerank ships no wire adapter yet. Chat input accepts image parts (https URL or
 strict base64) when the model descriptor declares image input; file sources and
-audio/video/document parts are refused.
+audio/video/document parts are refused. An optional server-rendered Web surface (Jinja,
+behind `LLM_CENTER_WEB_ENABLED`) adds a developer portal and an administration console
+with OIDC login, CSRF-checked forms, step-up content reads and six-language catalogs.
 
 ## Layout
 
@@ -39,6 +41,8 @@ src/rhosocial/llm_center/
 │                       AsyncEmbeddingsService: selection, deadline, usage fallback, cost,
 │                       stream assembly, accounting ports; rerank services (no wire adapter)
 ├── app/                agentplane AsyncApplication, manifest, config, REST/SSE/MCP/CLI mounting
+├── web/                optional server-rendered Web surface (Jinja): signed session,
+│                       OIDC login, CSRF, i18n catalogs, developer portal and admin pages
 ├── storage/            PostgreSQL operational state: records, schema, migrations, repositories,
 │                       governed content retention (cipher, keyrings, redaction)
 └── cli/                standalone lightweight chat CLI and the llm-center-db CLI
@@ -56,7 +60,7 @@ py -3.14 -m venv .venv3.14
 $env:HTTP_PROXY='http://127.0.0.1:7897'; $env:HTTPS_PROXY=$env:HTTP_PROXY
 $env:NO_PROXY='127.0.0.1,localhost,::1'
 .\.venv3.14\Scripts\python.exe -m pip install -e "..\python-agentplane[mcp,pydantic,web]" -i https://mirrors.aliyun.com/pypi/simple/
-.\.venv3.14\Scripts\python.exe -m pip install -e ".[dev,server]" -i https://mirrors.aliyun.com/pypi/simple/
+.\.venv3.14\Scripts\python.exe -m pip install -e ".[dev,server,web]" -i https://mirrors.aliyun.com/pypi/simple/
 ```
 
 `python-agentplane`, `python-activerecord` and the PostgreSQL backend are installed from
@@ -194,6 +198,8 @@ bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer,
 | MCP admin | `llm_providers_upsert`, `llm_providers_list`, `llm_providers_get`, `llm_providers_known`, `llm_models_upsert`, `llm_prices_upsert`, `llm_usage_summary`, `llm_evals_record`, `llm_evals_summary` | same actions over MCP |
 | Manifest | `GET /.well-known/agent-app.json` | `app_id="llm"`, permissions, capabilities |
 | Probes | `/livez`, `/readyz` | mounted by the agentplane REST surface |
+| Web | `/`, `/models`, `/docs`, `/playground` | optional (`LLM_CENTER_WEB_ENABLED`); signed session cookie from OIDC login |
+| Web admin | `/admin`, `/admin/providers`, `/admin/content/{request_id}` | admin scopes; content read needs step-up and is audited |
 
 App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.embeddings:invoke`,
 `llm.models:read`, `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`,
@@ -207,6 +213,40 @@ principal when `LLM_CENTER_RATE_LIMIT` is set (in-memory, per process); FastAPI 
 disabled with `LLM_CENTER_DOCS_ENABLED=false`. The key-version, quota-policy
 and eval admin actions are REST-only; the older admin actions are also mounted on MCP
 and the agentplane CLI.
+
+### Web surface (optional)
+
+`LLM_CENTER_WEB_ENABLED=true` mounts a server-rendered developer portal and administration
+console on the same FastAPI application (`rhosocial.llm_center.web`, Jinja templates, no SPA).
+It reads the application's own services and repositories in-process; a page never calls the
+REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session key
+(`LLM_CENTER_WEB_SESSION_KEY`, a `SecretStr`; an empty key refuses to start the surface).
+
+- **Login**: `/login` starts the OIDC authorization-code flow with PKCE against Keycloak;
+  `/callback` exchanges the code and verifies the ID token locally against the issuer's
+  JWKS (PyJWT); `/logout` clears the session. No access token is kept or forwarded.
+- **Session**: one compact HMAC-SHA256-signed cookie carrying the principal key, scopes,
+  issue/authentication times, a CSRF token and the language. `HttpOnly`, `SameSite=Lax`,
+  `Secure` when the public base URL is https, bounded `Max-Age`.
+- **CSRF**: every POST must echo the session-bound token in the form field (or
+  `X-CSRF-Token`); a mismatch is a 403 page.
+- **Authorization**: page-level scope checks on the server. The developer portal shows only
+  the caller's own usage; `/admin/*` needs the administration scopes. Retained content
+  (`/admin/content/{request_id}`) additionally needs an `auth_time` younger than
+  `LLM_CENTER_WEB_STEP_UP_SECONDS` (default 300) and is read through the same audited
+  `content.read` action as REST.
+- **Playground**: `/playground/chat` posts one message through the async chat service with
+  the session principal (`llm.chat:invoke`); errors keep their normalized code. A streaming
+  variant is a later slice.
+- **i18n**: the six UN working languages, `en` as source. Chinese is only simplified
+  (`zh_CN`, every `zh` variant normalizes there), close languages map explicitly
+  (`pt`/`gl`/`ca` → `es`, `uk`/`be` → `ru`, `fa`/`ur` → `ar`) and everything else falls
+  back to `en`. Babel catalogs live under `web/locales/<code>/LC_MESSAGES/messages.po`;
+  Arabic pages render `dir="rtl"`.
+- **Docs**: when the Web surface is enabled, FastAPI's interactive docs move to
+  `/api/docs` (`/api/redoc`, `/api/openapi.json`) so the portal owns `/docs`.
+- **Security**: Jinja autoescaping for every page, a Content-Security-Policy header,
+  `Cache-Control: no-store`, no secrets or content in logs.
 
 ### Chat contract (P0)
 
@@ -440,8 +480,10 @@ and `LLM_CENTER_IMAGE_DETAIL` (whether a non-default image detail hint is forwar
 `LLM_CENTER_METRICS_PUBLIC` (the optional metrics route), `LLM_CENTER_RATE_LIMIT`
 (fixed-window per-principal rate, e.g. `60/minute`; empty disables),
 `LLM_CENTER_SSE_HEARTBEAT_SECONDS` (keep-alive comment interval; 0 disables),
-`LLM_CENTER_DOCS_ENABLED` (FastAPI docs/openapi), and the `LLM_CENTER_CONTENT_*`
-variables above.
+`LLM_CENTER_DOCS_ENABLED` (FastAPI docs/openapi), the `LLM_CENTER_WEB_*` variables
+(`WEB_ENABLED`, `WEB_SESSION_KEY`, `WEB_SESSION_MAX_AGE_SECONDS`, `WEB_STEP_UP_SECONDS`,
+`WEB_CLIENT_ID`, `WEB_CLIENT_SECRET`, `WEB_REDIRECT_URI`) for the optional Web surface, and
+the `LLM_CENTER_CONTENT_*` variables above.
 
 The database CLI reads `LLM_CENTER_DB_HOST`, `LLM_CENTER_DB_PORT`,
 `LLM_CENTER_DB_USERNAME`, `LLM_CENTER_DB_PASSWORD`, `LLM_CENTER_DB_NAME`,
@@ -481,8 +523,8 @@ $env:LLM_CENTER_TEST_POSTGRES_SSLMODE = 'verify-full'
 ## Roadmap
 
 - **Next**: background reclaim of quota reservations leaked by a hard disconnect, ledger
-  and content partitioning at production volume, a Web management surface if operators
-  need one.
+  and content partitioning at production volume, Web write actions (provider/model forms)
+  and a streaming playground on top of the first Web slice.
 - **P1**: affinity routing, bounded pre-first-output fallback, metrics (TTFT, fallback
   count), capability-gated sampling parameters and structured output are implemented;
   embeddings has an adapter and rerank a declared contract (no wire adapter yet).

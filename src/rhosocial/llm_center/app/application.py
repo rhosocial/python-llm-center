@@ -145,6 +145,9 @@ class LlmCenterApp:
         content: AsyncContentRepository | None = None,
         limiter: InMemoryRateLimiter | None = None,
         rate_limit: RateLimit | None = None,
+        catalog_repository: AsyncCatalogRepository | None = None,
+        usage_repository: AsyncUsageRepository | None = None,
+        web_identity: Any = None,
     ) -> None:
         self._config = config
         self._catalog = catalog
@@ -157,6 +160,9 @@ class LlmCenterApp:
         self._content = content
         self._limiter = limiter
         self._rate_limit = rate_limit
+        self._catalog_repository = catalog_repository
+        self._usage_repository = usage_repository
+        self._web_identity = web_identity
         self._manifest = LlmCenterManifest.build(config)
 
     @property
@@ -196,6 +202,14 @@ class LlmCenterApp:
         return self._content
 
     @property
+    def catalog_repository(self) -> AsyncCatalogRepository | None:
+        return self._catalog_repository
+
+    @property
+    def usage_repository(self) -> AsyncUsageRepository | None:
+        return self._usage_repository
+
+    @property
     def manifest(self) -> Any:
         return self._manifest
 
@@ -222,6 +236,7 @@ class LlmCenterApp:
         resolver: Any = None,
         storage: LlmStorageModule | None = None,
         metrics: MetricsPort | None = None,
+        web_identity: Any = None,
     ) -> LlmCenterApp:
         """Assemble the application. Sync callers supply their own async provider for tests.
 
@@ -229,6 +244,7 @@ class LlmCenterApp:
         persistence, exactly like the standalone CLI. ``metrics`` defaults to an
         in-memory registry when the metrics route is enabled and to a no-op
         port otherwise, so nothing is collected unless a deployment asks.
+        ``web_identity`` is the Web OIDC provider; tests inject a fake one.
         """
         settings = config or LlmCenterConfig.from_env()
         models = catalog or settings.catalog()
@@ -375,6 +391,9 @@ class LlmCenterApp:
             content=content,
             limiter=limiter,
             rate_limit=rate_limit,
+            catalog_repository=catalog_repository,
+            usage_repository=usage_repository,
+            web_identity=web_identity,
         )
 
     @classmethod
@@ -833,9 +852,16 @@ class LlmCenterApp:
         )
 
     def fastapi(self, *, probes: bool = True) -> FastAPI:
-        """The REST app: standard actions, probes, manifest, metrics and SSE."""
+        """The REST app: standard actions, probes, manifest, metrics, SSE and Web."""
+        docs = self.docs_urls()
         if self._config.docs_enabled:
-            app = FastAPI(title=self._config.name, version=__version__)
+            app = FastAPI(
+                title=self._config.name,
+                version=__version__,
+                docs_url=docs["docs"],
+                redoc_url=docs["redoc"],
+                openapi_url=docs["openapi"],
+            )
         else:
             app = FastAPI(
                 title=self._config.name,
@@ -864,7 +890,55 @@ class LlmCenterApp:
             methods=["POST"],
             name="llm_chat_stream",
         )
+        self.mount_web(app)
         return app
+
+    def docs_urls(self) -> dict[str, str]:
+        """Where FastAPI's own docs live; the Web portal owns ``/docs``.
+
+        Without the Web surface nothing moves. With it, interactive API docs
+        move under ``/api`` so the developer page can use ``/docs``.
+        """
+        if not self._config.web_enabled:
+            return {"docs": "/docs", "redoc": "/redoc", "openapi": "/openapi.json"}
+        return {
+            "docs": "/api/docs",
+            "redoc": "/api/redoc",
+            "openapi": "/api/openapi.json",
+        }
+
+    def mount_web(self, app: FastAPI) -> None:
+        """Mount the optional Web surface (developer portal + admin console).
+
+        Disabled by default. It shares the FastAPI app with REST but reads the
+        application's services and repositories in-process; a deployment
+        without the ``web`` extra simply leaves the flag off.
+        """
+        if not self._config.web_enabled:
+            return
+        from ..web.identity import KeycloakIdentityProvider
+        from ..web.routes import WebRoutes
+
+        identity: Any = None
+        redirect_uri = self._config.web_redirect_uri_value()
+        if self._web_identity is not None:
+            identity = self._web_identity
+        elif self._config.keycloak_issuer and redirect_uri:
+            identity = KeycloakIdentityProvider(
+                issuer=self._config.keycloak_issuer,
+                client_id=self._config.web_client_id,
+                client_secret=self._config.web_client_secret,
+                redirect_uri=redirect_uri,
+            )
+        routes = WebRoutes(
+            config=self._config,
+            identity=identity,
+            service=self._service,
+            content=self._content,
+            catalog=self._catalog_repository,
+            usage=self._usage_repository,
+        )
+        routes.mount(app)
 
     async def manifest_response(self) -> JSONResponse:
         return JSONResponse(self._manifest.to_mapping())
