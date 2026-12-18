@@ -45,6 +45,7 @@ PRINCIPALS = {
     "models": Principal("user-2", frozenset({"llm.models:read"})),
     "chat": Principal("user-3", frozenset({"llm.chat:invoke"})),
     "none": Principal("user-4", frozenset()),
+    "metrics": Principal("metrics-1", frozenset({"llm.metrics:read"})),
     "admin": Principal(
         "admin-1",
         frozenset(
@@ -127,6 +128,22 @@ def build_app(provider: FakeProvider | None = None) -> LlmCenterApp:
 
 def auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+def build_metrics_app(*, public: bool) -> LlmCenterApp:
+    config = LlmCenterConfig.from_env(
+        {
+            "LLM_CENTER_INPUT_PRICE_PER_MILLION": "1",
+            "LLM_CENTER_OUTPUT_PRICE_PER_MILLION": "2",
+            "LLM_CENTER_METRICS_ENABLED": "true",
+            "LLM_CENTER_METRICS_PUBLIC": "true" if public else "false",
+        }
+    )
+    return LlmCenterApp.build(
+        config=config,
+        provider=FakeProvider(deltas=DEFAULT_DELTAS),
+        resolver=AsyncInMemoryUserDirectory(PRINCIPALS),
+    )
 
 
 def parse_sse(text: str) -> list[tuple[str, dict[str, Any]]]:
@@ -327,6 +344,34 @@ def test_stream_endpoint_filtered_finish_is_terminal_error_event() -> None:
     assert len(provider.calls) == 1
 
 
+def test_metrics_route_is_absent_by_default() -> None:
+    client = TestClient(build_app().fastapi())
+    assert client.get("/metrics").status_code == 404
+
+
+def test_metrics_route_public_snapshot() -> None:
+    app = build_metrics_app(public=True)
+    client = TestClient(app.fastapi())
+    chat = client.post("/v1/chat", headers=auth("chat"), json=CHAT_BODY)
+    assert chat.status_code == 200
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain")
+    assert "llm_requests_total 1" in response.text
+    assert "llm_successes_total 1" in response.text
+    assert "llm_request_latency_seconds_count 1" in response.text
+
+
+def test_metrics_route_requires_scope_when_not_public() -> None:
+    client = TestClient(build_metrics_app(public=False).fastapi())
+    assert client.get("/metrics").status_code == 401
+    forbidden = client.get("/metrics", headers=auth("chat"))
+    assert forbidden.status_code == 403
+    assert forbidden.json()["error"]["code"] == "forbidden"
+    allowed = client.get("/metrics", headers=auth("metrics"))
+    assert allowed.status_code == 200
+
+
 def test_manifest_and_probes() -> None:
     app = build_app()
     client = TestClient(app.fastapi())
@@ -349,6 +394,7 @@ def test_manifest_and_probes() -> None:
         "llm.usage:read",
         "llm.content:read",
         "llm.content:admin",
+        "llm.metrics:read",
     }
     assert payload["identity"] == {
         "audience": "llm-center",

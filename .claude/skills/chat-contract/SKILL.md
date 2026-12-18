@@ -7,7 +7,8 @@ description: Chat contract, error codes, stream events and lightweight CLI refer
 `messages` (required, roles `system | user | assistant | tool`, text parts only),
 `tools` (max 128, unique names, `input_schema` with `type: "object"`), `tool_choice`
 (`auto | none | required | {name}`), `max_output_tokens` (1..1_000_000),
-`model` (optional catalog id), `needs` (`tool_calling`), `stream` (bool),
+`model` (optional hard catalog pin), `affinity` (soft catalog preference, tried first when
+capable), `needs` (`tool_calling`), `stream` (bool),
 `deadline_ms` (1..3_600_000, default 30_000), `idempotency_key`, `extensions` (must be
 empty in this slice — non-empty is rejected with `invalid_request`).
 
@@ -20,7 +21,24 @@ declarations are caller-supplied; the center never executes tools.
 (`stop | length | tool_calls | content_filter | cancelled | error`), `usage`
 (`input_tokens`, `output_tokens`, `cached_tokens`, `source: provider | estimated`), `cost`
 (`currency`, `amount` Decimal string, `price_version`), `binding` (`provider`, `model`,
-`upstream_model`, `revision`, `price_version`), `trace_id`.
+`upstream_model`, `revision`, `price_version`, `affinity` echo), `fallback` (attempted
+bindings that did not serve, at most two), `trace_id`.
+
+## Routing and fallback
+
+Before any output, a failed attempt may try the next eligible catalog candidate: one
+attempt plus at most two fallbacks. Retryable: `rate_limited`, `upstream_timeout`,
+`upstream_unavailable` while budget remains; `context_length_exceeded` only to a candidate
+whose context window fits the estimate. Never retried: `content_filtered`,
+`quota_exceeded`, `deadline_exceeded`, `not_entitled`, `invalid_request`, `cancelled`.
+After output there is no retry: the stream ends with a terminal `error` event.
+
+## Metrics
+
+`MetricsPort` (no-op default) counts requests, successes, errors by code and fallbacks, and
+observes TTFT and total latency. `GET /metrics` (Prometheus text) exists only when
+`LLM_CENTER_METRICS_ENABLED=true`; it requires `llm.metrics:read` unless
+`LLM_CENTER_METRICS_PUBLIC=true`.
 
 ## Stream events (SSE `event:` name = JSON `type`)
 

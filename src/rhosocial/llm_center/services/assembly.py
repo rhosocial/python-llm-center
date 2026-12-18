@@ -13,6 +13,7 @@ from ..contracts.models import (
     ChatRequest,
     ChatResponse,
     FinishReason,
+    ModelBinding,
     ModelSelection,
     ResponseCompletedEvent,
     ResponseStartedEvent,
@@ -51,10 +52,12 @@ class StreamAssembler:
         request: ChatRequest,
         selection: ModelSelection,
         trace_id: str = "",
+        fallback: tuple[ModelBinding, ...] = (),
     ) -> None:
         self._request = request
         self._selection = selection
         self._trace_id = trace_id
+        self._fallback = fallback
         self._started = False
         self._finished = False
         self._text_chunks: list[str] = []
@@ -178,6 +181,7 @@ class StreamAssembler:
             usage=usage,
             cost=cost,
             binding=self._selection.binding,
+            fallback=self._fallback,
             trace_id=self._trace_id,
         )
         self._response = response

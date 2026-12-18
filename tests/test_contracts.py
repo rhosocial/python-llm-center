@@ -282,6 +282,50 @@ def test_catalog_selection_and_capability_guards() -> None:
     assert catalog.select(big).descriptor.id == "smart"
 
 
+def test_affinity_prefers_without_overriding_capabilities() -> None:
+    catalog = ModelCatalog(
+        (
+            make_descriptor("cheap", tool_calling=False, max_output_tokens=1024),
+            make_descriptor("smart", tool_calling=True, max_output_tokens=4096),
+            make_descriptor("other", tool_calling=True, max_output_tokens=4096),
+        )
+    )
+    preferred = ChatRequest.from_protocol_data(user_request(affinity="other"))
+    selection = catalog.select(preferred)
+    assert selection.descriptor.id == "other"
+    assert selection.binding.model == "other"
+    assert selection.binding.affinity == "other"
+    assert [descriptor.id for descriptor in catalog.candidates(preferred)] == [
+        "other",
+        "cheap",
+        "smart",
+    ]
+
+    # An unknown affinity is not fatal: normal selection runs, the echo stays.
+    unknown = ChatRequest.from_protocol_data(user_request(affinity="missing"))
+    miss = catalog.select(unknown)
+    assert miss.descriptor.id == "cheap"
+    assert miss.binding.affinity == "missing"
+
+    # An affinity that cannot satisfy the request falls back to capability order.
+    tools = [{"name": "lookup", "input_schema": {"type": "object"}}]
+    incapable = ChatRequest.from_protocol_data(user_request(affinity="cheap", tools=tools))
+    assert catalog.select(incapable).descriptor.id == "smart"
+    assert catalog.select(incapable).binding.affinity == "cheap"
+
+    # A hard pin wins over affinity and stays exclusive.
+    pinned = ChatRequest.from_protocol_data(user_request(model="smart", affinity="other"))
+    assert catalog.select(pinned).descriptor.id == "smart"
+    assert [descriptor.id for descriptor in catalog.candidates(pinned)] == ["smart"]
+
+
+def test_affinity_defaults_and_validation() -> None:
+    request = ChatRequest.from_protocol_data(user_request())
+    assert request.affinity is None
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(user_request(affinity=""))
+
+
 def test_cost_uses_decimal_and_cached_price() -> None:
     descriptor = make_descriptor(input_price="1", output_price="2")
     usage = Usage(input_tokens=3, output_tokens=2, source="provider")

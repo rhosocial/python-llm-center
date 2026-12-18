@@ -136,12 +136,20 @@ ResponseFormat: TypeAlias = Literal["text", "json_object"] | JsonSchemaFormat
 
 
 class ChatRequest(ContractInput):
-    """The provider-neutral P0 chat request."""
+    """The provider-neutral P0 chat request.
+
+    ``model`` is a hard pin. ``affinity`` is a soft preference for a catalog
+    model id: selection tries it first when it satisfies the request, and
+    otherwise falls back to normal capability selection. An unknown affinity
+    id is not an error; the binding echoes the requested affinity so a miss
+    stays visible.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     needs: tuple[Need, ...] = ()
     model: str | None = Field(default=None, min_length=1, max_length=200)
+    affinity: str | None = Field(default=None, min_length=1, max_length=200)
     messages: tuple[Message, ...] = Field(min_length=1)
     tools: tuple[ToolDefinition, ...] = ()
     tool_choice: ToolChoice = "auto"
@@ -239,7 +247,13 @@ class ModelDescriptor(BaseModel):
 
 
 class ModelBinding(BaseModel):
-    """What actually served a response, echoed to the caller."""
+    """What actually served a response, echoed to the caller.
+
+    ``affinity`` echoes the soft preference the caller sent (``None`` when
+    absent). When it differs from ``model`` the preference was not honored --
+    because the id is unknown or the model could not satisfy the request --
+    and the response still shows what was asked for.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -248,6 +262,7 @@ class ModelBinding(BaseModel):
     upstream_model: str
     revision: str
     price_version: str
+    affinity: str | None = None
 
 
 class ModelSelection(BaseModel):
@@ -296,7 +311,13 @@ class AssistantMessage(BaseModel):
 
 
 class ChatResponse(BaseModel):
-    """A completed non-streaming chat call."""
+    """A completed non-streaming chat call.
+
+    ``fallback`` lists the bindings that were attempted before the serving
+    one and did not serve (at most two, see the pre-output fallback policy);
+    the serving binding is ``binding``. It is empty when the first attempt
+    succeeded.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -305,6 +326,7 @@ class ChatResponse(BaseModel):
     usage: Usage
     cost: Cost
     binding: ModelBinding
+    fallback: tuple[ModelBinding, ...] = ()
     trace_id: str = ""
 
 
