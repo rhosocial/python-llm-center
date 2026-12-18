@@ -45,6 +45,16 @@ from ..contracts.admin import (
     ProviderAccountListInput,
     ProviderAccountListResponse,
     ProviderAccountView,
+    ProviderKeyAddInput,
+    ProviderKeyListInput,
+    ProviderKeyStatusInput,
+    ProviderKeyVersionList,
+    ProviderKeyVersionView,
+    QuotaPolicyDisableInput,
+    QuotaPolicyList,
+    QuotaPolicyQuery,
+    QuotaPolicyUpsertInput,
+    QuotaPolicyView,
     UsageQuery,
     UsageSummary,
 )
@@ -67,25 +77,34 @@ from ..services.async_ import AsyncChatService
 from ..services.metrics import InMemoryMetrics, MetricsPort, NullMetrics
 from ..storage.content import AsyncContentRepository, ContentCipher, EnvContentKeyProvider
 from ..storage.module import LlmStorageModule
+from ..storage.quota import AsyncQuotaPolicyRepository, QuotaPolicyResolver
 from ..storage.repositories import (
     AsyncCatalogRepository,
     AsyncIdempotencyRepository,
+    AsyncProviderKeyRepository,
     AsyncQuotaRepository,
     AsyncUsageRepository,
 )
 from .actions import (
+    ActivateProviderKeyAction,
+    AddProviderKeyAction,
     ChatCompleteAction,
     DeleteProviderAccountAction,
     DisableProviderAccountAction,
+    DisableQuotaPolicyAction,
     GetProviderAccountAction,
     ListKnownProvidersAction,
     ListModelsAction,
     ListModelsInput,
     ListProviderAccountsAction,
+    ListProviderKeysAction,
+    ListQuotaPoliciesAction,
     ReadContentAction,
+    RetireProviderKeyAction,
     UpsertModelAction,
     UpsertPriceAction,
     UpsertProviderAccountAction,
+    UpsertQuotaPolicyAction,
     UsageSummaryAction,
 )
 from .config import LlmCenterConfig
@@ -208,12 +227,18 @@ class LlmCenterApp:
                 content_policy,
             )
         accounting: AsyncRequestAccounting | None = None
+        quota_policies: AsyncQuotaPolicyRepository | None = None
         if storage is not None:
+            quota_policies = AsyncQuotaPolicyRepository(storage)
             accounting = AsyncRequestAccounting(
                 AsyncUsageRepository(storage),
                 AsyncIdempotencyRepository(storage),
                 quota=AsyncQuotaRepository(storage),
                 policy=settings.quota_policy(),
+                policy_resolver=QuotaPolicyResolver(
+                    quota_policies,
+                    settings.quota_policy(),
+                ),
                 content=content,
             )
         service = AsyncChatService(models, chat_provider, accounting, metrics_port)
@@ -222,6 +247,7 @@ class LlmCenterApp:
         chat_complete = ChatCompleteAction(service)
         catalog_repository = AsyncCatalogRepository(storage) if storage is not None else None
         usage_repository = AsyncUsageRepository(storage) if storage is not None else None
+        key_repository = AsyncProviderKeyRepository(storage) if storage is not None else None
         upsert_provider = UpsertProviderAccountAction(catalog=catalog_repository)
         list_providers = ListProviderAccountsAction(catalog=catalog_repository)
         get_provider = GetProviderAccountAction(catalog=catalog_repository)
@@ -231,6 +257,13 @@ class LlmCenterApp:
         upsert_model = UpsertModelAction(catalog=catalog_repository)
         upsert_price = UpsertPriceAction(catalog=catalog_repository)
         usage_summary = UsageSummaryAction(usage=usage_repository)
+        list_keys = ListProviderKeysAction(keys=key_repository)
+        add_key = AddProviderKeyAction(keys=key_repository)
+        activate_key = ActivateProviderKeyAction(keys=key_repository)
+        retire_key = RetireProviderKeyAction(keys=key_repository)
+        list_policies = ListQuotaPoliciesAction(policies=quota_policies)
+        upsert_policy = UpsertQuotaPolicyAction(policies=quota_policies)
+        disable_policy = DisableQuotaPolicyAction(policies=quota_policies)
         read_content = ReadContentAction(content)
         application = AsyncApplication(
             title=settings.name,
@@ -245,9 +278,20 @@ class LlmCenterApp:
                 AsyncMountedAction(spec=cls.provider_known_spec(known_providers), surface="api"),
                 AsyncMountedAction(spec=cls.provider_disable_spec(disable_provider), surface="api"),
                 AsyncMountedAction(spec=cls.provider_delete_spec(delete_provider), surface="api"),
+                AsyncMountedAction(spec=cls.provider_key_list_spec(list_keys), surface="api"),
+                AsyncMountedAction(spec=cls.provider_key_add_spec(add_key), surface="api"),
+                AsyncMountedAction(
+                    spec=cls.provider_key_activate_spec(activate_key), surface="api"
+                ),
+                AsyncMountedAction(spec=cls.provider_key_retire_spec(retire_key), surface="api"),
                 AsyncMountedAction(spec=cls.model_spec(upsert_model), surface="api"),
                 AsyncMountedAction(spec=cls.price_spec(upsert_price), surface="api"),
                 AsyncMountedAction(spec=cls.usage_spec(usage_summary), surface="api"),
+                AsyncMountedAction(spec=cls.quota_policy_list_spec(list_policies), surface="api"),
+                AsyncMountedAction(spec=cls.quota_policy_upsert_spec(upsert_policy), surface="api"),
+                AsyncMountedAction(
+                    spec=cls.quota_policy_disable_spec(disable_policy), surface="api"
+                ),
                 AsyncMountedAction(spec=cls.content_spec(read_content), surface="api"),
             ),
             surfaces={
@@ -405,6 +449,75 @@ class LlmCenterApp:
         )
 
     @classmethod
+    def provider_key_list_spec(cls, action: ListProviderKeysAction) -> ActionSpec:
+        return ActionSpec(
+            id="providers.keys.list",
+            action=action,
+            track="async",
+            summary="List an account's key versions (fingerprint, label, status)",
+            input=ProviderKeyListInput,
+            output=ProviderKeyVersionList,
+            scopes=frozenset({Scopes.PROVIDERS_ADMIN}),
+            effect="read",
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(path="/v1/admin/provider-accounts/{account_id}/keys", method="GET"),
+        )
+
+    @classmethod
+    def provider_key_add_spec(cls, action: AddProviderKeyAction) -> ActionSpec:
+        return ActionSpec(
+            id="providers.keys.add",
+            action=action,
+            track="async",
+            summary="Add a key version; activating it rotates the account",
+            input=ProviderKeyAddInput,
+            output=ProviderKeyVersionView,
+            scopes=frozenset({Scopes.PROVIDERS_ADMIN}),
+            effect="write",
+            idempotent=False,
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(path="/v1/admin/provider-accounts/{account_id}/keys", method="POST"),
+        )
+
+    @classmethod
+    def provider_key_activate_spec(cls, action: ActivateProviderKeyAction) -> ActionSpec:
+        return ActionSpec(
+            id="providers.keys.activate",
+            action=action,
+            track="async",
+            summary="Make one key version active and retire the previous one",
+            input=ProviderKeyStatusInput,
+            output=ProviderKeyVersionView,
+            scopes=frozenset({Scopes.PROVIDERS_ADMIN}),
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(
+                path="/v1/admin/provider-accounts/{account_id}/keys/{key_version}/activate",
+                method="POST",
+            ),
+        )
+
+    @classmethod
+    def provider_key_retire_spec(cls, action: RetireProviderKeyAction) -> ActionSpec:
+        return ActionSpec(
+            id="providers.keys.retire",
+            action=action,
+            track="async",
+            summary="Take one key version out of service",
+            input=ProviderKeyStatusInput,
+            output=ProviderKeyVersionView,
+            scopes=frozenset({Scopes.PROVIDERS_ADMIN}),
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(
+                path="/v1/admin/provider-accounts/{account_id}/keys/{key_version}/retire",
+                method="POST",
+            ),
+        )
+
+    @classmethod
     def model_spec(cls, action: UpsertModelAction) -> ActionSpec:
         return ActionSpec(
             id="models.upsert",
@@ -470,6 +583,53 @@ class LlmCenterApp:
                 description="Aggregate requests, tokens and cost for a principal or time window.",
                 read_only_hint=True,
             ),
+        )
+
+    @classmethod
+    def quota_policy_list_spec(cls, action: ListQuotaPoliciesAction) -> ActionSpec:
+        return ActionSpec(
+            id="quota.policies.list",
+            action=action,
+            track="async",
+            summary="List stored quota policies",
+            input=QuotaPolicyQuery,
+            output=QuotaPolicyList,
+            scopes=frozenset({Scopes.USAGE_READ}),
+            effect="read",
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(path="/v1/admin/quota-policies", method="GET"),
+        )
+
+    @classmethod
+    def quota_policy_upsert_spec(cls, action: UpsertQuotaPolicyAction) -> ActionSpec:
+        return ActionSpec(
+            id="quota.policies.upsert",
+            action=action,
+            track="async",
+            summary="Create or update the policy of one scope tuple",
+            input=QuotaPolicyUpsertInput,
+            output=QuotaPolicyView,
+            scopes=frozenset({Scopes.QUOTA_ADMIN}),
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(path="/v1/admin/quota-policies", method="POST"),
+        )
+
+    @classmethod
+    def quota_policy_disable_spec(cls, action: DisableQuotaPolicyAction) -> ActionSpec:
+        return ActionSpec(
+            id="quota.policies.disable",
+            action=action,
+            track="async",
+            summary="Deactivate the policy of one scope tuple",
+            input=QuotaPolicyDisableInput,
+            output=QuotaPolicyView,
+            scopes=frozenset({Scopes.QUOTA_ADMIN}),
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(path="/v1/admin/quota-policies/disable", method="POST"),
         )
 
     @classmethod

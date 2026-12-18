@@ -15,6 +15,7 @@ class Scopes:
     PROVIDERS_ADMIN = "llm.providers:admin"
     MODELS_ADMIN = "llm.models:admin"
     USAGE_READ = "llm.usage:read"
+    QUOTA_ADMIN = "llm.quota:admin"
     CONTENT_READ = "llm.content:read"
     CONTENT_ADMIN = "llm.content:admin"
     METRICS_READ = "llm.metrics:read"
@@ -26,6 +27,7 @@ class Scopes:
         PROVIDERS_ADMIN,
         MODELS_ADMIN,
         USAGE_READ,
+        QUOTA_ADMIN,
         CONTENT_READ,
         CONTENT_ADMIN,
         METRICS_READ,

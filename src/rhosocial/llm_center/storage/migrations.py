@@ -81,6 +81,12 @@ class LlmMigrator:
                 ),
             ),
         ),
+        Migration(
+            version=4,
+            name="provider key versions and quota policies",
+            tables=LlmSchema.POLICY_MODELS,
+            indexes=LlmSchema.POLICY_INDEXES,
+        ),
     )
 
     def __init__(self, backend: Any, *, schema: str | None = LlmSchema.SCHEMA) -> None:

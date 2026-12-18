@@ -54,6 +54,7 @@ PRINCIPALS = {
                 "llm.providers:admin",
                 "llm.models:admin",
                 "llm.usage:read",
+                "llm.quota:admin",
                 "llm.content:read",
                 "llm.content:admin",
             }
@@ -394,6 +395,7 @@ def test_manifest_and_probes() -> None:
         "llm.providers:admin",
         "llm.models:admin",
         "llm.usage:read",
+        "llm.quota:admin",
         "llm.content:read",
         "llm.content:admin",
         "llm.metrics:read",
@@ -531,6 +533,20 @@ def test_admin_routes_require_scope_and_storage() -> None:
     known = client.get("/v1/admin/providers", headers=auth("admin"))
     assert known.status_code == 200
     assert known.json()["providers"][-1]["id"] == "custom"
+
+    keys_forbidden = client.get("/v1/admin/provider-accounts/1/keys", headers=auth("models"))
+    assert keys_forbidden.status_code == 403
+    keys_unavailable = client.get("/v1/admin/provider-accounts/1/keys", headers=auth("admin"))
+    assert keys_unavailable.status_code == 503
+
+    quota_forbidden = client.post(
+        "/v1/admin/quota-policies",
+        headers=auth("models"),
+        json={"issuer": "https://id.example", "limit_tokens": 10},
+    )
+    assert quota_forbidden.status_code == 403
+    quota_unavailable = client.get("/v1/admin/quota-policies", headers=auth("admin"))
+    assert quota_unavailable.status_code == 503
 
     account = client.post(
         "/v1/admin/provider-accounts",

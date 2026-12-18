@@ -7,8 +7,8 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   `1.0.0.dev1`, `requires-python >= 3.10`, developed on Python 3.14.
 - App identity: `app_id="llm"`, permissions `llm.chat:invoke`, `llm.models:read`,
   `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`,
-  `llm.content:read`, `llm.content:admin`, `llm.metrics:read`; Keycloak client/audience
-  default `llm-center`.
+  `llm.quota:admin`, `llm.content:read`, `llm.content:admin`, `llm.metrics:read`;
+  Keycloak client/audience default `llm-center`.
 - CLI entry points: `python -m rhosocial.llm_center` and console script
   `llm-center-demo` (both map to `cli/__main__.py:main`).
 - Knowledge base: `.claude/rules/`, `.claude/commands/`, `.claude/skills/`,
@@ -142,15 +142,22 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - Idempotency is one key per principal: duplicates are `conflict` (409), payload reuse is
   `invalid_request` (422), expired claims are recycled. The stored request id is the replay
   marker because responses are not stored.
-- Quota: fixed UTC window per principal; reserve before the provider call, settle real
-  usage after, release untouched on failure. Over-limit is `quota_exceeded` (429 +
-  `Retry-After`); an impossible reservation is `service_unavailable` (503, fail-closed).
+- Quota: fixed UTC window per principal; the effective policy is resolved per request
+  (exact `(issuer, subject, client_id)` > subject > client > issuer-wide > configured
+  default), then reserve before the provider call, settle real usage after, release
+  untouched on failure. Over-limit is `quota_exceeded` (429 + `Retry-After`); an
+  impossible reservation is `service_unavailable` (503, fail-closed).
+- Key versions: `llm_provider_key_versions` holds references/fingerprints/labels
+  only, at most one `active` per account (enforced by the repository, which retires
+  the previous version in the same transaction). The account row mirrors the active
+  version.
 - Administration is an ActionSpec surface (`providers.upsert`, `providers.list`,
   `providers.get`, `providers.known`, `providers.disable`, `providers.delete`,
-  `models.upsert`, `prices.upsert`, `usage.summary`, `content.read`) guarded by
+  `providers.keys.list/add/activate/retire`, `models.upsert`, `prices.upsert`,
+  `usage.summary`, `quota.policies.list/upsert/disable`, `content.read`) guarded by
   `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`,
-  `llm.content:read` (plus `llm.content:admin` for cross-principal reads). Without
-  storage the actions answer 503; never let them pass.
+  `llm.quota:admin`, `llm.content:read` (plus `llm.content:admin` for cross-principal
+  reads). Without storage the actions answer 503; never let them pass.
 - Schema changes go through `LlmMigrator` and `llm-center-db migrate`; never ad-hoc DDL in a
   request path. `provision()` is only for tests/bootstrap.
 - Content retention is governed and off by default (`LLM_CENTER_CONTENT_RETENTION=off`;

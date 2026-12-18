@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .principal import PrincipalKey
 
@@ -15,6 +15,55 @@ WindowKind = Literal["minute", "hour", "day"]
 
 #: Seconds per supported window kind.
 WINDOW_SECONDS: dict[str, int] = {"minute": 60, "hour": 3600, "day": 86400}
+
+#: Resolution ranks of one stored scope against a principal. Higher wins.
+SCOPE_RANK_ISSUER = 1
+SCOPE_RANK_CLIENT = 2
+SCOPE_RANK_SUBJECT = 3
+SCOPE_RANK_EXACT = 4
+SCOPE_RANK_NONE = 0
+
+
+class QuotaPolicyScope(BaseModel):
+    """The principal dimensions one stored quota policy applies to.
+
+    ``None`` is the wildcard. Precedence when resolving a principal is fixed
+    and documented: exact ``(issuer, subject, client_id)`` > subject
+    ``(issuer, subject, *)`` > client ``(issuer, *, client_id)`` > issuer-wide
+    ``(issuer, *, *)`` > the global default from configuration. A subject
+    match deliberately outranks a client match: the person is the principal,
+    the client is audit metadata.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    issuer: str = Field(min_length=1, max_length=200)
+    subject: str | None = Field(default=None, max_length=200)
+    client_id: str | None = Field(default=None, max_length=200)
+
+    @field_validator("subject", "client_id")
+    @classmethod
+    def empty_is_wildcard(cls, value: str | None) -> str | None:
+        """An empty string means "no constraint", exactly like ``None``."""
+        return value or None
+
+    def specificity(self, principal: PrincipalKey) -> int:
+        """How specifically this scope names *principal* (0 means no match)."""
+        if self.issuer != principal.issuer:
+            return SCOPE_RANK_NONE
+        if self.subject is not None and self.subject != principal.subject:
+            return SCOPE_RANK_NONE
+        if self.client_id is not None and self.client_id != principal.client_id:
+            return SCOPE_RANK_NONE
+        named_subject = self.subject is not None
+        named_client = self.client_id is not None
+        if named_subject and named_client:
+            return SCOPE_RANK_EXACT
+        if named_subject:
+            return SCOPE_RANK_SUBJECT
+        if named_client:
+            return SCOPE_RANK_CLIENT
+        return SCOPE_RANK_ISSUER
 
 
 class QuotaPolicy(BaseModel):

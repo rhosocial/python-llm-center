@@ -1,6 +1,7 @@
 # src/rhosocial/llm_center/storage/records.py
 
-"""Persistent operational state: accounts, catalog, requests, usage, idempotency.
+"""Persistent operational state: accounts, key versions, catalog, requests,
+usage, idempotency and quota policies.
 
 Only the async twins are declared. The storage seam is async-only because it is
 consumed exclusively by the async agentplane dispatch and the async PostgreSQL
@@ -81,6 +82,37 @@ class AsyncProviderAccountRecord(UtcTimestampMixin, DefaultTimestampMixin, Async
     key_version: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
     region: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
     is_active: bool = True
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncProviderKeyVersionRecord(UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord):
+    """One version of a provider account's key: reference and fingerprint only.
+
+    The secret material lives in the deployment's KMS/secret store; this row
+    keeps where to find it (``key_reference``), a fingerprint for rotation
+    checks and the version label. At most one row per account is ``active``;
+    :class:`~rhosocial.llm_center.storage.repositories.AsyncProviderKeyRepository`
+    enforces that invariant because a plain unique index cannot express it.
+    """
+
+    __table_name__ = "llm_provider_key_versions"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    account_id: int = 0
+    key_reference: Annotated[str, UseSqlType(VarCharType(length=500))] = ""
+    key_fingerprint: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    key_version: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    status: Annotated[str, UseSqlType(VarCharType(length=16))] = "active"
+    weight: int = 100
 
     @classmethod
     def table_name(cls) -> str:
@@ -244,6 +276,37 @@ class AsyncQuotaWindowRecord(
     limit_tokens: int = 0
     reserved_tokens: int = 0
     used_tokens: int = 0
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncQuotaPolicyRecord(UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord):
+    """One stored quota policy for a scope tuple; ``None`` columns are wildcards.
+
+    The tuple ``(issuer, subject, client_id)`` is the policy's identity:
+    :class:`~rhosocial.llm_center.storage.quota.AsyncQuotaPolicyRepository`
+    enforces one row per tuple (SQL unique indexes treat NULLs as distinct, so
+    the wildcard rows are guarded by the repository as well).
+    """
+
+    __table_name__ = "llm_quota_policies"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    subject: Annotated[str | None, UseSqlType(VarCharType(length=200))] = None
+    client_id: Annotated[str | None, UseSqlType(VarCharType(length=200))] = None
+    window_kind: Annotated[str, UseSqlType(VarCharType(length=16))] = "minute"
+    limit_tokens: int = 0
+    priority: int = 0
+    is_active: bool = True
 
     @classmethod
     def table_name(cls) -> str:

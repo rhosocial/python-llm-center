@@ -15,7 +15,7 @@ from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
 
-from ...contracts.errors import ContentFiltered, UpstreamUnavailable
+from ...contracts.errors import ContentFiltered, InvalidRequest, UpstreamUnavailable
 from ...contracts.inputs import ContractInput
 from ...contracts.models import (
     AssistantMessage,
