@@ -16,6 +16,8 @@ from ..contracts.models import (
     ModelCapabilities,
     ModelDescriptor,
     ModelPrice,
+    SamplingParameter,
+    StructuredOutputKind,
 )
 from ..contracts.quota import QuotaPolicy, WindowKind
 from ..providers.openai.settings import OpenAICompatibleSettings
@@ -42,6 +44,10 @@ class LlmCenterConfig(BaseModel):
     context_window: int = Field(default=128_000, ge=1)
     model_max_output_tokens: int = Field(default=16_384, ge=1)
     tool_calling: bool = True
+    #: Sampling parameters the model accepts; anything else is refused.
+    sampling: tuple[SamplingParameter, ...] = ()
+    #: Structured-output shapes the model accepts.
+    structured_output: tuple[StructuredOutputKind, ...] = ()
     price_version: str = Field(default="v1", min_length=1, max_length=64)
     currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
     input_per_million: Decimal = Field(default=Decimal("0"), ge=0)
@@ -83,6 +89,11 @@ class LlmCenterConfig(BaseModel):
             raise ValueError("public_base_url must start with http:// or https://")
         return normalized
 
+    @staticmethod
+    def csv(value: str) -> tuple[str, ...]:
+        """Split a comma-separated declaration, dropping blanks."""
+        return tuple(item.strip() for item in value.split(",") if item.strip())
+
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> LlmCenterConfig:
         """Read ``LLM_CENTER_*`` variables; defaults keep a local demo runnable."""
@@ -99,6 +110,8 @@ class LlmCenterConfig(BaseModel):
             "context_window": source.get("LLM_CENTER_CONTEXT_WINDOW", "128000"),
             "model_max_output_tokens": source.get("LLM_CENTER_MODEL_MAX_OUTPUT_TOKENS", "16384"),
             "tool_calling": source.get("LLM_CENTER_TOOL_CALLING", "true"),
+            "sampling": cls.csv(source.get("LLM_CENTER_SAMPLING", "")),
+            "structured_output": cls.csv(source.get("LLM_CENTER_STRUCTURED_OUTPUT", "")),
             "price_version": source.get("LLM_CENTER_PRICE_VERSION", "v1"),
             "currency": source.get("LLM_CENTER_CURRENCY", "USD"),
             "input_per_million": source.get("LLM_CENTER_INPUT_PRICE_PER_MILLION", "0"),
@@ -145,6 +158,8 @@ class LlmCenterConfig(BaseModel):
                 context_window=self.context_window,
                 max_output_tokens=self.model_max_output_tokens,
                 modalities=("text",),
+                sampling=self.sampling,
+                structured_output=self.structured_output,
             ),
             price=ModelPrice(
                 version=self.price_version,

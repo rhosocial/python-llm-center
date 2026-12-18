@@ -28,6 +28,8 @@ from ...contracts.models import (
     AssistantMessage,
     ChatRequest,
     FinishReason,
+    JsonSchemaFormat,
+    ResponseFormat,
     TextPart,
     ToolCall,
     ToolDefinition,
@@ -71,9 +73,44 @@ class OpenAICodec:
             payload["tools"] = [cls.build_tool(tool) for tool in request.tools]
         if request.tools or request.tool_choice != "auto":
             payload["tool_choice"] = cls.build_tool_choice(request)
+        cls.apply_sampling(payload, request)
+        if request.response_format != "text":
+            payload["response_format"] = cls.build_response_format(request.response_format)
         if stream and stream_usage:
             payload["stream_options"] = {"include_usage": True}
         return payload
+
+    @classmethod
+    def apply_sampling(cls, payload: dict[str, Any], request: ChatRequest) -> None:
+        """Copy sampling parameters; an unset value means the provider default."""
+        if request.temperature is not None:
+            payload["temperature"] = request.temperature
+        if request.top_p is not None:
+            payload["top_p"] = request.top_p
+        if request.seed is not None:
+            payload["seed"] = request.seed
+        if request.stop:
+            payload["stop"] = list(request.stop)
+
+    @classmethod
+    def build_response_format(cls, response_format: ResponseFormat) -> dict[str, Any]:
+        """Translate the requested structured-output shape."""
+        if response_format == "json_object":
+            return {"type": "json_object"}
+        if isinstance(response_format, JsonSchemaFormat):
+            return {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": response_format.name,
+                    "schema": response_format.json_schema,
+                    "strict": response_format.strict,
+                    "description": response_format.description,
+                },
+            }
+        raise InvalidRequest(
+            "response_format is not a provider payload",
+            details={"response_format": str(response_format)},
+        )
 
     @classmethod
     def build_messages(cls, request: ChatRequest) -> list[dict[str, Any]]:

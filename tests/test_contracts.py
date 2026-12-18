@@ -26,6 +26,7 @@ from rhosocial.llm_center.contracts import (
     DeadlineExceeded,
     ErrorBody,
     InvalidRequest,
+    JsonSchemaFormat,
     ModelCapabilities,
     ModelCatalog,
     ModelDescriptor,
@@ -51,6 +52,8 @@ def make_descriptor(
     max_output_tokens: int = 4096,
     input_price: str = "1",
     output_price: str = "2",
+    sampling: tuple[str, ...] = (),
+    structured_output: tuple[str, ...] = (),
 ) -> ModelDescriptor:
     return ModelDescriptor(
         id=model_id,
@@ -61,6 +64,8 @@ def make_descriptor(
             tool_calling=tool_calling,
             context_window=8192,
             max_output_tokens=max_output_tokens,
+            sampling=sampling,  # type: ignore[arg-type]
+            structured_output=structured_output,  # type: ignore[arg-type]
         ),
         price=ModelPrice(
             version="v1",
@@ -349,3 +354,101 @@ def test_principal_key_from_identity() -> None:
     service_key = PrincipalKey.from_identity(service)
     assert service_key.principal_type == "service"
     assert service_key.subject == "billing-client"
+
+
+def test_sampling_parameter_validation() -> None:
+    request = ChatRequest.from_protocol_data(
+        user_request(temperature=0.5, top_p=0.9, seed=7, stop=["END"])
+    )
+    assert request.temperature == 0.5
+    assert request.top_p == 0.9
+    assert request.seed == 7
+    assert request.stop == ("END",)
+
+    for invalid in (
+        {"temperature": 2.5},
+        {"temperature": -0.1},
+        {"top_p": 0.0},
+        {"top_p": 1.1},
+        {"seed": -1},
+        {"stop": ["a", "b", "c", "d", "e"]},
+        {"stop": ["same", "same"]},
+        {"stop": [""]},
+    ):
+        with pytest.raises(InvalidRequest):
+            ChatRequest.from_protocol_data(user_request(**invalid))
+
+
+def test_response_format_shapes() -> None:
+    plain = ChatRequest.from_protocol_data(user_request())
+    assert plain.response_format == "text"
+
+    json_object = ChatRequest.from_protocol_data(user_request(response_format="json_object"))
+    assert json_object.response_format == "json_object"
+
+    structured = ChatRequest.from_protocol_data(
+        user_request(
+            response_format={
+                "type": "json_schema",
+                "name": "answer",
+                "json_schema": {"type": "object", "properties": {"a": {"type": "string"}}},
+                "strict": False,
+            }
+        )
+    )
+    assert isinstance(structured.response_format, JsonSchemaFormat)
+    assert structured.response_format.name == "answer"
+    assert structured.response_format.strict is False
+
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(
+            user_request(response_format={"type": "json_schema", "name": "bad name!"})
+        )
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(user_request(response_format="xml"))
+
+
+def test_catalog_gates_sampling_and_structured_output() -> None:
+    catalog = ModelCatalog(
+        (
+            make_descriptor("plain"),
+            make_descriptor(
+                "rich",
+                sampling=("temperature", "stop"),
+                structured_output=("json_object",),
+            ),
+        )
+    )
+    sampled = ChatRequest.from_protocol_data(user_request(temperature=0.2))
+    assert catalog.select(sampled).descriptor.id == "rich"
+
+    unsupported = ChatRequest.from_protocol_data(user_request(top_p=0.5))
+    with pytest.raises(InvalidRequest) as caught:
+        catalog.select(unsupported)
+    assert caught.value.details["sampling"] == ["top_p"]
+
+    pinned = ChatRequest.from_protocol_data(user_request(model="plain", seed=1))
+    with pytest.raises(InvalidRequest) as pinned_error:
+        catalog.select(pinned)
+    assert pinned_error.value.details["capability"] == "sampling"
+
+    json_object = ChatRequest.from_protocol_data(user_request(response_format="json_object"))
+    assert catalog.select(json_object).descriptor.id == "rich"
+
+    json_schema = ChatRequest.from_protocol_data(
+        user_request(
+            response_format={
+                "type": "json_schema",
+                "name": "answer",
+                "json_schema": {"type": "object"},
+            }
+        )
+    )
+    with pytest.raises(InvalidRequest) as caught:
+        catalog.select(json_schema)
+    assert caught.value.details["structured_output"] == "json_schema"
+
+    with pytest.raises(InvalidRequest):
+        catalog.select(
+            ChatRequest.from_protocol_data(user_request(model="rich", temperature=0.1, top_p=0.5))
+        )

@@ -65,6 +65,9 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   checked after non-streaming completion and after every stream delta; async streaming reads
   each chunk under the remaining budget. Sync streaming relies on httpx timeouts plus the
   per-delta check (no preemptive thread kill of a blocked sync read).
+- Capability gating: sampling parameters (`temperature`, `top_p`, `seed`, `stop`) and
+  structured output (`json_object`, `json_schema`) are only accepted when the selected
+  model descriptor declares them; otherwise `invalid_request`, never a silent drop.
 - Usage: provider-reported counts are `source=provider`; when absent, estimate and mark
   `source=estimated`. Cost: `Decimal` only, computed against the price version captured at
   selection, serialized as a string. Never use float for money.

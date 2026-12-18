@@ -232,3 +232,41 @@ def test_provider_secret_is_not_in_config_dump() -> None:
     cli = LightweightCli(env=env)
     config = cli.settings_for(cli.build_parser().parse_args(["hi"]))
     assert "sk-secret-never-printed" not in config.model_dump_json()
+
+
+def test_sampling_and_response_format_flags_reach_the_request() -> None:
+    env = {
+        **ENV,
+        "LLM_CENTER_SAMPLING": "temperature,top_p,seed",
+        "LLM_CENTER_STRUCTURED_OUTPUT": "json_object",
+    }
+    provider = SyncFakeProvider()
+    code, _, err = run_cli(
+        [
+            "--temperature",
+            "0.4",
+            "--top-p",
+            "0.7",
+            "--seed",
+            "3",
+            "--response-format",
+            "json_object",
+            "hi",
+        ],
+        provider=provider,
+        env=env,
+    )
+    assert code == 0, err
+    request = provider.calls[0].request
+    assert request.temperature == 0.4
+    assert request.top_p == 0.7
+    assert request.seed == 3
+    assert request.response_format == "json_object"
+
+
+def test_sampling_flag_is_refused_without_capability() -> None:
+    provider = SyncFakeProvider()
+    code, _, err = run_cli(["--temperature", "0.4", "hi"], provider=provider)
+    assert code == 2
+    assert "invalid_request" in err
+    assert provider.calls == []
