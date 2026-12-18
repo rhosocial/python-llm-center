@@ -156,6 +156,8 @@ class AsyncChatService:
                     reply,
                     trace_id,
                     fallback=tuple(fallbacks),
+                    latency_ms=self.elapsed_ms(started_at),
+                    ttft_ms=self.elapsed_ms(started_at),
                 )
             except BaseException as exc:
                 error = FallbackPolicy.normalized(exc, deadline, request)
@@ -190,6 +192,11 @@ class AsyncChatService:
             return response
         raise UpstreamUnavailable("no eligible model remained for the request")
 
+    @staticmethod
+    def elapsed_ms(started_at: float) -> int:
+        """Whole milliseconds since a monotonic start, never negative."""
+        return max(0, int((time.monotonic() - started_at) * 1000))
+
     def build_response(
         self,
         request: ChatRequest,
@@ -197,6 +204,8 @@ class AsyncChatService:
         reply: ProviderReply,
         trace_id: str,
         fallback: tuple[ModelBinding, ...] = (),
+        latency_ms: int = 0,
+        ttft_ms: int | None = None,
     ) -> ChatResponse:
         if reply.finish_reason == "content_filter":
             raise ContentFiltered("provider blocked the response by content policy")
@@ -214,6 +223,8 @@ class AsyncChatService:
             binding=selection.binding,
             fallback=fallback,
             trace_id=trace_id,
+            latency_ms=latency_ms,
+            ttft_ms=ttft_ms,
         )
 
     async def stream(
@@ -242,6 +253,7 @@ class AsyncChatService:
         principal: PrincipalKey | None = None,
     ) -> AsyncIterator[StreamEvent]:
         started_at = time.monotonic()
+        ttft_ms: int | None = None
         self._metrics.request()
         initial = self._catalog.selection_for(candidates[0], request)
         claim = await self._accounting.begin(request, initial, principal)
@@ -277,10 +289,17 @@ class AsyncChatService:
                     for event in assembler.consume(delta):
                         if ttft_pending:
                             self._metrics.ttft(started_at)
+
+                            ttft_ms = self.elapsed_ms(started_at)
                             ttft_pending = False
                         yield event
                     if isinstance(delta, ProviderFinished):
-                        final_events = assembler.finish()
+                        final_events = assembler.finish(
+                            latency_ms=self.elapsed_ms(started_at),
+                            ttft_ms=(
+                                ttft_ms if ttft_ms is not None else self.elapsed_ms(started_at)
+                            ),
+                        )
                         await self.settle(
                             claim,
                             request,
@@ -292,15 +311,22 @@ class AsyncChatService:
                         for event in final_events:
                             if ttft_pending:
                                 self._metrics.ttft(started_at)
+
+                                ttft_ms = self.elapsed_ms(started_at)
                                 ttft_pending = False
                             yield event
                         self._metrics.success(started_at)
                         return
-                final_events = assembler.finish()
+                final_events = assembler.finish(
+                    latency_ms=self.elapsed_ms(started_at),
+                    ttft_ms=(ttft_ms if ttft_ms is not None else self.elapsed_ms(started_at)),
+                )
                 await self.settle(claim, request, selection, principal, assembler, started_at)
                 for event in final_events:
                     if ttft_pending:
                         self._metrics.ttft(started_at)
+
+                        ttft_ms = self.elapsed_ms(started_at)
                         ttft_pending = False
                     yield event
                 self._metrics.success(started_at)

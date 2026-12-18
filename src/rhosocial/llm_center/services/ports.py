@@ -93,6 +93,7 @@ class AsyncUsagePort(Protocol):
         cost: Cost,
         latency_ms: int,
         trace_id: str = "",
+        ttft_ms: int | None = None,
     ) -> int: ...
 
 
@@ -188,6 +189,7 @@ class AsyncNullUsage:
         cost: Cost,
         latency_ms: int,
         trace_id: str = "",
+        ttft_ms: int | None = None,
     ) -> int:
         return 0
 

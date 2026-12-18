@@ -193,6 +193,32 @@ def test_sync_complete_rejects_stream_and_filtered_finish() -> None:
     assert caught.value.code == "content_filtered"
 
 
+def test_complete_response_carries_measured_timing() -> None:
+    provider = SyncFakeProvider(reply=completed_reply(), delay=0.02)
+    service = ChatService(make_catalog(), provider)
+    response = service.complete(make_request())
+    assert response.latency_ms >= 15
+    assert response.ttft_ms == response.latency_ms
+
+
+def test_stream_response_carries_ttft_and_latency() -> None:
+    provider = SyncFakeProvider(
+        deltas=(
+            ProviderTextDelta(text="hello"),
+            ProviderFinished(
+                finish_reason="stop",
+                usage=Usage(input_tokens=3, output_tokens=2, source="provider"),
+            ),
+        )
+    )
+    service = ChatService(make_catalog(), provider)
+    events = list(service.stream(make_request(stream=True)))
+    completed = events[-1]
+    assert isinstance(completed, ResponseCompletedEvent)
+    assert completed.response.ttft_ms is not None
+    assert completed.response.latency_ms >= completed.response.ttft_ms
+
+
 def test_sync_complete_enforces_deadline_after_provider_returns() -> None:
     provider = SyncFakeProvider(reply=completed_reply(), delay=0.02)
     service = ChatService(make_catalog(), provider)

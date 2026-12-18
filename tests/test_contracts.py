@@ -227,6 +227,23 @@ def test_usage_validation() -> None:
         Usage(input_tokens=-1, output_tokens=1, source="provider")
 
 
+def test_usage_statistics_fields() -> None:
+    usage = Usage(
+        input_tokens=10,
+        output_tokens=6,
+        cached_tokens=4,
+        reasoning_tokens=3,
+        cache_write_tokens=2,
+        source="provider",
+    )
+    assert usage.total_tokens() == 16
+    dumped = usage.model_dump(mode="json")
+    assert dumped["reasoning_tokens"] == 3
+    assert dumped["cache_write_tokens"] == 2
+    with pytest.raises(ValueError):
+        Usage(input_tokens=1, output_tokens=1, reasoning_tokens=-1, source="provider")
+
+
 def test_error_vocabulary_bases_and_body() -> None:
     assert issubclass(InvalidRequest, ValidationError)
     assert issubclass(ContextLengthExceeded, ValidationError)

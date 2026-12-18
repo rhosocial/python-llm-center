@@ -302,10 +302,16 @@ class AnthropicCodec(WireCodec):
             raw.get("cache_creation_input_tokens"),
             "cache_creation_input_tokens",
         )
+        thinking_tokens = 0
+        details = raw.get("output_tokens_details")
+        if isinstance(details, Mapping):
+            thinking_tokens = cls.count(details.get("thinking_tokens"), "thinking_tokens")
         return Usage(
             input_tokens=input_tokens + cached_tokens + cache_creation,
             output_tokens=output_tokens,
             cached_tokens=cached_tokens,
+            reasoning_tokens=thinking_tokens,
+            cache_write_tokens=cache_creation,
             source="provider",
         )
 
@@ -324,6 +330,8 @@ class AnthropicCodec(WireCodec):
                 "input_tokens": max(current.input_tokens, update.input_tokens),
                 "output_tokens": update.output_tokens,
                 "cached_tokens": max(current.cached_tokens, update.cached_tokens),
+                "reasoning_tokens": max(current.reasoning_tokens, update.reasoning_tokens),
+                "cache_write_tokens": max(current.cache_write_tokens, update.cache_write_tokens),
             }
         )
 

@@ -22,6 +22,7 @@ from rhosocial.llm_center.contracts.models import (
     ModelCapabilities,
     ModelDescriptor,
     ModelPrice,
+    Usage,
 )
 from rhosocial.llm_center.providers.base import (
     ProviderCall,
@@ -155,6 +156,33 @@ def test_parse_reply_with_usage_and_content_list() -> None:
     assert reply.usage.output_tokens == 2
     assert reply.usage.cached_tokens == 1
     assert reply.usage.source == "provider"
+
+
+def test_parse_usage_extended_statistics() -> None:
+    usage = OpenAICodec.parse_usage(
+        {
+            "prompt_tokens": 10,
+            "completion_tokens": 6,
+            "prompt_tokens_details": {"cached_tokens": 4, "cache_write_tokens": 2},
+            "completion_tokens_details": {"reasoning_tokens": 3},
+        }
+    )
+    assert usage == Usage(
+        input_tokens=10,
+        output_tokens=6,
+        cached_tokens=4,
+        reasoning_tokens=3,
+        cache_write_tokens=2,
+        source="provider",
+    )
+    with pytest.raises(UpstreamUnavailable):
+        OpenAICodec.parse_usage(
+            {
+                "prompt_tokens": 1,
+                "completion_tokens": 1,
+                "completion_tokens_details": {"reasoning_tokens": -1},
+            }
+        )
 
 
 def test_parse_reply_tool_calls_and_missing_usage() -> None:
