@@ -759,3 +759,32 @@ def test_sse_heartbeat_keeps_the_stream_alive() -> None:
     assert response.status_code == 200
     assert ": keep-alive" in response.text
     assert "text_delta" in response.text
+
+
+async def test_mcp_tool_annotations_match_action_effects() -> None:
+    app = build_app()
+    server = app.mcp_server()
+    mounted = {
+        mounted.spec.mcp.tool: mounted.spec
+        for mounted in app.application.actions
+        if mounted.spec.mcp is not None
+    }
+    tools = server._tool_manager._tools
+    assert set(tools) <= set(mounted)
+    for name, tool in tools.items():
+        spec = mounted[name]
+        annotations = tool.annotations
+        assert annotations is not None, name
+        expected_read_only = (
+            spec.mcp.read_only_hint
+            if spec.mcp is not None and spec.mcp.read_only_hint is not None
+            else spec.effect == "read"
+        )
+        assert annotations.read_only_hint is expected_read_only, name
+        expected_open_world = (
+            spec.mcp.open_world_hint
+            if spec.mcp is not None and spec.mcp.open_world_hint is not None
+            else spec.effect == "external"
+        )
+        assert annotations.open_world_hint is expected_open_world, name
+        assert annotations.idempotent_hint is spec.is_idempotent, name
