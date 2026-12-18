@@ -28,6 +28,7 @@ from rhosocial.llm_center.contracts.models import (
     AssistantMessage,
     ChatRequest,
     ChatResponse,
+    ReasoningPart,
     TextPart,
     Usage,
 )
@@ -282,6 +283,35 @@ def test_redactor_covers_text_and_tool_arguments() -> None:
 
     disabled = ContentRedactor()
     assert disabled.request(request) is request
+
+
+def test_redactor_covers_reasoning_text_but_not_opaque_fields() -> None:
+    redactor = ContentRedactor((r"sk-[A-Za-z0-9]+",))
+    message = AssistantMessage(
+        reasoning=(
+            ReasoningPart(text="token sk-abc123", signature="sk-opaque-signature"),
+            ReasoningPart(provider_data={"redacted_thinking": "sk-opaque"}),
+        )
+    )
+    redacted = redactor.assistant(message)
+    assert redacted.reasoning[0].text == "token [redacted]"
+    # Signatures and provider data are opaque provider state: kept verbatim.
+    assert redacted.reasoning[0].signature == "sk-opaque-signature"
+    assert redacted.reasoning[1].provider_data == {"redacted_thinking": "sk-opaque"}
+
+    request = ChatRequest.from_protocol_data(
+        {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "reasoning": [{"text": "token sk-abc123", "signature": "sk-signature"}],
+                }
+            ]
+        }
+    )
+    redacted_request = redactor.request(request)
+    assert redacted_request.messages[0].reasoning[0].text == "token [redacted]"
+    assert redacted_request.messages[0].reasoning[0].signature == "sk-signature"
 
 
 # ---- repository -----------------------------------------------------------

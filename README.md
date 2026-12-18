@@ -23,7 +23,10 @@ adapter, service and REST/MCP action), the declared rerank contract with its
 documented refusal, and evaluation-score storage with its admin actions are included
 as well; rerank ships no wire adapter yet. Chat input accepts image parts (https URL or
 strict base64) when the model descriptor declares image input; file sources and
-audio/video/document parts are refused.
+audio/video/document parts are refused. The assistant message carries provider
+reasoning/thinking parts (text, an opaque signature and an opaque provider round-trip
+slot), the stream vocabulary includes `reasoning_delta`, and assistant history may echo
+reasoning back so multi-turn thinking requests stay valid.
 
 ## Layout
 
@@ -107,9 +110,18 @@ bearer token.
 Each protocol has a pure codec (payload building, reply parsing, SSE stream decoding,
 error mapping) plus independent sync and async httpx clients. `providers/registry.py`
 maps the stable names to settings and client factories; the factories load only the
-requested track. Non-streaming and streaming calls both support text, tool calls, usage
-and error normalization (rate limit with `Retry-After`, context length, content filter,
-invalid request, timeout, unavailable, malformed replies).
+requested track. Non-streaming and streaming calls both support text, reasoning,
+tool calls, usage and error normalization (rate limit with `Retry-After`, context length,
+content filter, invalid request, timeout, unavailable, malformed replies).
+
+Reasoning is carried across protocols: Responses reasoning items (summary text plus
+`encrypted_content` as the signature), Anthropic `thinking` / `redacted_thinking` blocks
+(signature and opaque redacted payload), and the `reasoning_content` extension some
+OpenAI-compatible deployments (DeepSeek, Qwen, GLM, Kimi) return on the message and the
+stream. A codec either maps a reasoning shape or fails with `upstream_unavailable`; it
+never drops it. Reasoning history is echoed back where the protocol documents it
+(Responses `reasoning` input items, Anthropic `thinking` blocks) and refused with
+`invalid_request` where it does not (OpenAI Chat Completions).
 
 ### Request parameter fidelity
 
@@ -211,7 +223,8 @@ and the agentplane CLI.
 ### Chat contract (P0)
 
 - `messages` (roles `system | user | assistant | tool`; user content may mix `text` parts
-  with `image` parts when the selected model declares image input),
+  with `image` parts when the selected model declares image input; only assistant
+  messages may carry `reasoning` parts for history replay),
   `tools` (caller-supplied JSON Schema definitions), `tool_choice`
   (`auto | none | required | {name}`), `max_output_tokens`, `stream`, `deadline_ms`
   (end-to-end budget), optional `model` pin, `affinity`, `needs` (`tool_calling`), and
@@ -237,15 +250,22 @@ and the agentplane CLI.
 - Unknown fields are rejected. Non-empty `extensions` are explicitly rejected in this
   slice instead of being ignored, as are audio/video/document content parts and `file`
   sources.
-- Responses include the normalized assistant message, `finish_reason`, `usage`
+- Responses include the normalized assistant message (`content`, `tool_calls` and
+  `reasoning`), `finish_reason`, `usage`
   (`source: provider | estimated`; cached, reasoning and cache-write counts when the
   provider reports them), `cost` (Decimal string, captured price version), `binding`,
   `fallback`, `trace_id`, and the measured `latency_ms` / `ttft_ms`.
+- Reasoning parts carry `text` (possibly empty for an opaque-only segment), an optional
+  opaque `signature` that is echoed back verbatim, and an opaque `provider_data` slot
+  the center never interprets. Reasoning text is content for retention/redaction;
+  signatures and provider data are kept verbatim.
 - `fallback` lists the attempted bindings that did not serve, in attempt order (at most two).
   It is empty when the first attempt succeeded.
-- Stream events: `response_started`, `text_delta`, `tool_call_started`,
+- Stream events: `response_started`, `reasoning_delta`, `text_delta`, `tool_call_started`,
   `tool_call_arguments_delta`, `tool_call_finished`, `usage`, `response_completed`, `error`.
-  The `response_completed` payload is the same `ChatResponse`, so it carries `fallback` too.
+  The vocabulary is extended additively; `reasoning_delta` precedes the answer text of the
+  same turn. The `response_completed` payload is the same `ChatResponse`, so it carries
+  `fallback` too.
 - Normalized error codes: `invalid_request`, `context_length_exceeded`, `rate_limited`,
   `upstream_timeout`, `upstream_unavailable`, `content_filtered`, `deadline_exceeded`,
   `cancelled`, `quota_exceeded`, `not_entitled`.

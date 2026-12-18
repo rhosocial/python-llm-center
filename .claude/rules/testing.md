@@ -11,15 +11,19 @@
     (https URL, strict base64, MIME allowlist and signature, size/count ceilings, user
     role only), tool/role rules, error vocabulary, catalog selection and capability
     guards (including image modality/source/detail), affinity preference/echo/miss,
-    Decimal cost/cached price, token estimation, deadline expiry.
+    Decimal cost/cached price, token estimation, deadline expiry, reasoning part
+    validation (assistant-only history, event union member).
   - `tests/test_codec.py`: OpenAI-compatible payload building (text and image parts),
-    reply parsing, SSE decoder (text/tool calls/usage/DONE/errors), HTTP error mapping.
+    reply parsing, SSE decoder (text/tool calls/usage/DONE/errors), HTTP error mapping,
+    the `reasoning_content` extension (reply + stream) and the refusal to replay
+    reasoning history.
   - `tests/test_providers.py`: sync/async providers over `httpx.MockTransport` (headers,
     text and image payloads, SSE, timeout/HTTP errors, secret redaction).
   - `tests/test_provider_protocols.py`: Responses and Anthropic codecs (payloads including
-    image blocks, reply parsing, SSE decoding, error mapping, explicit refusal of
-    unrepresentable parts), their sync/async clients over `httpx.MockTransport`, and the
-    protocol registry/configuration defaults (`openai_chat` remains the default).
+    image blocks, reasoning items/thinking blocks in replies, streams and replayed
+    history, SSE decoding, error mapping, explicit refusal of unrepresentable parts),
+    their sync/async clients over `httpx.MockTransport`, and the protocol
+    registry/configuration defaults (`openai_chat` remains the default).
   - `tests/test_embeddings.py`: embeddings request/response validation, codec payload and
     reply (ordering, malformed vectors, usage), sync/async `/embeddings` clients over
     `httpx.MockTransport` (no real network), service usage/cost/estimate/deadline and
@@ -29,8 +33,9 @@
     provider call on `content_filtered`), bounded pre-output fallback (non-retryable codes,
     context-length rule, three-attempt cap, `fallback` field content), metrics counters and
     TTFT observations, terminal error events after output vs raised errors before output,
-    image requests end-to-end through a fake provider (accepted by a capable model,
-    refused by a text-only one).
+    reasoning event ordering (reasoning deltas precede text and count as output for
+    fallback), replay of a stored response with reasoning, image requests end-to-end
+    through a fake provider (accepted by a capable model, refused by a text-only one).
   - `tests/test_app.py`: REST models/chat/stream auth and scope matrix, normalized JSON
     errors, SSE sequence and terminal error event, the optional `/metrics` route (absent by
     default, scoped vs public), manifest/probes, MCP tools via auth contextvar + `ToolError`
@@ -52,7 +57,8 @@
     with 429 `Retry-After`, the accounting path using the resolved policy, and admin
     action scope checks (REST-only key/quota specs, 503 without storage).
   - `tests/test_content.py`: keyring parsing/secrecy, AES-GCM round trip and AAD binding,
-    key rotation, KMS eager fetch, redaction of text and tool arguments, content store/load
+    key rotation, KMS eager fetch, redaction of text, reasoning text and tool arguments,
+    content store/load
     with principal scoping, retention modes and size limit, expiry/purge/audit,
     non-streaming and streaming replay (provider not called, one request row), conflict on
     expired content, 503 on tampered ciphertext, content-read action scoping/audit, and

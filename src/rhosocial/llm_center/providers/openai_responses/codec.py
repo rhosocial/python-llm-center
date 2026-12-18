@@ -32,6 +32,7 @@ from ...contracts.models import (
     ImagePart,
     InputPart,
     JsonSchemaFormat,
+    ReasoningPart,
     ResponseFormat,
     TextPart,
     ToolCall,
@@ -43,6 +44,7 @@ from ..base import (
     ProviderCall,
     ProviderDelta,
     ProviderFinished,
+    ProviderReasoningDelta,
     ProviderReply,
     ProviderTextDelta,
     ProviderToolCallArgumentsDelta,
@@ -55,10 +57,12 @@ from ..wire import SSEDecoder, WireCodec
 class ResponsesCodec(WireCodec):
     """Provider-neutral data in, OpenAI Responses API data out."""
 
-    #: Output item types that carry no contract-visible content.
-    IGNORED_OUTPUT_ITEM_TYPES = frozenset({"reasoning"})
     #: Content block types accepted as assistant text.
     TEXT_BLOCK_TYPES = frozenset({"output_text", "text"})
+    #: Content block types that carry reasoning text inside a reasoning item.
+    #: The exact reasoning item shape is not fully documented ([不确定]); the
+    #: accepted block names follow the published summary/content examples.
+    REASONING_TEXT_BLOCK_TYPES = frozenset({"summary_text", "reasoning_text", "text"})
 
     @classmethod
     def build_payload(cls, call: ProviderCall, *, stream: bool) -> dict[str, Any]:
@@ -151,6 +155,11 @@ class ResponsesCodec(WireCodec):
                 if content:
                     items.append({"role": "user", "content": content})
             else:
+                if message.role == "assistant":
+                    # Reasoning items precede the turn's message and tool calls,
+                    # matching the order the API returns them in ``output``.
+                    for part in message.reasoning:
+                        items.append(cls.reasoning_input_item(part, field=field))
                 text = cls.text_content(message.content, provider="openai_responses", field=field)
                 if text:
                     items.append({"role": message.role, "content": text})
@@ -164,6 +173,26 @@ class ResponsesCodec(WireCodec):
                     }
                 )
         return items
+
+    @classmethod
+    def reasoning_input_item(cls, part: ReasoningPart, *, field: str) -> dict[str, Any]:
+        """Replay one reasoning part as a Responses reasoning input item.
+
+        ``encrypted_content`` is the documented round-trip token; the summary
+        text is sent when present. Provider data this protocol cannot carry is
+        refused, never dropped.
+        """
+        if not part.text and part.signature is None:
+            raise InvalidRequest(
+                "openai_responses cannot replay this reasoning part",
+                details={"field": f"{field}.reasoning", "protocol": "openai_responses"},
+            )
+        item: dict[str, Any] = {"type": "reasoning"}
+        if part.text:
+            item["summary"] = [{"type": "summary_text", "text": part.text}]
+        if part.signature is not None:
+            item["encrypted_content"] = part.signature
+        return item
 
     @classmethod
     def build_user_content(
@@ -236,13 +265,16 @@ class ResponsesCodec(WireCodec):
             raise UpstreamUnavailable("provider reply has no output list")
         parts: list[TextPart] = []
         calls: list[ToolCall] = []
+        reasoning: list[ReasoningPart] = []
         for item in output:
             if not isinstance(item, Mapping):
                 raise UpstreamUnavailable("provider reply output item is not an object")
             item_type = item.get("type")
-            if item_type in cls.IGNORED_OUTPUT_ITEM_TYPES:
-                continue
-            if item_type == "message":
+            if item_type == "reasoning":
+                part = cls.parse_reasoning_item(item)
+                if part is not None:
+                    reasoning.append(part)
+            elif item_type == "message":
                 parts.extend(cls.parse_message_item(item))
             elif item_type == "function_call":
                 calls.append(cls.parse_function_call(item))
@@ -252,7 +284,11 @@ class ResponsesCodec(WireCodec):
                     details={"item_type": str(item_type)[:64]},
                 )
         try:
-            message = AssistantMessage(content=tuple(parts), tool_calls=tuple(calls))
+            message = AssistantMessage(
+                content=tuple(parts),
+                tool_calls=tuple(calls),
+                reasoning=tuple(reasoning),
+            )
         except PydanticValidationError as exc:
             raise UpstreamUnavailable(
                 "provider message failed contract validation",
@@ -287,6 +323,50 @@ class ResponsesCodec(WireCodec):
             if text:
                 parts.append(TextPart(text=text))
         return parts
+
+    @classmethod
+    def parse_reasoning_item(cls, item: Mapping[str, Any]) -> ReasoningPart | None:
+        """Read one ``reasoning`` output item into a reasoning part.
+
+        Text comes from ``summary`` (and ``content`` when the provider returns
+        the raw reasoning there); ``encrypted_content`` is the opaque
+        signature. An item with neither yields no part -- there is nothing to
+        represent and nothing is lost -- while an unexpected shape is an
+        explicit upstream failure, never a silent skip. The exact item shape is
+        not fully documented ([不确定]); the field names follow the published
+        summary/content examples.
+        """
+        texts: list[str] = []
+        for field_name in ("summary", "content"):
+            raw_blocks = item.get(field_name)
+            if raw_blocks is None:
+                continue
+            if not isinstance(raw_blocks, list):
+                raise UpstreamUnavailable(
+                    "provider reasoning item is not a list of blocks",
+                    details={"field": field_name},
+                )
+            for block in raw_blocks:
+                if not isinstance(block, Mapping):
+                    raise UpstreamUnavailable("provider reasoning block is not an object")
+                block_type = block.get("type")
+                if block_type not in cls.REASONING_TEXT_BLOCK_TYPES:
+                    raise UpstreamUnavailable(
+                        "provider returned an unsupported reasoning block",
+                        details={"block_type": str(block_type)[:64]},
+                    )
+                text = block.get("text")
+                if not isinstance(text, str):
+                    raise UpstreamUnavailable("provider reasoning block has no text")
+                if text:
+                    texts.append(text)
+        signature = item.get("encrypted_content")
+        if signature is not None and (not isinstance(signature, str) or not signature):
+            raise UpstreamUnavailable("provider reasoning item has an invalid encrypted_content")
+        text = "".join(texts)
+        if not text and signature is None:
+            return None
+        return ReasoningPart(text=text, signature=signature)
 
     @classmethod
     def parse_function_call(cls, item: Mapping[str, Any]) -> ToolCall:
@@ -382,6 +462,7 @@ class ResponsesStreamDecoder(SSEDecoder):
         super().__init__()
         self._calls: dict[str, ResponsesToolCallState] = {}
         self._order: list[str] = []
+        self._reasoning_seen: set[str] = set()
         self._finish_reason: FinishReason | None = None
         self._usage: Usage | None = None
         self._finished = False
@@ -404,6 +485,14 @@ class ResponsesStreamDecoder(SSEDecoder):
             if not isinstance(delta, str):
                 raise UpstreamUnavailable("provider text delta is not text")
             return [ProviderTextDelta(text=delta)] if delta else []
+        if event_type in ("response.reasoning_summary_text.delta", "response.reasoning_text.delta"):
+            # The delta event names are documented; the ``.done`` twin carries
+            # the final full text, already covered by the deltas, so it is not
+            # re-emitted.
+            delta = chunk.get("delta")
+            if not isinstance(delta, str):
+                raise UpstreamUnavailable("provider reasoning delta is not text")
+            return [ProviderReasoningDelta(text=delta)] if delta else []
         if event_type == "response.refusal.delta":
             raise ContentFiltered("provider refused the response")
         if event_type == "response.output_item.added":
@@ -423,7 +512,8 @@ class ResponsesStreamDecoder(SSEDecoder):
         if event_type == "error":
             raise ResponsesCodec.error_for(chunk)
         # Lifecycle events (created/in_progress/content_part.*/output_text.done)
-        # carry no contract output; reasoning events are outside P0.
+        # and the reasoning ``.done`` / ``summary_part.*`` twins carry no new
+        # contract output: their text already arrived as deltas.
         return []
 
     def state_for(self, item_id: str) -> ResponsesToolCallState:
@@ -444,7 +534,10 @@ class ResponsesStreamDecoder(SSEDecoder):
     def apply_item(self, raw_item: object, *, done: bool) -> list[ProviderDelta]:
         if not isinstance(raw_item, Mapping):
             raise UpstreamUnavailable("provider stream item is not an object")
-        if raw_item.get("type") != "function_call":
+        item_type = raw_item.get("type")
+        if item_type == "reasoning":
+            return self.apply_reasoning_item(raw_item) if done else []
+        if item_type != "function_call":
             return []
         item_id = raw_item.get("id")
         call_id = raw_item.get("call_id")
@@ -462,6 +555,24 @@ class ResponsesStreamDecoder(SSEDecoder):
         if done:
             events.extend(self.finalize(state))
         return events
+
+    def apply_reasoning_item(self, item: Mapping[str, Any]) -> list[ProviderDelta]:
+        """Emit the item's opaque reasoning signature once, at its final form.
+
+        The summary text already arrived as named deltas, so the final item is
+        only mined for ``encrypted_content`` (the round-trip signature); the
+        same item is repeated inside ``response.completed`` and is deduplicated
+        by id (or by signature when no id is present).
+        """
+        part = ResponsesCodec.parse_reasoning_item(item)
+        if part is None or part.signature is None:
+            return []
+        item_id = item.get("id")
+        key = item_id if isinstance(item_id, str) and item_id else part.signature
+        if key in self._reasoning_seen:
+            return []
+        self._reasoning_seen.add(key)
+        return [ProviderReasoningDelta(signature=part.signature)]
 
     def apply_identity(self, state: ResponsesToolCallState, item: Mapping[str, Any]) -> None:
         call_id = item.get("call_id")

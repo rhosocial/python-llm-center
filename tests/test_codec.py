@@ -22,11 +22,13 @@ from rhosocial.llm_center.contracts.models import (
     ModelCapabilities,
     ModelDescriptor,
     ModelPrice,
+    ReasoningPart,
     Usage,
 )
 from rhosocial.llm_center.providers.base import (
     ProviderCall,
     ProviderFinished,
+    ProviderReasoningDelta,
     ProviderTextDelta,
     ProviderToolCallArgumentsDelta,
     ProviderToolCallFinished,
@@ -390,6 +392,86 @@ def test_stream_decoder_error_conditions() -> None:
             'data: {"choices":[{"delta":{"tool_calls":[{"index":true,'
             '"id":"c1","function":{"name":"lookup"}}]},"finish_reason":null}]}'
         )
+
+
+def test_parse_reply_reasoning_content_extension() -> None:
+    reply = OpenAICodec.parse_reply(
+        {
+            "choices": [
+                {
+                    "message": {"content": "answer", "reasoning_content": "step by step"},
+                    "finish_reason": "stop",
+                }
+            ]
+        }
+    )
+    assert reply.message.reasoning == (ReasoningPart(text="step by step"),)
+    assert [part.text for part in reply.message.content] == ["answer"]
+
+    empty = OpenAICodec.parse_reply(
+        {
+            "choices": [
+                {"message": {"content": "x", "reasoning_content": ""}, "finish_reason": "stop"}
+            ]
+        }
+    )
+    assert empty.message.reasoning == ()
+
+    with pytest.raises(UpstreamUnavailable):
+        OpenAICodec.parse_reply(
+            {
+                "choices": [
+                    {
+                        "message": {"content": "x", "reasoning_content": {"step": 1}},
+                        "finish_reason": "stop",
+                    }
+                ]
+            }
+        )
+
+
+def test_stream_decoder_reasoning_content_before_text() -> None:
+    lines = [
+        'data: {"choices":[{"delta":{"reasoning_content":"th"},"finish_reason":null}]}',
+        'data: {"choices":[{"delta":{"reasoning_content":"ink"},"finish_reason":null}]}',
+        'data: {"choices":[{"delta":{"content":"answer"},"finish_reason":null}]}',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+    ]
+    decoder = OpenAIStreamDecoder()
+    deltas = []
+    for line in lines:
+        deltas.extend(decoder.feed_sse_line(line))
+    deltas.extend(decoder.finish())
+
+    assert [type(delta) for delta in deltas[:3]] == [
+        ProviderReasoningDelta,
+        ProviderReasoningDelta,
+        ProviderTextDelta,
+    ]
+    assert [delta.text for delta in deltas[:2]] == ["th", "ink"]
+    assert deltas[-1].finish_reason == "stop"
+
+    with pytest.raises(UpstreamUnavailable):
+        OpenAIStreamDecoder().feed_sse_line(
+            'data: {"choices":[{"delta":{"reasoning_content":1},"finish_reason":null}]}'
+        )
+
+
+def test_build_messages_refuses_reasoning_history() -> None:
+    call = make_call(
+        messages=[
+            {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+            {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "answer"}],
+                "reasoning": [{"text": "hmm"}],
+            },
+        ]
+    )
+    with pytest.raises(InvalidRequest) as caught:
+        OpenAICodec.build_payload(call, stream=False, stream_usage=False)
+    assert caught.value.details["field"] == "messages[1].reasoning"
+    assert caught.value.details["protocol"] == "openai_chat"
 
 
 def test_upstream_http_error_mapping() -> None:

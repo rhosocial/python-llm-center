@@ -31,6 +31,7 @@ from ...contracts.models import (
     ImagePart,
     JsonSchemaFormat,
     Message,
+    ReasoningPart,
     ResponseFormat,
     TextPart,
     ToolCall,
@@ -42,6 +43,7 @@ from ..base import (
     ProviderCall,
     ProviderDelta,
     ProviderFinished,
+    ProviderReasoningDelta,
     ProviderReply,
     ProviderTextDelta,
     ProviderToolCallArgumentsDelta,
@@ -79,8 +81,8 @@ class AnthropicCodec(WireCodec):
 
     #: Normalized roles mapped onto the two Messages API roles.
     ROLE_MAP = {"user": "user", "assistant": "assistant", "tool": "user"}
-    #: Content block types that carry no contract-visible content.
-    IGNORED_BLOCK_TYPES = frozenset({"thinking", "redacted_thinking"})
+    #: The provider-data key that carries a redacted thinking payload.
+    REDACTED_THINKING_KEY = "redacted_thinking"
 
     @classmethod
     def build_payload(cls, call: ProviderCall, *, stream: bool) -> dict[str, Any]:
@@ -218,6 +220,10 @@ class AnthropicCodec(WireCodec):
                 }
             ]
         blocks: list[dict[str, Any]] = []
+        # Thinking blocks must precede text and tool_use in an assistant turn,
+        # and must be echoed back verbatim and in order.
+        for reasoning in message.reasoning:
+            blocks.append(cls.reasoning_block(reasoning, field=field))
         if cls.has_media(message.content):
             for part in message.content:
                 if isinstance(part, TextPart):
@@ -250,6 +256,31 @@ class AnthropicCodec(WireCodec):
                 details={"field": field, "role": message.role},
             )
         return blocks
+
+    @classmethod
+    def reasoning_block(cls, part: ReasoningPart, *, field: str) -> dict[str, Any]:
+        """Replay one reasoning part as a thinking block, or refuse it.
+
+        A redacted payload travels through ``provider_data`` and is restored
+        as ``redacted_thinking``; signed thinking text becomes a ``thinking``
+        block. Reasoning text without a signature and provider data this
+        protocol does not know cannot be represented, so they are refused
+        instead of dropped.
+        """
+        redacted = part.provider_data.get(cls.REDACTED_THINKING_KEY)
+        if redacted is not None:
+            if not isinstance(redacted, str) or not redacted or len(part.provider_data) != 1:
+                raise InvalidRequest(
+                    "anthropic_messages cannot represent this reasoning provider data",
+                    details={"field": f"{field}.reasoning", "protocol": "anthropic_messages"},
+                )
+            return {"type": "redacted_thinking", "data": redacted}
+        if part.signature is None:
+            raise InvalidRequest(
+                "anthropic_messages requires a signature to replay reasoning",
+                details={"field": f"{field}.reasoning", "protocol": "anthropic_messages"},
+            )
+        return {"type": "thinking", "thinking": part.text, "signature": part.signature}
 
     @classmethod
     def image_block(cls, part: ImagePart, *, field: str) -> dict[str, Any]:
@@ -309,6 +340,7 @@ class AnthropicCodec(WireCodec):
             raise UpstreamUnavailable("provider reply has no content list")
         parts: list[TextPart] = []
         calls: list[ToolCall] = []
+        reasoning: list[ReasoningPart] = []
         for block in content:
             if not isinstance(block, Mapping):
                 raise UpstreamUnavailable("provider content block is not an object")
@@ -321,15 +353,23 @@ class AnthropicCodec(WireCodec):
                     parts.append(TextPart(text=text))
             elif block_type == "tool_use":
                 calls.append(cls.parse_tool_use(block))
-            elif block_type in cls.IGNORED_BLOCK_TYPES:
-                continue
+            elif block_type == "thinking":
+                part = cls.parse_thinking_block(block)
+                if part is not None:
+                    reasoning.append(part)
+            elif block_type == "redacted_thinking":
+                reasoning.append(cls.parse_redacted_thinking(block))
             else:
                 raise UpstreamUnavailable(
                     "provider returned an unsupported content block",
                     details={"block_type": str(block_type)[:64]},
                 )
         try:
-            message = AssistantMessage(content=tuple(parts), tool_calls=tuple(calls))
+            message = AssistantMessage(
+                content=tuple(parts),
+                tool_calls=tuple(calls),
+                reasoning=tuple(reasoning),
+            )
         except PydanticValidationError as exc:
             raise UpstreamUnavailable(
                 "provider message failed contract validation",
@@ -362,6 +402,31 @@ class AnthropicCodec(WireCodec):
                 "provider tool_use block failed contract validation",
                 details={"errors": ContractInput.validation_errors(exc)},
             ) from exc
+
+    @classmethod
+    def parse_thinking_block(cls, block: Mapping[str, Any]) -> ReasoningPart | None:
+        """Read one ``thinking`` block: text plus its signature.
+
+        An entirely empty block yields no part; a malformed one is an explicit
+        upstream failure, never a silent skip.
+        """
+        text = block.get("thinking")
+        if not isinstance(text, str):
+            raise UpstreamUnavailable("provider thinking block has no thinking text")
+        signature = block.get("signature")
+        if signature is not None and not isinstance(signature, str):
+            raise UpstreamUnavailable("provider thinking block has an invalid signature")
+        if not text and not signature:
+            return None
+        return ReasoningPart(text=text, signature=signature or None)
+
+    @classmethod
+    def parse_redacted_thinking(cls, block: Mapping[str, Any]) -> ReasoningPart:
+        """Read one ``redacted_thinking`` block into the opaque provider slot."""
+        data = block.get("data")
+        if not isinstance(data, str) or not data:
+            raise UpstreamUnavailable("provider redacted_thinking block has no data")
+        return ReasoningPart(provider_data={cls.REDACTED_THINKING_KEY: data})
 
     @classmethod
     def map_stop_reason(cls, raw: object) -> FinishReason:
@@ -578,12 +643,36 @@ class AnthropicStreamDecoder(SSEDecoder):
             self._blocks[index] = state
             self.validate_identity(state.id, state.name)
             return [ProviderToolCallStarted(id=state.id, name=state.name)]
-        if block_type in AnthropicCodec.IGNORED_BLOCK_TYPES:
-            return []
+        if block_type == "thinking":
+            return self.apply_thinking_start(block)
+        if block_type == "redacted_thinking":
+            # The opaque payload has no reasoning-delta slot, so a streamed
+            # redacted block cannot be round-tripped; failing loudly beats
+            # losing the block the next turn must echo back.
+            raise UpstreamUnavailable(
+                "streamed redacted_thinking cannot be represented in this slice",
+                details={"block_type": "redacted_thinking"},
+            )
         raise UpstreamUnavailable(
             "provider started an unsupported content block",
             details={"block_type": str(block_type)[:64]},
         )
+
+    def apply_thinking_start(self, block: Mapping[str, Any]) -> list[ProviderDelta]:
+        """Emit the initial thinking text/signature a block may already carry."""
+        events: list[ProviderDelta] = []
+        text = block.get("thinking")
+        if text is not None:
+            if not isinstance(text, str):
+                raise UpstreamUnavailable("provider thinking block has no thinking text")
+            if text:
+                events.append(ProviderReasoningDelta(text=text))
+        signature = block.get("signature")
+        if signature:
+            if not isinstance(signature, str):
+                raise UpstreamUnavailable("provider thinking block has an invalid signature")
+            events.append(ProviderReasoningDelta(signature=signature))
+        return events
 
     def apply_block_delta(self, chunk: Mapping[str, Any]) -> list[ProviderDelta]:
         index = self.block_index(chunk)
@@ -607,8 +696,16 @@ class AnthropicStreamDecoder(SSEDecoder):
                 raise UpstreamUnavailable("provider sent tool arguments for an unknown block")
             state.arguments.append(partial)
             return [ProviderToolCallArgumentsDelta(id=state.id, delta=partial)]
-        if delta_type in ("thinking_delta", "signature_delta"):
-            return []
+        if delta_type == "thinking_delta":
+            thinking = delta.get("thinking")
+            if not isinstance(thinking, str):
+                raise UpstreamUnavailable("provider thinking delta is not text")
+            return [ProviderReasoningDelta(text=thinking)] if thinking else []
+        if delta_type == "signature_delta":
+            signature = delta.get("signature")
+            if not isinstance(signature, str) or not signature:
+                raise UpstreamUnavailable("provider signature delta has no signature")
+            return [ProviderReasoningDelta(signature=signature)]
         raise UpstreamUnavailable(
             "provider sent an unsupported content delta",
             details={"delta_type": str(delta_type)[:64]},
