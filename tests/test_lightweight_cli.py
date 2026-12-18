@@ -288,3 +288,24 @@ def test_sampling_flag_is_refused_without_capability() -> None:
     assert code == 2
     assert "invalid_request" in err
     assert provider.calls == []
+
+
+def test_manifest_and_doctor_flags() -> None:
+    import json as json_module
+
+    code, out, err = run_cli(["--doctor"], provider=SyncFakeProvider())
+    assert code == 0, err
+    assert "[ok] app_id" in out
+    assert "[ok] surfaces" in out
+
+    code, out, err = run_cli(["--doctor", "--json"], provider=SyncFakeProvider())
+    assert code == 0
+    report = json_module.loads(out)
+    assert report["ok"] is True
+    assert len(report["checks"]) == 6
+
+    code, out, _ = run_cli(["--manifest"], provider=SyncFakeProvider())
+    assert code == 0
+    manifest = json_module.loads(out)
+    assert manifest["app_id"] == "llm"
+    assert "permissions" in manifest
