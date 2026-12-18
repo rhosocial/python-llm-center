@@ -66,7 +66,12 @@ class AsyncOpenAICompatibleProvider:
         client: httpx.AsyncClient,
         call: ProviderCall,
     ) -> ProviderReply:
-        payload = OpenAICodec.build_payload(call, stream=False, stream_usage=False)
+        payload = OpenAICodec.build_payload(
+            call,
+            stream=False,
+            stream_usage=False,
+            max_tokens_field=self._settings.max_tokens_field,
+        )
         try:
             response = await client.post(
                 self.endpoint(),
@@ -109,6 +114,7 @@ class AsyncOpenAICompatibleProvider:
             call,
             stream=True,
             stream_usage=self._settings.stream_usage,
+            max_tokens_field=self._settings.max_tokens_field,
         )
         decoder = OpenAIStreamDecoder()
         started_at = time.monotonic()

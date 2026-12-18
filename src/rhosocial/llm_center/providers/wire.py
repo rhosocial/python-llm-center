@@ -104,6 +104,19 @@ class WireCodec:
         )
 
     @classmethod
+    def reject_unsupported(cls, field: str, *, protocol: str, reason: str) -> NoReturn:
+        """Refuse a contract field the protocol has no documented wire slot for.
+
+        Request parameters are never silently dropped: a codec either maps one
+        onto the documented wire field or fails the request with
+        ``invalid_request`` naming the field and the protocol.
+        """
+        raise InvalidRequest(
+            f"{protocol} does not support {field}: {reason}",
+            details={"field": field, "protocol": protocol},
+        )
+
+    @classmethod
     def parse_retry_after(cls, raw: object) -> float | None:
         if isinstance(raw, (int, float)) and not isinstance(raw, bool):
             value = float(raw)

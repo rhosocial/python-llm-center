@@ -139,7 +139,9 @@ cli/        (standalone lightweight CLI; sync track only)
 ## Invariants
 
 - Core contract fields are either implemented or explicitly rejected; never silently
-  ignored. Non-empty `extensions` are rejected in the first slice.
+  ignored. Non-empty `extensions` are rejected in the first slice. Each protocol codec
+  maps a requested parameter onto its documented wire field or raises `invalid_request`
+  naming it; a protocol that cannot carry a parameter refuses it instead of dropping it.
 - After first output (text or tool-call delta), no silent retry/model switch; failure becomes
   a terminal `error` stream event. `content_filtered` never reroutes. Before first output the
   bounded fallback policy (`services/routing.py`, at most two fallbacks) may try the next

@@ -55,7 +55,12 @@ class OpenAICompatibleProvider:
             return self.post_complete(client, call)
 
     def post_complete(self, client: httpx.Client, call: ProviderCall) -> ProviderReply:
-        payload = OpenAICodec.build_payload(call, stream=False, stream_usage=False)
+        payload = OpenAICodec.build_payload(
+            call,
+            stream=False,
+            stream_usage=False,
+            max_tokens_field=self._settings.max_tokens_field,
+        )
         try:
             response = client.post(
                 self.endpoint(),
@@ -92,6 +97,7 @@ class OpenAICompatibleProvider:
             call,
             stream=True,
             stream_usage=self._settings.stream_usage,
+            max_tokens_field=self._settings.max_tokens_field,
         )
         decoder = OpenAIStreamDecoder()
         try:
