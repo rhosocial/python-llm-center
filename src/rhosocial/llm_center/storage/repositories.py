@@ -16,7 +16,12 @@ from typing import Any
 
 from rhosocial.agentplane.errors import ServiceUnavailable
 
-from ..contracts.admin import UsageQuery, UsageSummary
+from ..contracts.admin import (
+    ProviderAccountInput,
+    ProviderAccountView,
+    UsageQuery,
+    UsageSummary,
+)
 from ..contracts.errors import InvalidRequest, QuotaExceeded
 from ..contracts.idempotency import IdempotencyClaim
 from ..contracts.models import (
@@ -95,45 +100,120 @@ class AsyncCatalogRepository(AsyncRepository):
             return value.replace(tzinfo=timezone.utc)
         return value.astimezone(timezone.utc)
 
-    async def save_provider_account(
-        self,
-        provider: str,
-        base_url: str,
-        key_reference: str,
-        key_fingerprint: str,
-        key_version: str,
-        *,
-        region: str = "",
-    ) -> int:
-        """Upsert one provider account by ``(provider, region)``; return its id."""
+    async def upsert_provider_account(self, account: ProviderAccountInput) -> ProviderAccountView:
+        """Upsert one provider account by ``(provider, region)``; return the stored view.
+
+        The account is reactivated on upsert. Only the secret *reference*,
+        fingerprint and version are written: the key itself never enters this
+        database.
+        """
         try:
             async with self._storage.connection():
                 async with AsyncProviderAccountRecord.transaction():
                     query = (
                         AsyncProviderAccountRecord.query()
-                        .where(AsyncProviderAccountRecord.c.provider == provider)
-                        .where(AsyncProviderAccountRecord.c.region == region)
+                        .where(AsyncProviderAccountRecord.c.provider == account.provider)
+                        .where(AsyncProviderAccountRecord.c.region == account.region)
                     )
                     record = await self.locked(query).one()
                     if record is None:
                         record = AsyncProviderAccountRecord(
-                            provider=provider,
-                            region=region,
-                            base_url=base_url,
-                            key_reference=key_reference,
-                            key_fingerprint=key_fingerprint,
-                            key_version=key_version,
+                            provider=account.provider,
+                            region=account.region,
                         )
-                    else:
-                        record.base_url = base_url
-                        record.key_reference = key_reference
-                        record.key_fingerprint = key_fingerprint
-                        record.key_version = key_version
-                        record.is_active = True
+                    record.protocol = account.protocol
+                    record.display_name = account.display_name
+                    record.base_url = account.base_url
+                    record.key_reference = account.key_reference
+                    record.key_fingerprint = account.key_fingerprint
+                    record.key_version = account.key_version
+                    record.is_active = True
                     await record.save()
-                    return int(record.id or 0)
+                    return self.provider_view(record)
         except Exception as exc:  # noqa: BLE001 - mapped to the normalized envelope
             raise self.unavailable("catalog storage unavailable", exc) from exc
+
+    async def list_provider_accounts(self) -> tuple[ProviderAccountView, ...]:
+        """Every provider account, in stored id order; references only."""
+        try:
+            async with self._storage.connection():
+                records = (
+                    await AsyncProviderAccountRecord.query()
+                    .order_by(AsyncProviderAccountRecord.c.id)
+                    .all()
+                )
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("catalog storage unavailable", exc) from exc
+        return tuple(self.provider_view(record) for record in records)
+
+    async def get_provider_account(self, account_id: int) -> ProviderAccountView | None:
+        """One account by id, or ``None`` when it does not exist."""
+        try:
+            async with self._storage.connection():
+                record = await AsyncProviderAccountRecord.find_one(
+                    AsyncProviderAccountRecord.c.id == account_id
+                )
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("catalog storage unavailable", exc) from exc
+        if record is None:
+            return None
+        return self.provider_view(record)
+
+    async def disable_provider_account(self, account_id: int) -> ProviderAccountView | None:
+        """Mark an account inactive; ``None`` when it does not exist.
+
+        This is a state change only: no secret is read, rotated or removed.
+        """
+        try:
+            async with self._storage.connection():
+                async with AsyncProviderAccountRecord.transaction():
+                    query = AsyncProviderAccountRecord.query().where(
+                        AsyncProviderAccountRecord.c.id == account_id
+                    )
+                    record = await self.locked(query).one()
+                    if record is None:
+                        return None
+                    record.is_active = False
+                    await record.save()
+                    return self.provider_view(record)
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("catalog storage unavailable", exc) from exc
+
+    async def delete_provider_account(self, account_id: int) -> bool:
+        """Delete one account row; return whether it existed.
+
+        This is a state change only: the secret reference is discarded with the
+        row, but nothing in the secret store is touched.
+        """
+        try:
+            async with self._storage.connection():
+                async with AsyncProviderAccountRecord.transaction():
+                    query = AsyncProviderAccountRecord.query().where(
+                        AsyncProviderAccountRecord.c.id == account_id
+                    )
+                    record = await self.locked(query).one()
+                    if record is None:
+                        return False
+                    await record.delete()
+                    return True
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("catalog storage unavailable", exc) from exc
+
+    @staticmethod
+    def provider_view(record: AsyncProviderAccountRecord) -> ProviderAccountView:
+        """Project a record onto the public view -- never the secret."""
+        return ProviderAccountView(
+            id=int(record.id or 0),
+            provider=record.provider,
+            protocol=record.protocol,
+            display_name=record.display_name,
+            region=record.region,
+            base_url=record.base_url,
+            key_reference=record.key_reference,
+            key_fingerprint=record.key_fingerprint,
+            key_version=record.key_version,
+            is_active=bool(record.is_active),
+        )
 
     async def save_price(self, price: ModelPrice, *, effective_from: datetime | None = None) -> int:
         """Insert an immutable price version; an existing identical row is reused."""
