@@ -113,7 +113,7 @@ def plain() -> Principal:
 
 def test_known_provider_catalog_is_validated_data() -> None:
     ids = KnownProviderCatalog.ids()
-    assert {"openai", "anthropic", "deepseek", "custom"} <= set(ids)
+    assert {"openai", "anthropic", "deepseek", "nvidia", "custom"} <= set(ids)
     assert len(set(ids)) == len(ids)
 
     openai = KnownProviderCatalog.get("openai")
@@ -132,6 +132,28 @@ def test_known_provider_catalog_is_validated_data() -> None:
     listing = KnownProviderCatalog.response()
     assert listing.providers == KnownProviderCatalog.all()
     assert listing.providers[-1].id == "custom"
+
+
+def test_nvidia_nim_catalog_entry() -> None:
+    nvidia = KnownProviderCatalog.get("nvidia")
+    assert nvidia is not None
+    assert nvidia.id == "nvidia"
+    assert nvidia.display_name == "NVIDIA NIM"
+    # The documented API-catalog endpoint; a deployment may override it.
+    assert nvidia.default_base_url == "https://integrate.api.nvidia.com/v1"
+    assert nvidia.protocols == (ProviderProtocols.OPENAI_CHAT,)
+    assert nvidia.supports(ProviderProtocols.OPENAI_CHAT)
+    assert not nvidia.supports(ProviderProtocols.ANTHROPIC_MESSAGES)
+    assert nvidia.is_custom is False
+
+
+def test_known_provider_catalog_keeps_custom_last() -> None:
+    providers = KnownProviderCatalog.all()
+    assert providers[-1].id == "custom"
+    assert providers[-1].is_custom is True
+    assert all(not entry.is_custom for entry in providers[:-1])
+    ids = KnownProviderCatalog.ids()
+    assert ids.index("nvidia") < ids.index("custom")
 
 
 def test_known_provider_rejects_inconsistent_entries() -> None:
@@ -175,6 +197,43 @@ def test_account_input_refuses_unsupported_protocol() -> None:
         ProviderAccountInput.from_protocol_data(
             account_data(provider="anthropic", protocol="openai_chat")
         )
+
+
+def test_account_input_accepts_nvidia_nim() -> None:
+    nvidia = account(
+        provider="nvidia",
+        protocol="openai_chat",
+        base_url="https://integrate.api.nvidia.com/v1",
+        key_reference="kms://llm/nvidia/primary",
+        key_fingerprint="sha256:nvidia",
+        key_version="1",
+    )
+    assert nvidia.provider == "nvidia"
+    assert nvidia.protocol == "openai_chat"
+    assert nvidia.base_url == "https://integrate.api.nvidia.com/v1"
+
+    parsed = ProviderAccountInput.from_protocol_data(
+        account_data(
+            provider="nvidia",
+            protocol="openai_chat",
+            base_url="https://integrate.api.nvidia.com/v1",
+        )
+    )
+    assert parsed.provider == "nvidia"
+
+    # NIM only speaks the OpenAI-compatible protocol in the catalog.
+    with pytest.raises(InvalidRequest):
+        ProviderAccountInput.from_protocol_data(
+            account_data(provider="nvidia", protocol="anthropic_messages")
+        )
+
+
+def test_provider_account_models_carry_no_secret_fields() -> None:
+    secret_names = {"api_key", "secret", "password", "token", "client_secret"}
+    for model in (ProviderAccountInput, ProviderAccountView):
+        assert secret_names.isdisjoint(model.model_fields)
+    with pytest.raises(ValidationError):
+        account(api_key="sk-never-store-me")
 
 
 def test_custom_provider_requires_display_name() -> None:
