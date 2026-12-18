@@ -15,7 +15,9 @@ lightweight CLI and the persistent operational state: catalog, provider key refe
 request metadata, usage ledger, idempotency, per-principal quota reservation/settlement,
 administration actions (REST/MCP/CLI), versioned migrations and a `llm-center-db` CLI.
 Governed content retention (off by default) and exact idempotent replay are implemented on
-top of the same storage; the default deployment keeps no content.
+top of the same storage; the default deployment keeps no content. Chat routing supports an
+affinity hint, a bounded pre-output fallback across the catalog, and optional Prometheus
+metrics.
 
 ## Layout
 
@@ -134,6 +136,7 @@ bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer,
 | REST | `GET /v1/models` | scope `llm.models:read` |
 | REST | `POST /v1/chat` | scope `llm.chat:invoke`; non-streaming (`stream` must be false) |
 | REST SSE | `POST /v1/chat/stream` | scope `llm.chat:invoke`; `stream: true`; normalized SSE events |
+| REST | `GET /metrics` | optional (off by default); `llm.metrics:read` unless made public |
 | MCP | `llm_models_list` | non-streaming catalog |
 | MCP | `llm_chat` | non-streaming completion; the center never executes tools |
 | REST admin | `POST /v1/admin/provider-accounts` | scope `llm.providers:admin`; key reference only |
@@ -159,8 +162,12 @@ App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.models:read`,
 - `messages` (roles `system | user | assistant | tool`, text content parts only),
   `tools` (caller-supplied JSON Schema definitions), `tool_choice`
   (`auto | none | required | {name}`), `max_output_tokens`, `stream`, `deadline_ms`
-  (end-to-end budget), optional `model` pin, `needs` (`tool_calling`), and
+  (end-to-end budget), optional `model` pin, `affinity`, `needs` (`tool_calling`), and
   `idempotency_key`.
+- `model` is a hard pin. `affinity` is a soft preference for a catalog model id: it is
+  tried first when it satisfies the request, otherwise normal capability selection runs.
+  An unknown or unsuitable affinity is not an error; the response `binding` echoes it, so
+  `binding.affinity != binding.model` shows the preference was not honored.
 - Capability-gated P1 parameters: `temperature`, `top_p`, `seed`, `stop` and
   `response_format` (`text | json_object | json_schema`). A model descriptor declares what it
   accepts; anything it does not accept is refused with `invalid_request`, never dropped.
@@ -168,12 +175,22 @@ App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.models:read`,
   slice instead of being ignored. Non-text content parts are rejected.
 - Responses include the normalized assistant message, `finish_reason`, `usage`
   (`source: provider | estimated`), `cost` (Decimal string, captured price version),
-  `binding` and `trace_id`.
+  `binding`, `fallback` and `trace_id`.
+- `fallback` lists the attempted bindings that did not serve, in attempt order (at most two).
+  It is empty when the first attempt succeeded.
 - Stream events: `response_started`, `text_delta`, `tool_call_started`,
   `tool_call_arguments_delta`, `tool_call_finished`, `usage`, `response_completed`, `error`.
+  The `response_completed` payload is the same `ChatResponse`, so it carries `fallback` too.
 - Normalized error codes: `invalid_request`, `context_length_exceeded`, `rate_limited`,
   `upstream_timeout`, `upstream_unavailable`, `content_filtered`, `deadline_exceeded`,
   `cancelled`, `quota_exceeded`, `not_entitled`.
+- Before the first output event, a failed attempt may fall back to the next eligible catalog
+  candidate: one initial attempt plus at most two fallbacks. `rate_limited`,
+  `upstream_timeout` and `upstream_unavailable` may reroute while the deadline budget
+  remains; `context_length_exceeded` only to a candidate whose context window fits the
+  request estimate (input estimate plus `max_output_tokens`). `content_filtered`,
+  `quota_exceeded`, `deadline_exceeded`, `not_entitled`, `invalid_request` and `cancelled`
+  never reroute. A pinned `model` stays exclusive, so a pin never switches models.
 - Once any output has been produced, failures are terminal (no silent retry or model
   switch). `content_filtered` is never rerouted or retried. A completed idempotency key
   replays the stored response when retention allows it, otherwise it answers `conflict`.
@@ -260,6 +277,22 @@ Semantics:
   deletes remaining expired rows, writing a count-only audit entry.
   `llm-center-db partitions --months-ahead N` pre-creates future months.
 
+## Operational metrics
+
+`LLM_CENTER_METRICS_ENABLED=true` mounts `GET /metrics`, a Prometheus text snapshot
+(`text/plain; version=0.0.4`) served by a custom FastAPI route. It is **off by default**:
+nothing is collected and the route does not exist unless a deployment asks for it.
+
+Recorded series: `llm_requests_total`, `llm_successes_total`, `llm_errors_total{code}`
+(normalized error code), `llm_fallbacks_total{from,to}` (catalog model ids) and the
+summary observations `llm_time_to_first_output_seconds` and
+`llm_request_latency_seconds` (`_sum` / `_count`).
+
+Access: when enabled, the route requires the `llm.metrics:read` scope unless
+`LLM_CENTER_METRICS_PUBLIC=true` makes it unauthenticated. Only make it public behind
+network-level protection (private ingress, firewall); the snapshot contains counters only,
+never prompts, responses or credentials.
+
 ### Configuration variables
 
 `LLM_CENTER_NAME`, `LLM_CENTER_PROVIDER_NAME`, `LLM_CENTER_PROVIDER_PROTOCOL`
@@ -276,7 +309,9 @@ Semantics:
 `LLM_CENTER_QUOTA_WINDOW_KIND` (`minute` | `hour` | `day`),
 `LLM_CENTER_QUOTA_WINDOW_TOKENS` (0 disables quota enforcement),
 `LLM_CENTER_SAMPLING` and `LLM_CENTER_STRUCTURED_OUTPUT` (comma-separated capability
-declarations for the configured model), and the `LLM_CENTER_CONTENT_*` variables above.
+declarations for the configured model), `LLM_CENTER_METRICS_ENABLED` and
+`LLM_CENTER_METRICS_PUBLIC` (the optional metrics route), and the `LLM_CENTER_CONTENT_*`
+variables above.
 
 The database CLI reads `LLM_CENTER_DB_HOST`, `LLM_CENTER_DB_PORT`,
 `LLM_CENTER_DB_USERNAME`, `LLM_CENTER_DB_PASSWORD`, `LLM_CENTER_DB_NAME`,
@@ -318,10 +353,10 @@ $env:LLM_CENTER_TEST_POSTGRES_SSLMODE = 'verify-full'
 - **Next**: background reclaim of quota reservations leaked by a hard disconnect, ledger
   and content partitioning at production volume, a Web management surface if operators
   need one, and BYOK/multi-key rotation.
-- **P1**: affinity routing, pre-first-output retry/fallback, capability-gated sampling
-  parameters (`temperature`, `top_p`, `seed`, ...), structured output (`json_object` /
-  `json_schema` strict), observability (TTFT, fallback count, cache hits), optional
-  embeddings/rerank when a real consumer exists.
+- **P1**: affinity routing, bounded pre-first-output fallback, metrics (TTFT, fallback
+  count), capability-gated sampling parameters (`temperature`, `top_p`, `seed`, ...) and
+  structured output (`json_object` / `json_schema` strict) are implemented; optional
+  embeddings/rerank is added when a real consumer exists.
 - **P2**: evaluation scores/quality feedback, richer principal/client quota policies,
   future multi-tenant schema isolation if the platform adopts it.
 

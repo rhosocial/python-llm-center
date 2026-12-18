@@ -7,7 +7,8 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   `1.0.0.dev1`, `requires-python >= 3.10`, developed on Python 3.14.
 - App identity: `app_id="llm"`, permissions `llm.chat:invoke`, `llm.models:read`,
   `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`,
-  `llm.content:read`, `llm.content:admin`; Keycloak client/audience default `llm-center`.
+  `llm.content:read`, `llm.content:admin`, `llm.metrics:read`; Keycloak client/audience
+  default `llm-center`.
 - CLI entry points: `python -m rhosocial.llm_center` and console script
   `llm-center-demo` (both map to `cli/__main__.py:main`).
 - Knowledge base: `.claude/rules/`, `.claude/commands/`, `.claude/skills/`,
@@ -66,6 +67,23 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   switch provider/model after output. `content_filtered` never reroutes. Before first
   output, errors are raised as protocol errors (REST JSON error / MCP `ToolError` / CLI
   exit code).
+- Pre-output fallback is bounded: one attempt plus at most two fallbacks across eligible
+  catalog candidates. Only `rate_limited`, `upstream_timeout`, `upstream_unavailable`
+  (while the deadline budget remains) and `context_length_exceeded` (only to a candidate
+  whose context window fits the estimate: input estimate + `max_output_tokens`) may
+  reroute; `content_filtered`, `quota_exceeded`, `deadline_exceeded`, `not_entitled`,
+  `invalid_request` and `cancelled` never do. `ChatResponse.fallback` (also inside the
+  `response_completed` payload) lists the attempted bindings that did not serve.
+- `affinity` is a soft model preference: the named catalog model is tried first when it
+  satisfies the request, otherwise normal capability selection runs. An unknown affinity is
+  not fatal and stays visible in `binding.affinity` (a miss is `affinity != model`). A
+  `model` pin remains hard and exclusive, so a pinned request never falls back to another
+  model.
+- Metrics are optional: `MetricsPort` (counters + observations) with a no-op default and an
+  in-memory Prometheus-text implementation; the services always record, so there are no
+  branches for "metrics absent". `GET /metrics` exists only with
+  `LLM_CENTER_METRICS_ENABLED`, and requires `llm.metrics:read` unless
+  `LLM_CENTER_METRICS_PUBLIC` deliberately makes it unauthenticated.
 - `deadline_ms` is an end-to-end budget: remaining time is passed to the provider call,
   checked after non-streaming completion and after every stream delta; async streaming reads
   each chunk under the remaining budget. Sync streaming relies on httpx timeouts plus the

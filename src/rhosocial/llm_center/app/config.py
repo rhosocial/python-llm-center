@@ -76,6 +76,10 @@ class LlmCenterConfig(BaseModel):
     keycloak_audience: str = Field(default="llm-center", min_length=1, max_length=200)
     keycloak_jwks_uri: str | None = None
     public_base_url: str | None = None
+    #: Mount ``GET /metrics``; off by default so nothing is exposed implicitly.
+    metrics_enabled: bool = False
+    #: When false the metrics route requires the ``llm.metrics:read`` scope.
+    metrics_public: bool = False
 
     @field_validator("base_url")
     @classmethod
@@ -144,6 +148,8 @@ class LlmCenterConfig(BaseModel):
             "keycloak_audience": source.get("LLM_CENTER_KEYCLOAK_AUDIENCE", "llm-center"),
             "keycloak_jwks_uri": source.get("LLM_CENTER_KEYCLOAK_JWKS_URI") or None,
             "public_base_url": source.get("LLM_CENTER_PUBLIC_BASE_URL") or None,
+            "metrics_enabled": source.get("LLM_CENTER_METRICS_ENABLED", "false"),
+            "metrics_public": source.get("LLM_CENTER_METRICS_PUBLIC", "false"),
         }
         return cls.model_validate(raw)
 
