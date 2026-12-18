@@ -22,6 +22,10 @@ class OpenAICompatibleSettings(BaseModel):
     provider_name: str = Field(default="openai-compatible", min_length=1, max_length=64)
     timeout_seconds: float = Field(default=60.0, gt=0)
     stream_usage: bool = True
+    #: Optional app attribution. OpenRouter shows it in its dashboard as the
+    #: application name and referrer instead of "Unknown".
+    app_name: str = Field(default="", max_length=200)
+    app_url: str = Field(default="", max_length=500)
 
     @field_validator("base_url")
     @classmethod
@@ -29,6 +33,19 @@ class OpenAICompatibleSettings(BaseModel):
         normalized = value.strip().rstrip("/")
         if not normalized.startswith(("http://", "https://")):
             raise ValueError("base_url must start with http:// or https://")
+        return normalized
+
+    @field_validator("app_name")
+    @classmethod
+    def normalize_app_name(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("app_url")
+    @classmethod
+    def validate_app_url(cls, value: str) -> str:
+        normalized = value.strip().rstrip("/")
+        if normalized and not normalized.startswith(("http://", "https://")):
+            raise ValueError("app_url must start with http:// or https://")
         return normalized
 
     def has_api_key(self) -> bool:
@@ -41,3 +58,16 @@ class OpenAICompatibleSettings(BaseModel):
         if not secret:
             return {}
         return {"Authorization": f"Bearer {secret}"}
+
+    def attribution_headers(self) -> dict[str, str]:
+        """Optional caller identification; OpenRouter reads these two."""
+        headers: dict[str, str] = {}
+        if self.app_name:
+            headers["X-Title"] = self.app_name
+        if self.app_url:
+            headers["HTTP-Referer"] = self.app_url
+        return headers
+
+    def request_headers(self) -> dict[str, str]:
+        """Everything sent with a provider request: auth plus attribution."""
+        return {**self.authorization_headers(), **self.attribution_headers()}

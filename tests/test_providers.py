@@ -91,6 +91,21 @@ def test_settings_validation_and_secret_redaction() -> None:
     with pytest.raises(ValueError):
         OpenAICompatibleSettings(base_url="ftp://x.example")
 
+    attributed = OpenAICompatibleSettings(
+        base_url="https://provider.example/v1",
+        api_key=SecretStr("sk-test"),
+        app_name="LLM Center",
+        app_url="https://llm.example/",
+    )
+    assert attributed.request_headers() == {
+        "Authorization": "Bearer sk-test",
+        "X-Title": "LLM Center",
+        "HTTP-Referer": "https://llm.example",
+    }
+    assert resolved.request_headers() == {"Authorization": "Bearer sk-test"}
+    with pytest.raises(ValueError):
+        OpenAICompatibleSettings(base_url="https://x.example", app_url="ftp://x.example")
+
 
 def test_sync_complete_request_and_reply() -> None:
     captured: dict[str, Any] = {}
@@ -116,6 +131,26 @@ def test_sync_complete_request_and_reply() -> None:
     assert reply.message.content[0].text == "hello"
     assert reply.usage is not None
     assert reply.usage.input_tokens == 3
+
+
+def test_sync_provider_sends_attribution_headers() -> None:
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.update({key.lower(): value for key, value in request.headers.items()})
+        return httpx.Response(200, json=completion_body())
+
+    attributed = OpenAICompatibleSettings(
+        base_url="https://provider.example/v1",
+        api_key=SecretStr("sk-test"),
+        app_name="python-llm-center",
+        app_url="https://github.com/rhosocial/python-llm-center",
+    )
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        OpenAICompatibleProvider(attributed, client=client).complete(make_call())
+
+    assert captured["x-title"] == "python-llm-center"
+    assert captured["http-referer"] == "https://github.com/rhosocial/python-llm-center"
 
 
 def test_sync_stream_decodes_sse() -> None:

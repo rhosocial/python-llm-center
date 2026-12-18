@@ -121,6 +121,7 @@ class ModelCatalog:
             "sampling": list(self.requested_sampling(request)),
             "structured_output": self.requested_structured_output(request),
         }
+
     def select_embedding(self, request: EmbeddingsRequest) -> ModelSelection:
         """Select a model that declares the embeddings capability."""
         return self.selection_for(self.embedding_candidate(request.model))

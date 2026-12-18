@@ -224,6 +224,24 @@ def test_settings_reads_named_env_and_cli_overrides() -> None:
     assert settings.upstream_model == "override-model"
     assert settings.api_key.get_secret_value() == "sk-other"
     assert settings.openai_settings().has_api_key() is True
+
+
+def test_app_attribution_env_reaches_provider_headers() -> None:
+    env = {
+        **ENV,
+        "LLM_CENTER_APP_NAME": "python-llm-center",
+        "LLM_CENTER_APP_URL": "https://github.com/rhosocial/python-llm-center",
+    }
+    cli = LightweightCli(env=env)
+    settings = cli.settings_for(cli.build_parser().parse_args(["hi"]))
+    headers = settings.openai_settings().request_headers()
+    assert headers["X-Title"] == "python-llm-center"
+    assert headers["HTTP-Referer"] == "https://github.com/rhosocial/python-llm-center"
+
+    plain = LightweightCli(env=ENV)
+    default = plain.settings_for(plain.build_parser().parse_args(["hi"]))
+    assert default.openai_settings().request_headers().get("X-Title") == "LLM Center"
+    assert "HTTP-Referer" not in default.openai_settings().request_headers()
     assert "sk-other" not in settings.model_dump_json()
 
 

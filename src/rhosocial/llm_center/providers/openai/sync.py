@@ -39,7 +39,7 @@ class OpenAICompatibleProvider:
         return f"{self._settings.base_url}/chat/completions"
 
     def request_headers(self) -> dict[str, str]:
-        return self._settings.authorization_headers()
+        return self._settings.request_headers()
 
     def ensure_success(self, response: httpx.Response, *, read_body: bool = False) -> None:
         if 200 <= response.status_code < 300:

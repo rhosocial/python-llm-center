@@ -41,7 +41,7 @@ class AsyncOpenAICompatibleProvider:
         return f"{self._settings.base_url}/chat/completions"
 
     def request_headers(self) -> dict[str, str]:
-        return self._settings.authorization_headers()
+        return self._settings.request_headers()
 
     async def ensure_success(
         self,
