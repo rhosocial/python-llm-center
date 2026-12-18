@@ -98,7 +98,12 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   per-delta check (no preemptive thread kill of a blocked sync read).
 - Capability gating: sampling parameters (`temperature`, `top_p`, `seed`, `stop`) and
   structured output (`json_object`, `json_schema`) are only accepted when the selected
-  model descriptor declares them; otherwise `invalid_request`, never a silent drop.
+  model descriptor declares them; otherwise `invalid_request`, never a silent drop. After
+  gating, each protocol codec maps a parameter onto its documented wire field or raises
+  `invalid_request` naming it: Anthropic Messages refuses `temperature`/`top_p`/`seed` and
+  `json_object`, and maps `stop` to `stop_sequences`; OpenAI Responses refuses `seed`/`stop`;
+  OpenAI Chat names the output budget `max_completion_tokens` by default
+  (`LLM_CENTER_MAX_TOKENS_FIELD=max_tokens` for legacy gateways).
 - Usage: provider-reported counts are `source=provider`; when absent, estimate and mark
   `source=estimated`. Cost: `Decimal` only, computed against the price version captured at
   selection, serialized as a string. Never use float for money. Usage carries cached,

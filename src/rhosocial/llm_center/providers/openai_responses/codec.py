@@ -28,6 +28,8 @@ from ...contracts.models import (
     AssistantMessage,
     ChatRequest,
     FinishReason,
+    JsonSchemaFormat,
+    ResponseFormat,
     TextPart,
     ToolCall,
     ToolDefinition,
@@ -58,10 +60,13 @@ class ResponsesCodec(WireCodec):
     def build_payload(cls, call: ProviderCall, *, stream: bool) -> dict[str, Any]:
         """Translate one normalized request into a Responses body.
 
-        Every wire-relevant contract field is mapped: model, input, tools,
-        tool choice, output budget and streaming. Center-only fields
-        (``deadline_ms``, ``idempotency_key``, ``needs``) never belong on the
-        provider wire; ``extensions`` are already rejected by the contract.
+        Every contract parameter is either mapped onto its documented
+        Responses field or explicitly rejected: ``temperature`` / ``top_p``
+        are mapped, ``seed`` and ``stop`` are refused (the Responses reference
+        has no such parameters) and ``response_format`` becomes
+        ``text.format``. Center-only fields (``deadline_ms``,
+        ``idempotency_key``, ``needs``) never belong on the provider wire;
+        ``extensions`` are already rejected by the contract.
         """
         request = call.request
         payload: dict[str, Any] = {
@@ -70,11 +75,51 @@ class ResponsesCodec(WireCodec):
             "max_output_tokens": request.max_output_tokens,
             "stream": stream,
         }
+        if request.temperature is not None:
+            payload["temperature"] = request.temperature
+        if request.top_p is not None:
+            payload["top_p"] = request.top_p
+        if request.seed is not None:
+            cls.reject_unsupported(
+                "seed",
+                protocol="openai_responses",
+                reason="the Responses API reference has no seed parameter",
+            )
+        if request.stop:
+            cls.reject_unsupported(
+                "stop",
+                protocol="openai_responses",
+                reason="the Responses API reference has no stop parameter",
+            )
+        if request.response_format != "text":
+            payload["text"] = {"format": cls.build_text_format(request.response_format)}
         if request.tools:
             payload["tools"] = [cls.build_tool(tool) for tool in request.tools]
         if request.tools or request.tool_choice != "auto":
             payload["tool_choice"] = cls.build_tool_choice(request)
         return payload
+
+    @classmethod
+    def build_text_format(cls, response_format: ResponseFormat) -> dict[str, Any]:
+        """Translate the structured-output shape into ``text.format``.
+
+        ``name`` is sent because the Responses format object documents it;
+        ``description`` is a contract-side label with no documented Responses
+        slot and is intentionally not transmitted.
+        """
+        if response_format == "json_object":
+            return {"type": "json_object"}
+        if isinstance(response_format, JsonSchemaFormat):
+            return {
+                "type": "json_schema",
+                "name": response_format.name,
+                "schema": response_format.json_schema,
+                "strict": response_format.strict,
+            }
+        raise InvalidRequest(
+            "response_format is not a provider payload",
+            details={"field": "response_format"},
+        )
 
     @classmethod
     def build_input(cls, request: ChatRequest) -> list[dict[str, Any]]:

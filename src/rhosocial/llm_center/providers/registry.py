@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from .anthropic.settings import AnthropicSettings
 from .base import AsyncChatProvider, ChatProvider
-from .openai.settings import OpenAICompatibleSettings
+from .openai.settings import MaxTokensField, OpenAICompatibleSettings
 
 ProviderProtocolName: TypeAlias = Literal[
     "openai_chat",
@@ -41,6 +41,8 @@ class ProviderConnection(BaseModel):
     provider_name: str = Field(default="openai-compatible", min_length=1, max_length=64)
     timeout_seconds: float = Field(default=60.0, gt=0)
     stream_usage: bool = True
+    #: Output-budget wire field for OpenAI Chat Completions deployments.
+    max_tokens_field: MaxTokensField = "max_completion_tokens"
     anthropic_version: str = Field(default="2023-06-01", min_length=1, max_length=32)
     #: Optional app attribution, forwarded by OpenAI-compatible protocols.
     app_name: str = Field(default="", max_length=200)
@@ -97,6 +99,7 @@ class ProviderRegistry:
             provider_name=connection.provider_name,
             timeout_seconds=connection.timeout_seconds,
             stream_usage=connection.stream_usage,
+            max_tokens_field=connection.max_tokens_field,
             app_name=connection.app_name,
             app_url=connection.app_url,
         )
