@@ -95,6 +95,15 @@
     provisioning and `local_user_id` / `caller_app_id` / `parent_request_id` request
     columns, the disabled principal refusal on REST and SSE, and the
     `X-Request-Id` / `traceparent` echo.
+  - `tests/test_config_session.py`: the rotating code (current and previous window
+    accepted, outside refused, malformed refused), the IP allowlist (loopback default,
+    CIDR, invalid entries), the typed settings registry (unknown keys and invalid values
+    refused), the AES-GCM settings cipher (round trip, AAD binding, missing/invalid master
+    key), secrets encrypted at rest (plaintext absent from the row and the audit), set/unset
+    audit, the configuration overlay (`with_overrides`, `build(settings_overrides=...)`),
+    session expiry/completion, the Web gate (code form -> settings form), source-address
+    denial, CSRF rejection, save + audit rows, finish completing the session, and the CLI
+    `--configure-once` output plus its loop exit.
 - `tests/test_postgres_operational_state_round_trip` (in `tests/test_postgres_integration.py`)
   is opt-in: it runs the real migrations and repositories against a scratch schema on a
   real PostgreSQL server when `LLM_CENTER_TEST_POSTGRES_HOST` is set, and is skipped

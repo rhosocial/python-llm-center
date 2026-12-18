@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from rhosocial.agentplane.security.base import RateLimit
 
 from ..contracts.catalog import ModelCatalog
+from ..contracts.config import StoredSettings
 from ..contracts.content import ContentPolicy, RetentionMode
 from ..contracts.models import (
     InputModality,
@@ -90,6 +91,10 @@ class LlmCenterConfig(BaseModel):
     content_keys: SecretStr = Field(default_factory=lambda: SecretStr(""))
     content_active_key: str = Field(default="", max_length=64)
     content_redact_patterns: tuple[str, ...] = ()
+    #: Master key of stored-secret encryption (AES-GCM); never persisted.
+    master_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    #: Lifetime of a CLI-started configuration session.
+    config_session_ttl_seconds: int = Field(default=600, ge=60, le=3600)
     keycloak_issuer: str | None = None
     keycloak_audience: str = Field(default="llm-center", min_length=1, max_length=200)
     keycloak_jwks_uri: str | None = None
@@ -201,6 +206,10 @@ class LlmCenterConfig(BaseModel):
                 for item in source.get("LLM_CENTER_CONTENT_REDACT_PATTERNS", "").split(",")
                 if item.strip()
             ),
+            "master_key": source.get("LLM_CENTER_MASTER_KEY", ""),
+            "config_session_ttl_seconds": source.get(
+                "LLM_CENTER_CONFIG_SESSION_TTL_SECONDS", "600"
+            ),
             "keycloak_issuer": source.get("LLM_CENTER_KEYCLOAK_ISSUER") or None,
             "keycloak_audience": source.get("LLM_CENTER_KEYCLOAK_AUDIENCE", "llm-center"),
             "keycloak_jwks_uri": source.get("LLM_CENTER_KEYCLOAK_JWKS_URI") or None,
@@ -221,6 +230,26 @@ class LlmCenterConfig(BaseModel):
             "docs_enabled": source.get("LLM_CENTER_DOCS_ENABLED", "true"),
         }
         return cls.model_validate(raw)
+
+    def with_overrides(
+        self,
+        overrides: Mapping[str, str] | StoredSettings,
+    ) -> LlmCenterConfig:
+        """A validated copy with stored settings applied over this configuration.
+
+        Database settings win for the keys they carry; every other field keeps
+        its configured value, so the environment stays the fallback. Unknown
+        keys and invalid values raise instead of being ignored.
+        """
+        stored = (
+            overrides
+            if isinstance(overrides, StoredSettings)
+            else StoredSettings.from_stored(overrides)
+        )
+        updates = stored.config_updates()
+        if not updates:
+            return self
+        return LlmCenterConfig.model_validate({**self.model_dump(), **updates})
 
     def openai_settings(self) -> OpenAICompatibleSettings:
         """The provider connection settings for this configuration."""

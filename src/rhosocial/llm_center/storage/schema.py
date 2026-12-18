@@ -14,9 +14,10 @@ content retention (migration 2), ``POLICY_MODELS`` the provider key versions
 and quota policies (migration 4), ``EVAL_MODELS`` the evaluation scores
 (migration 5), ``DELEGATION_MODELS`` the delegated access links and their
 use audit (migration 7), ``ATTEMPT_MODELS`` the per-attempt facts behind
-provider health (migration 8) and ``USER_MODELS`` the local users with their
-lifecycle audit (migration 9). ``MODELS`` is the union used by bootstrap and
-tests.
+provider health (migration 8), ``USER_MODELS`` the local users with their
+lifecycle audit (migration 9) and ``SETTINGS_MODELS`` the stored deployment
+settings, their audit trail and the CLI-started configuration sessions
+(migration 10). ``MODELS`` is the union used by bootstrap and tests.
 
 Uniqueness is part of the design, not an optimization: one catalog entry per
 ``(model_id, revision)``, one price per version, one idempotency key per
@@ -31,6 +32,8 @@ from typing import Any
 from rhosocial.agentplane.core.storage.base import SchemaState
 
 from .records import (
+    AsyncConfigAuditRecord,
+    AsyncConfigSessionRecord,
     AsyncContentAuditRecord,
     AsyncContentRecord,
     AsyncDelegatedLinkRecord,
@@ -48,6 +51,7 @@ from .records import (
     AsyncRequestAttemptRecord,
     AsyncRequestRecord,
     AsyncSchemaMigrationRecord,
+    AsyncSystemSettingRecord,
     AsyncUsageLedgerRecord,
 )
 
@@ -104,6 +108,13 @@ class LlmSchema:
         AsyncLocalUserAuditRecord,
     )
 
+    #: Migration 10: stored settings, their audit log and configuration sessions.
+    SETTINGS_MODELS: tuple[Any, ...] = (
+        AsyncSystemSettingRecord,
+        AsyncConfigAuditRecord,
+        AsyncConfigSessionRecord,
+    )
+
     MODELS: tuple[Any, ...] = (
         BASE_MODELS
         + CONTENT_MODELS
@@ -112,6 +123,7 @@ class LlmSchema:
         + DELEGATION_MODELS
         + ATTEMPT_MODELS
         + USER_MODELS
+        + SETTINGS_MODELS
     )
 
     #: ``(table, index name, columns)`` -- enforced by the database, not by hope.
@@ -295,6 +307,25 @@ class LlmSchema:
 
     USER_INDEXES: tuple[Index, ...] = USER_UNIQUE_INDEXES + USER_SECONDARY_INDEXES
 
+    #: Migration 10: the audit trail over settings and configuration sessions.
+    SETTINGS_INDEXES: tuple[Index, ...] = (
+        (
+            "llm_config_audit",
+            "ix_llm_config_audit_created",
+            ("created_at",),
+        ),
+        (
+            "llm_config_audit",
+            "ix_llm_config_audit_key",
+            ("setting_key", "created_at"),
+        ),
+        (
+            "llm_config_sessions",
+            "ix_llm_config_sessions_expiry",
+            ("expires_at",),
+        ),
+    )
+
     UNIQUE_INDEXES: tuple[Index, ...] = (
         BASE_UNIQUE_INDEXES
         + CONTENT_UNIQUE_INDEXES
@@ -347,6 +378,10 @@ class LlmSchema:
         return tuple(model.table_name() for model in cls.USER_MODELS)
 
     @classmethod
+    def settings_table_names(cls) -> tuple[str, ...]:
+        return tuple(model.table_name() for model in cls.SETTINGS_MODELS)
+
+    @classmethod
     async def create_schema(cls, backend: Any, schema: str | None = None) -> None:
         """Create the application schema (PostgreSQL only; SQLite has none)."""
         target = schema or cls.SCHEMA
@@ -379,6 +414,7 @@ class LlmSchema:
             + cls.DELEGATION_INDEXES
             + cls.ATTEMPT_INDEXES
             + cls.USER_INDEXES
+            + cls.SETTINGS_INDEXES
         )
         unique = {entry[:2] for entry in cls.UNIQUE_INDEXES}
         for table, name, columns in selected:

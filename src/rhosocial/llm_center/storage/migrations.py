@@ -150,6 +150,12 @@ class LlmMigrator:
                 ),
             ),
         ),
+        Migration(
+            version=10,
+            name="stored settings, config audit and sessions",
+            tables=LlmSchema.SETTINGS_MODELS,
+            indexes=LlmSchema.SETTINGS_INDEXES,
+        ),
     )
 
     def __init__(self, backend: Any, *, schema: str | None = LlmSchema.SCHEMA) -> None:
