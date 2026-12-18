@@ -288,3 +288,153 @@ msgstr "Провайдер идентификации для Web не настр
 msgid "The login could not be completed. Start again."
 msgstr "Не удалось завершить вход. Начните заново."
 
+msgid "All times are UTC."
+msgstr "Все время указано в UTC."
+
+msgid "All"
+msgstr "Все"
+
+msgid "Average latency over time"
+msgstr "Средняя задержка во времени"
+
+msgid "Average TTFT"
+msgstr "Среднее время до первого токена"
+
+msgid "Back to the request log"
+msgstr "Назад к журналу запросов"
+
+msgid "Bucket"
+msgstr "Интервал"
+
+msgid "Buckets"
+msgstr "Интервалы"
+
+msgid "By model"
+msgstr "По модели"
+
+msgid "By status"
+msgstr "По статусу"
+
+msgid "Cache write tokens"
+msgstr "Токены записи в кеш"
+
+msgid "Cached tokens"
+msgstr "Токены из кеша"
+
+msgid "Client"
+msgstr "Клиент"
+
+msgid "Cost over time"
+msgstr "Стоимость во времени"
+
+msgid "Created"
+msgstr "Создан"
+
+msgid "Day"
+msgstr "День"
+
+msgid "Fallback count"
+msgstr "Число резервных попыток"
+
+msgid "Fallbacks"
+msgstr "Резервные попытки"
+
+msgid "Filter"
+msgstr "Фильтровать"
+
+msgid "Filters"
+msgstr "Фильтры"
+
+msgid "Hour"
+msgstr "Час"
+
+msgid "Maximum"
+msgstr "Максимум"
+
+msgid "Next"
+msgstr "Далее"
+
+msgid "No request matches the filter."
+msgstr "Ни один запрос не соответствует фильтру."
+
+msgid "No usage in this window."
+msgstr "В этом окне нет использования."
+
+msgid "Pagination"
+msgstr "Постраничная навигация"
+
+msgid "Previous"
+msgstr "Назад"
+
+msgid "Principal"
+msgstr "Субъект"
+
+msgid "Principal issuer"
+msgstr "Издатель субъекта"
+
+msgid "Principal subject"
+msgstr "Идентификатор субъекта"
+
+msgid "Reasoning tokens"
+msgstr "Токены рассуждения"
+
+msgid "Request details"
+msgstr "Детали запроса"
+
+msgid "Request log"
+msgstr "Журнал запросов"
+
+msgid "Requests over time"
+msgstr "Запросы во времени"
+
+msgid "Requests, tokens, cost and latency over time."
+msgstr "Запросы, токены, стоимость и задержка во времени."
+
+msgid "Reset"
+msgstr "Сбросить"
+
+msgid "Revision"
+msgstr "Ревизия"
+
+msgid "Since"
+msgstr "С"
+
+msgid "Status"
+msgstr "Статус"
+
+msgid "Summary"
+msgstr "Сводка"
+
+msgid "Time"
+msgstr "Время"
+
+msgid "Time to first token"
+msgstr "Время до первого токена"
+
+msgid "Tokens"
+msgstr "Токены"
+
+msgid "Tokens over time"
+msgstr "Токены во времени"
+
+msgid "Trace id"
+msgstr "Идентификатор трассировки"
+
+msgid "Until"
+msgstr "По"
+
+msgid "Usage"
+msgstr "Использование"
+
+msgid "Usage overview"
+msgstr "Обзор использования"
+
+msgid "Usage source"
+msgstr "Источник использования"
+
+msgid "Price version"
+msgstr "Версия цены"
+
+msgid "Your requests, newest first. Content is never shown here."
+msgstr "Ваши запросы, сначала новые. Содержимое здесь никогда не отображается."
+

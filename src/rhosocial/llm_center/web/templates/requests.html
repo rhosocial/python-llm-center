@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Request log") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Request log") }}</h1>
+<p class="muted">{{ _("Your requests, newest first. Content is never shown here.") }}</p>
+
+<form class="card form filters" method="get" action="/requests">
+  <h2>{{ _("Filters") }}</h2>
+  <div class="field-row">
+    <label for="since">{{ _("Since") }}</label>
+    <input id="since" name="since" type="datetime-local" value="{{ filters.since.strftime('%Y-%m-%dT%H:%M') if filters.since else '' }}">
+    <label for="until">{{ _("Until") }}</label>
+    <input id="until" name="until" type="datetime-local" value="{{ filters.until.strftime('%Y-%m-%dT%H:%M') if filters.until else '' }}">
+  </div>
+  <div class="field-row">
+    <label for="model_id">{{ _("Model") }}</label>
+    <input id="model_id" name="model_id" type="text" value="{{ filters.model_id or '' }}">
+    <label for="status">{{ _("Status") }}</label>
+    <select id="status" name="status">
+      <option value="">{{ _("All") }}</option>
+      <option value="succeeded" {% if filters.status == 'succeeded' %}selected{% endif %}>{{ _("Succeeded") }}</option>
+      <option value="failed" {% if filters.status == 'failed' %}selected{% endif %}>{{ _("Failed") }}</option>
+    </select>
+  </div>
+  {% if can_filter_principals %}
+  <div class="field-row">
+    <label for="principal_issuer">{{ _("Principal issuer") }}</label>
+    <input id="principal_issuer" name="principal_issuer" type="text" value="{{ filters.principal_issuer or '' }}">
+    <label for="principal_subject">{{ _("Principal subject") }}</label>
+    <input id="principal_subject" name="principal_subject" type="text" value="{{ filters.principal_subject or '' }}">
+  </div>
+  {% endif %}
+  <div class="actions">
+    <button type="submit">{{ _("Filter") }}</button>
+    <a class="link-button" href="/requests">{{ _("Reset") }}</a>
+  </div>
+</form>
+
+{% if page.entries %}
+<table class="data">
+  <thead>
+    <tr>
+      <th>{{ _("Time") }}</th>
+      <th>{{ _("Request") }}</th>
+      {% if can_filter_principals %}<th>{{ _("Principal") }}</th>{% endif %}
+      <th>{{ _("Model") }}</th>
+      <th>{{ _("Status") }}</th>
+      <th>{{ _("Tokens") }}</th>
+      <th>{{ _("Cost") }}</th>
+      <th>{{ _("Latency") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for entry in page.entries %}
+    <tr>
+      <td>{{ entry.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+      <td><a href="/requests/{{ entry.request_id }}">#{{ entry.request_id }}</a></td>
+      {% if can_filter_principals %}<td>{{ entry.principal_subject }} <span class="badge">{{ entry.principal_type }}</span></td>{% endif %}
+      <td>{{ entry.model_id }}</td>
+      <td><span class="badge status-{{ entry.status }}">{{ entry.status }}</span></td>
+      <td>{{ entry.input_tokens }} / {{ entry.output_tokens }}</td>
+      <td>{{ entry.cost_amount }} {{ entry.cost_currency }}</td>
+      <td>{{ entry.latency_ms }} ms{% if entry.ttft_ms is not none %} · TTFT {{ entry.ttft_ms }} ms{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="muted">{{ _("Showing") }} {{ page.entries | length }} / {{ page.total }}</p>
+{% else %}
+<p class="muted">{{ _("No request matches the filter.") }}</p>
+{% endif %}
+
+{% if pagination.previous_href or pagination.next_href %}
+<nav class="pagination" aria-label="{{ _('Pagination') }}">
+  {% if pagination.previous_href %}<a class="button" href="{{ pagination.previous_href }}">{{ _("Previous") }}</a>{% endif %}
+  {% if pagination.next_href %}<a class="button" href="{{ pagination.next_href }}">{{ _("Next") }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

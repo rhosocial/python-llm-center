@@ -21,7 +21,7 @@ import logging
 import secrets
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -29,7 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment
 from pydantic import BaseModel, ConfigDict
 from rhosocial.agentplane.context import ActionContext
-from rhosocial.agentplane.errors import AgentplaneError, ServiceUnavailable
+from rhosocial.agentplane.errors import AgentplaneError, NotFound, ServiceUnavailable
 from rhosocial.agentplane.shell.rest.errors import status_for
 from rhosocial.agentplane.shell.web.base import Page, environment, render_page
 
@@ -38,10 +38,16 @@ from ..app.config import LlmCenterConfig
 from ..contracts.admin import UsageQuery
 from ..contracts.content import ContentReadInput
 from ..contracts.models import ChatRequest, ChatResponse, Message, TextPart
+from ..contracts.observability import (
+    RequestLogEntry,
+    RequestLogQuery,
+    UsageBucketQuery,
+)
 from ..contracts.scopes import Scopes
 from ..services.async_ import AsyncChatService
 from ..storage.content import AsyncContentRepository
 from ..storage.repositories import AsyncCatalogRepository, AsyncUsageRepository
+from .charts import UsageCharts
 from .csrf import CsrfProtector, CsrfRejectedError
 from .i18n import WebI18n
 from .identity import IdentityError, IdentityProvider, LoginTransaction, Pkce, WebIdentity
@@ -102,6 +108,43 @@ class AdminSection(BaseModel):
     href: str
 
 
+class Pagination(BaseModel):
+    """Prev/next links of one offset page, the active filters preserved."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    limit: int
+    offset: int
+    total: int
+    previous_href: str | None = None
+    next_href: str | None = None
+
+    @staticmethod
+    def href(query: RequestLogQuery, offset: int, path: str) -> str:
+        """One page URL: the query as parameters with the offset replaced."""
+        params = query.model_dump(mode="json", exclude_none=True)
+        params["offset"] = offset
+        return f"{path}?{urlencode(params)}"
+
+    @classmethod
+    def of(cls, query: RequestLogQuery, total: int, path: str = "/requests") -> Pagination:
+        previous = (
+            cls.href(query, max(0, query.offset - query.limit), path) if query.offset > 0 else None
+        )
+        following = (
+            cls.href(query, query.offset + query.limit, path)
+            if query.offset + query.limit < total
+            else None
+        )
+        return cls(
+            limit=query.limit,
+            offset=query.offset,
+            total=total,
+            previous_href=previous,
+            next_href=following,
+        )
+
+
 class WebTemplates:
     """Per-language Jinja environments over the real template directory.
 
@@ -155,6 +198,18 @@ class WebRoutes:
     LANGUAGE_MAX_AGE_SECONDS = 31_536_000
     STATIC_PREFIX = "/static/web"
     PLAYGROUND_MAX_OUTPUT_TOKENS = 1024
+    #: Query parameters each page understands; its typed model parses them.
+    REQUEST_FILTERS = (
+        "since",
+        "until",
+        "model_id",
+        "status",
+        "principal_issuer",
+        "principal_subject",
+        "limit",
+        "offset",
+    )
+    USAGE_FILTERS = ("since", "until", "bucket", "principal_issuer", "principal_subject")
     #: Any of these opens the administration index.
     ADMIN_SCOPES = frozenset(
         {
@@ -221,9 +276,12 @@ class WebRoutes:
             ("/", self.index, ["GET"]),
             ("/models", self.models, ["GET"]),
             ("/docs", self.docs, ["GET"]),
+            ("/requests", self.requests, ["GET"]),
+            ("/requests/{request_id}", self.request_detail, ["GET"]),
             ("/playground", self.playground, ["GET"]),
             ("/playground/chat", self.playground_chat, ["POST"]),
             ("/admin", self.admin, ["GET"]),
+            ("/admin/usage", self.admin_usage, ["GET"]),
             ("/admin/providers", self.admin_providers, ["GET"]),
             ("/admin/content", self.admin_content_lookup, ["GET"]),
             ("/admin/content/{request_id}", self.admin_content, ["GET"]),
@@ -425,6 +483,50 @@ class WebRoutes:
             base_url=self._config.public_base_url or "",
         )
 
+    async def requests(self, request: Request) -> Response:
+        """The request log: own rows only, unless the caller may read usage."""
+        session = self.require_session(self.session(request), next_path=request.url.path)
+        repository = self.require_usage()
+        query = RequestLogQuery.from_protocol_data(self.query_values(request, self.REQUEST_FILTERS))
+        if not session.has_scope(Scopes.USAGE_READ):
+            query = query.model_copy(
+                update={
+                    "principal_issuer": session.principal.issuer,
+                    "principal_subject": session.principal.subject,
+                }
+            )
+        page = await repository.list_requests(query)
+        return self.render(
+            request,
+            "requests.html",
+            session=session,
+            page=page,
+            filters=query,
+            pagination=Pagination.of(query, page.total),
+            can_filter_principals=session.has_scope(Scopes.USAGE_READ),
+        )
+
+    async def request_detail(self, request: Request, request_id: int) -> Response:
+        """One request's metadata; a developer only sees their own rows."""
+        session = self.require_session(self.session(request), next_path=request.url.path)
+        repository = self.require_usage()
+        entry = await repository.get_request(request_id)
+        if entry is None:
+            raise NotFound("request does not exist", details={"request_id": request_id})
+        if not session.has_scope(Scopes.USAGE_READ) and not self.owns(session, entry):
+            raise ForbiddenPageError(Scopes.USAGE_READ)
+        return self.render(request, "request_detail.html", session=session, entry=entry)
+
+    @staticmethod
+    def owns(session: WebSession, entry: RequestLogEntry) -> bool:
+        """Whether the entry belongs to the session's own principal."""
+        principal = session.principal
+        return (
+            entry.principal_issuer == principal.issuer
+            and entry.principal_subject == principal.subject
+            and entry.principal_type == principal.principal_type
+        )
+
     async def playground(self, request: Request) -> Response:
         session = self.require_scope(
             self.session(request), Scopes.CHAT_INVOKE, next_path=request.url.path
@@ -503,6 +605,14 @@ class WebRoutes:
             self.session(request), self.ADMIN_SCOPES, next_path=request.url.path
         )
         sections: list[AdminSection] = []
+        if session.has_scope(Scopes.USAGE_READ):
+            sections.append(
+                AdminSection(
+                    title="Usage",
+                    description="Requests, tokens, cost and latency over time.",
+                    href="/admin/usage",
+                )
+            )
         if session.has_scope(Scopes.PROVIDERS_READ):
             sections.append(
                 AdminSection(
@@ -512,6 +622,23 @@ class WebRoutes:
                 )
             )
         return self.render(request, "admin.html", session=session, sections=sections)
+
+    async def admin_usage(self, request: Request) -> Response:
+        """The usage aggregate: buckets, totals, charts and per-model/status tables."""
+        session = self.require_scope(
+            self.session(request), Scopes.USAGE_READ, next_path=request.url.path
+        )
+        repository = self.require_usage()
+        query = UsageBucketQuery.from_protocol_data(self.query_values(request, self.USAGE_FILTERS))
+        series = await repository.usage_series(query, now=self._clock.now())
+        return self.render(
+            request,
+            "admin_usage.html",
+            session=session,
+            series=series,
+            filters=query,
+            charts=UsageCharts.of(series),
+        )
 
     async def admin_providers(self, request: Request) -> Response:
         session = self.require_scope(
@@ -701,6 +828,19 @@ class WebRoutes:
         """Translate one interface string into the request's language."""
         text = self._i18n.translations(self.language_tag(request)).gettext(msgid)
         return text % params if params else text
+
+    def require_usage(self) -> AsyncUsageRepository:
+        """The usage repository, or the normalized 503 when storage is absent."""
+        if self._usage is None:
+            raise ServiceUnavailable("operational storage is not configured")
+        return self._usage
+
+    @staticmethod
+    def query_values(request: Request, names: tuple[str, ...]) -> dict[str, str]:
+        """The non-empty query parameters among *names*, as raw strings."""
+        return {
+            name: request.query_params[name] for name in names if request.query_params.get(name)
+        }
 
     def require_session(self, session: WebSession | None, *, next_path: str) -> WebSession:
         if session is None:

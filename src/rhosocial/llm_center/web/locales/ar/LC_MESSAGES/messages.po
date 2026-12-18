@@ -288,3 +288,153 @@ msgstr "لم يتم تكوين مزوّد هوية الويب."
 msgid "The login could not be completed. Start again."
 msgstr "تعذّر إكمال تسجيل الدخول. ابدأ من جديد."
 
+msgid "All times are UTC."
+msgstr "جميع الأوقات بتوقيت UTC."
+
+msgid "All"
+msgstr "الكل"
+
+msgid "Average latency over time"
+msgstr "متوسط زمن الاستجابة عبر الزمن"
+
+msgid "Average TTFT"
+msgstr "متوسط زمن أول إخراج (TTFT)"
+
+msgid "Back to the request log"
+msgstr "العودة إلى سجل الطلبات"
+
+msgid "Bucket"
+msgstr "الفترة"
+
+msgid "Buckets"
+msgstr "الفترات"
+
+msgid "By model"
+msgstr "حسب النموذج"
+
+msgid "By status"
+msgstr "حسب الحالة"
+
+msgid "Cache write tokens"
+msgstr "رموز كتابة الذاكرة المؤقتة"
+
+msgid "Cached tokens"
+msgstr "الرموز المخزنة مؤقتًا"
+
+msgid "Client"
+msgstr "العميل"
+
+msgid "Cost over time"
+msgstr "التكلفة عبر الزمن"
+
+msgid "Created"
+msgstr "أُنشئ في"
+
+msgid "Day"
+msgstr "يوم"
+
+msgid "Fallback count"
+msgstr "عدد المحاولات البديلة"
+
+msgid "Fallbacks"
+msgstr "المحاولات البديلة"
+
+msgid "Filter"
+msgstr "تصفية"
+
+msgid "Filters"
+msgstr "عوامل التصفية"
+
+msgid "Hour"
+msgstr "ساعة"
+
+msgid "Maximum"
+msgstr "الحد الأقصى"
+
+msgid "Next"
+msgstr "التالي"
+
+msgid "No request matches the filter."
+msgstr "لا يوجد طلب يطابق عامل التصفية."
+
+msgid "No usage in this window."
+msgstr "لا يوجد استخدام في هذه الفترة."
+
+msgid "Pagination"
+msgstr "ترقيم الصفحات"
+
+msgid "Previous"
+msgstr "السابق"
+
+msgid "Principal"
+msgstr "الجهة الرئيسية"
+
+msgid "Principal issuer"
+msgstr "مُصدر الجهة الرئيسية"
+
+msgid "Principal subject"
+msgstr "موضوع الجهة الرئيسية"
+
+msgid "Reasoning tokens"
+msgstr "رموز الاستدلال"
+
+msgid "Request details"
+msgstr "تفاصيل الطلب"
+
+msgid "Request log"
+msgstr "سجل الطلبات"
+
+msgid "Requests over time"
+msgstr "الطلبات عبر الزمن"
+
+msgid "Requests, tokens, cost and latency over time."
+msgstr "الطلبات والرموز والتكلفة وزمن الاستجابة عبر الزمن."
+
+msgid "Reset"
+msgstr "إعادة تعيين"
+
+msgid "Revision"
+msgstr "المراجعة"
+
+msgid "Since"
+msgstr "منذ"
+
+msgid "Status"
+msgstr "الحالة"
+
+msgid "Summary"
+msgstr "الملخص"
+
+msgid "Time"
+msgstr "الوقت"
+
+msgid "Time to first token"
+msgstr "زمن أول رمز"
+
+msgid "Tokens"
+msgstr "الرموز"
+
+msgid "Tokens over time"
+msgstr "الرموز عبر الزمن"
+
+msgid "Trace id"
+msgstr "معرّف التتبع"
+
+msgid "Until"
+msgstr "حتى"
+
+msgid "Usage"
+msgstr "الاستخدام"
+
+msgid "Usage overview"
+msgstr "نظرة عامة على الاستخدام"
+
+msgid "Usage source"
+msgstr "مصدر الاستخدام"
+
+msgid "Price version"
+msgstr "إصدار السعر"
+
+msgid "Your requests, newest first. Content is never shown here."
+msgstr "طلباتك، الأحدث أولًا. لا يُعرض المحتوى هنا أبدًا."
+

@@ -198,8 +198,8 @@ bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer,
 | MCP admin | `llm_providers_upsert`, `llm_providers_list`, `llm_providers_get`, `llm_providers_known`, `llm_models_upsert`, `llm_prices_upsert`, `llm_usage_summary`, `llm_evals_record`, `llm_evals_summary` | same actions over MCP |
 | Manifest | `GET /.well-known/agent-app.json` | `app_id="llm"`, permissions, capabilities |
 | Probes | `/livez`, `/readyz` | mounted by the agentplane REST surface |
-| Web | `/`, `/models`, `/docs`, `/playground` | optional (`LLM_CENTER_WEB_ENABLED`); signed session cookie from OIDC login |
-| Web admin | `/admin`, `/admin/providers`, `/admin/content/{request_id}` | admin scopes; content read needs step-up and is audited |
+| Web | `/`, `/models`, `/docs`, `/playground`, `/requests`, `/requests/{request_id}` | optional (`LLM_CENTER_WEB_ENABLED`); signed session cookie from OIDC login; the request log is metadata only |
+| Web admin | `/admin`, `/admin/usage`, `/admin/providers`, `/admin/content/{request_id}` | admin scopes; usage aggregation needs `llm.usage:read`; content read needs step-up and is audited |
 
 App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.embeddings:invoke`,
 `llm.models:read`, `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`,
@@ -235,6 +235,17 @@ REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session k
   (`/admin/content/{request_id}`) additionally needs an `auth_time` younger than
   `LLM_CENTER_WEB_STEP_UP_SECONDS` (default 300) and is read through the same audited
   `content.read` action as REST.
+- **Request log**: `/requests` lists the caller's own request metadata, newest first, with
+  filters (time window, model, status) and offset pagination; `/requests/{request_id}`
+  shows one request's full metadata (principal, binding, token counts, cost, latency,
+  time to first token, fallback count). A caller with `llm.usage:read` may filter across
+  principals. The log pages never show content: only a session that also has
+  `llm.content:read` gets the link to the step-up content page.
+- **Usage**: `/admin/usage` (scope `llm.usage:read`) aggregates the request rows into UTC
+  hour or day buckets over a bounded window (last 7 days by default, at most 90), with
+  totals, per-model and per-status tables and server-rendered SVG charts for requests,
+  tokens, cost and average latency. No JavaScript chart library is involved; bucketing is
+  done in Python so PostgreSQL and SQLite behave alike.
 - **Playground**: `/playground/chat` posts one message through the async chat service with
   the session principal (`llm.chat:invoke`); errors keep their normalized code. A streaming
   variant is a later slice.
@@ -357,7 +368,7 @@ models on SQLite.
 | `llm_provider_key_versions` | per-account key versions: reference, fingerprint, status, weight |
 | `llm_model_versions` | catalog model versions, capability snapshot, price version |
 | `llm_price_versions` | immutable captured prices (`numeric`, never float) |
-| `llm_requests` | request metadata: trace id, principal key/client, binding, usage, cost, latency, TTFT |
+| `llm_requests` | request metadata: trace id, principal key/client, binding, usage, cost, latency, TTFT, fallback count |
 | `llm_usage_ledger` | append-only accounting entries tied to request and idempotency key |
 | `llm_quota_windows` | fixed-window counters: limit, reserved and used tokens |
 | `llm_quota_policies` | per-scope limits: issuer, subject/client wildcards, window, priority |

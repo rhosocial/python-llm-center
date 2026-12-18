@@ -204,6 +204,8 @@ class AsyncRequestRecord(
     cost_currency: Annotated[str, UseSqlType(VarCharType(length=3))] = "USD"
     latency_ms: int = 0
     ttft_ms: int | None = None
+    #: Pre-output fallback attempts before the serving binding (0 = first try).
+    fallback_count: int = 0
 
     @classmethod
     def table_name(cls) -> str:

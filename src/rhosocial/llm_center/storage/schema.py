@@ -130,6 +130,7 @@ class LlmSchema:
             "ix_llm_requests_principal",
             ("principal_issuer", "principal_subject", "created_at"),
         ),
+        ("llm_requests", "ix_llm_requests_created", ("created_at",)),
         ("llm_usage_ledger", "ix_llm_usage_ledger_request", ("request_id",)),
     )
 
