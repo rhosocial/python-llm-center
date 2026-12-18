@@ -59,6 +59,7 @@ from ..providers.base import AsyncChatProvider
 from ..providers.openai.async_ import AsyncOpenAICompatibleProvider
 from ..services.accounting import AsyncRequestAccounting
 from ..services.async_ import AsyncChatService
+from ..services.metrics import InMemoryMetrics, MetricsPort, NullMetrics
 from ..storage.content import AsyncContentRepository, ContentCipher, EnvContentKeyProvider
 from ..storage.module import LlmStorageModule
 from ..storage.repositories import (
@@ -93,6 +94,7 @@ class LlmCenterApp:
         service: AsyncChatService,
         resolver: Any,
         application: AsyncApplication,
+        metrics: MetricsPort,
         content: AsyncContentRepository | None = None,
     ) -> None:
         self._config = config
@@ -101,6 +103,7 @@ class LlmCenterApp:
         self._service = service
         self._resolver = resolver
         self._application = application
+        self._metrics = metrics
         self._content = content
         self._manifest = LlmCenterManifest.build(config)
 
@@ -127,6 +130,10 @@ class LlmCenterApp:
     @property
     def application(self) -> AsyncApplication:
         return self._application
+
+    @property
+    def metrics(self) -> MetricsPort:
+        return self._metrics
 
     @property
     def content(self) -> AsyncContentRepository | None:
@@ -157,14 +164,18 @@ class LlmCenterApp:
         provider: AsyncChatProvider | None = None,
         resolver: Any = None,
         storage: LlmStorageModule | None = None,
+        metrics: MetricsPort | None = None,
     ) -> LlmCenterApp:
         """Assemble the application. Sync callers supply their own async provider for tests.
 
         ``storage`` is optional: without it the center serves requests with no
-        persistence, exactly like the standalone CLI.
+        persistence, exactly like the standalone CLI. ``metrics`` defaults to an
+        in-memory registry when the metrics route is enabled and to a no-op
+        port otherwise, so nothing is collected unless a deployment asks.
         """
         settings = config or LlmCenterConfig.from_env()
         models = catalog or settings.catalog()
+        metrics_port = metrics or (InMemoryMetrics() if settings.metrics_enabled else NullMetrics())
         chat_provider: AsyncChatProvider = (
             provider
             if provider is not None
@@ -192,7 +203,7 @@ class LlmCenterApp:
                 policy=settings.quota_policy(),
                 content=content,
             )
-        service = AsyncChatService(models, chat_provider, accounting)
+        service = AsyncChatService(models, chat_provider, accounting, metrics_port)
         principal_resolver = resolver if resolver is not None else cls.default_resolver(settings)
         list_models = ListModelsAction(service)
         chat_complete = ChatCompleteAction(service)
@@ -231,6 +242,7 @@ class LlmCenterApp:
             service=service,
             resolver=principal_resolver,
             application=application,
+            metrics=metrics_port,
             content=content,
         )
 
@@ -396,7 +408,7 @@ class LlmCenterApp:
         )
 
     def fastapi(self, *, probes: bool = True) -> FastAPI:
-        """The REST app: standard actions, probes, manifest and custom SSE route."""
+        """The REST app: standard actions, probes, manifest, metrics and SSE."""
         app = FastAPI(title=self._config.name, version=__version__)
         self._application.mount_rest(app, probes=probes)
         app.add_api_route(
@@ -405,6 +417,13 @@ class LlmCenterApp:
             methods=["GET"],
             include_in_schema=False,
         )
+        if self._config.metrics_enabled:
+            app.add_api_route(
+                "/metrics",
+                self.metrics_response,
+                methods=["GET"],
+                include_in_schema=False,
+            )
         app.add_api_route(
             "/v1/chat/stream",
             self.chat_stream,
@@ -415,6 +434,18 @@ class LlmCenterApp:
 
     async def manifest_response(self) -> JSONResponse:
         return JSONResponse(self._manifest.to_mapping())
+
+    async def metrics_response(self, request: Request) -> Response:
+        """Prometheus text snapshot; protected unless the deployment made it public."""
+        if not self._config.metrics_public:
+            try:
+                await self.authenticate_metrics(request)
+            except AgentplaneError as exc:
+                return self.error_response(exc)
+        return Response(
+            content=self._metrics.render(),
+            media_type="text/plain; version=0.0.4; charset=utf-8",
+        )
 
     def sse_event(self, event: StreamEvent) -> str:
         payload = event.model_dump(mode="json")
@@ -428,7 +459,8 @@ class LlmCenterApp:
             headers=headers_for(exc),
         )
 
-    async def authenticate_stream(self, request: Request) -> Principal:
+    async def authenticate(self, request: Request, scope: str) -> Principal:
+        """Verify the bearer credential and one required scope."""
         header = request.headers.get("authorization", "")
         if not header.lower().startswith("bearer "):
             raise Unauthenticated("missing bearer credential", details={"scheme": "bearer"})
@@ -438,12 +470,18 @@ class LlmCenterApp:
         principal: Principal | None = await self._resolver.resolve(token)
         if principal is None:
             raise Unauthenticated("invalid bearer credential")
-        if not principal.has_scope(Scopes.CHAT_INVOKE):
+        if not principal.has_scope(scope):
             raise PermissionDenied(
                 "missing required scope",
-                details={"required_scope": Scopes.CHAT_INVOKE},
+                details={"required_scope": scope},
             )
         return principal
+
+    async def authenticate_stream(self, request: Request) -> Principal:
+        return await self.authenticate(request, Scopes.CHAT_INVOKE)
+
+    async def authenticate_metrics(self, request: Request) -> Principal:
+        return await self.authenticate(request, Scopes.METRICS_READ)
 
     async def chat_stream(self, request: Request) -> Response:
         """Custom SSE route reusing the same resolver, scope, contract and service."""

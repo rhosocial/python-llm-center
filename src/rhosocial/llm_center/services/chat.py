@@ -1,9 +1,16 @@
 # src/rhosocial/llm_center/services/chat.py
 
-"""Synchronous chat service: selection, deadline, usage/cost and stream assembly."""
+"""Synchronous chat service: selection, bounded fallback, metrics and assembly.
+
+Before the first output event a failed attempt may fall back to the next
+eligible catalog candidate under ``FallbackPolicy`` (at most two fallbacks).
+Once any output was produced the terminal rule applies: one error event, never
+a retry or a model switch.
+"""
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 
 from ..contracts.catalog import ModelCatalog
@@ -12,18 +19,18 @@ from ..contracts.deadline import Deadline
 from ..contracts.errors import (
     Cancelled,
     ContentFiltered,
-    DeadlineExceeded,
     ErrorBody,
     InvalidRequest,
     LlmCenterError,
-    UpstreamTimeout,
     UpstreamUnavailable,
 )
 from ..contracts.models import (
     ChatRequest,
     ChatResponse,
     ErrorEvent,
+    ModelBinding,
     ModelCatalogResponse,
+    ModelDescriptor,
     ModelSelection,
     StreamEvent,
 )
@@ -35,20 +42,28 @@ from ..providers.base import (
     ProviderReply,
 )
 from .assembly import StreamAssembler
+from .metrics import MetricsPort, RequestMetrics
+from .routing import FallbackPolicy
 
 
 class ChatService:
     """Sync provider-neutral chat service.
 
-    ``complete()`` performs one call and computes usage/cost; ``stream()``
-    returns an iterator of normalized events. Neither path retries or switches
-    models, so a ``content_filtered`` or post-output failure can never be
-    silently bypassed.
+    ``complete()`` performs one routed call and computes usage/cost;
+    ``stream()`` returns an iterator of normalized events. Both may try the
+    next eligible catalog model only while no output exists; a
+    ``content_filtered`` or post-output failure is never silently bypassed.
     """
 
-    def __init__(self, catalog: ModelCatalog, provider: ChatProvider) -> None:
+    def __init__(
+        self,
+        catalog: ModelCatalog,
+        provider: ChatProvider,
+        metrics: MetricsPort | None = None,
+    ) -> None:
         self._catalog = catalog
         self._provider = provider
+        self._metrics = RequestMetrics(metrics)
 
     @property
     def catalog(self) -> ModelCatalog:
@@ -57,6 +72,10 @@ class ChatService:
     @property
     def provider(self) -> ChatProvider:
         return self._provider
+
+    @property
+    def metrics(self) -> RequestMetrics:
+        return self._metrics
 
     def list_models(self) -> ModelCatalogResponse:
         return self._catalog.list_response()
@@ -67,24 +86,65 @@ class ChatService:
                 "stream=true requires the streaming endpoint",
                 details={"field": "stream"},
             )
-        selection = self._catalog.select(request)
-        deadline = Deadline.start(request.deadline_ms)
-        call = ProviderCall(
-            request=request,
-            model=selection.descriptor,
-            timeout_seconds=deadline.remaining_for_provider(),
-        )
+        started_at = time.monotonic()
+        self._metrics.request()
         try:
-            reply = self._provider.complete(call)
-        except UpstreamTimeout as exc:
-            if deadline.expired():
-                raise DeadlineExceeded(
-                    "deadline_ms budget is exhausted",
-                    details={"deadline_ms": request.deadline_ms},
-                ) from exc
+            response = self.routed_complete(request, trace_id)
+        except LlmCenterError as exc:
+            self._metrics.error(exc.code, started_at)
             raise
-        deadline.check()
-        return self.build_response(request, selection, reply, trace_id)
+        self._metrics.ttft(started_at)
+        self._metrics.success(started_at)
+        return response
+
+    def routed_complete(self, request: ChatRequest, trace_id: str) -> ChatResponse:
+        """Up to three attempts across the eligible catalog candidates."""
+        candidates = self._catalog.candidates(request)
+        deadline = Deadline.start(request.deadline_ms)
+        fallbacks: list[ModelBinding] = []
+        attempts = 0
+        index = 0
+        while index < len(candidates) and attempts < FallbackPolicy.MAX_ATTEMPTS:
+            descriptor = candidates[index]
+            index += 1
+            attempts += 1
+            selection = self._catalog.selection_for(descriptor, request)
+            self._metrics.fallback(fallbacks, descriptor.id)
+            try:
+                call = ProviderCall(
+                    request=request,
+                    model=descriptor,
+                    timeout_seconds=deadline.remaining_for_provider(),
+                )
+                reply = self._provider.complete(call)
+                deadline.check()
+                return self.build_response(
+                    request,
+                    selection,
+                    reply,
+                    trace_id,
+                    fallback=tuple(fallbacks),
+                )
+            except BaseException as exc:
+                error = FallbackPolicy.normalized(exc, deadline, request)
+                if error is None:
+                    raise
+                next_index: int | None = None
+                if attempts < FallbackPolicy.MAX_ATTEMPTS:
+                    next_index = FallbackPolicy.next_candidate(
+                        error,
+                        request,
+                        candidates,
+                        index - 1,
+                        deadline,
+                    )
+                if next_index is None:
+                    if error is exc:
+                        raise
+                    raise error from exc
+                fallbacks.append(selection.binding)
+                index = next_index
+        raise UpstreamUnavailable("no eligible model remained for the request")
 
     def build_response(
         self,
@@ -92,6 +152,7 @@ class ChatService:
         selection: ModelSelection,
         reply: ProviderReply,
         trace_id: str,
+        fallback: tuple[ModelBinding, ...] = (),
     ) -> ChatResponse:
         if reply.finish_reason == "content_filter":
             raise ContentFiltered("provider blocked the response by content policy")
@@ -107,6 +168,7 @@ class ChatService:
             usage=usage,
             cost=cost,
             binding=selection.binding,
+            fallback=fallback,
             trace_id=trace_id,
         )
 
@@ -117,50 +179,88 @@ class ChatService:
                 "stream=false cannot be used on the streaming endpoint",
                 details={"field": "stream"},
             )
-        selection = self._catalog.select(request)
+        candidates = self._catalog.candidates(request)
         deadline = Deadline.start(request.deadline_ms)
-        return self.run_stream(request, selection, deadline, trace_id)
+        return self.run_stream(request, candidates, deadline, trace_id)
 
     def run_stream(
         self,
         request: ChatRequest,
-        selection: ModelSelection,
+        candidates: tuple[ModelDescriptor, ...],
         deadline: Deadline,
         trace_id: str,
     ) -> Iterator[StreamEvent]:
-        assembler = StreamAssembler(request, selection, trace_id)
-        finished = False
-        try:
-            call = ProviderCall(
-                request=request,
-                model=selection.descriptor,
-                timeout_seconds=deadline.remaining_for_provider(),
+        started_at = time.monotonic()
+        self._metrics.request()
+        fallbacks: list[ModelBinding] = []
+        attempts = 0
+        index = 0
+        while index < len(candidates) and attempts < FallbackPolicy.MAX_ATTEMPTS:
+            descriptor = candidates[index]
+            index += 1
+            attempts += 1
+            selection = self._catalog.selection_for(descriptor, request)
+            self._metrics.fallback(fallbacks, descriptor.id)
+            assembler = StreamAssembler(
+                request,
+                selection,
+                trace_id,
+                fallback=tuple(fallbacks),
             )
-            for delta in self._provider.stream(call):
-                deadline.check()
-                for event in assembler.consume(delta):
-                    yield event
-                if isinstance(delta, ProviderFinished):
-                    for event in assembler.finish():
-                        yield event
-                    finished = True
-                    break
-            if not finished:
-                for event in assembler.finish():
-                    yield event
-        except UpstreamTimeout as exc:
-            error: LlmCenterError = (
-                DeadlineExceeded(
-                    "deadline_ms budget is exhausted",
-                    details={"deadline_ms": request.deadline_ms},
+            ttft_pending = True
+            try:
+                call = ProviderCall(
+                    request=request,
+                    model=descriptor,
+                    timeout_seconds=deadline.remaining_for_provider(),
                 )
-                if deadline.expired()
-                else exc
-            )
-            if not assembler.has_started:
-                raise error from exc
-            yield ErrorEvent(error=ErrorBody.from_error(error))
-        except LlmCenterError as exc:
-            if not assembler.has_started:
+                for delta in self._provider.stream(call):
+                    deadline.check()
+                    for event in assembler.consume(delta):
+                        if ttft_pending:
+                            self._metrics.ttft(started_at)
+                            ttft_pending = False
+                        yield event
+                    if isinstance(delta, ProviderFinished):
+                        for event in assembler.finish():
+                            if ttft_pending:
+                                self._metrics.ttft(started_at)
+                                ttft_pending = False
+                            yield event
+                        self._metrics.success(started_at)
+                        return
+                for event in assembler.finish():
+                    if ttft_pending:
+                        self._metrics.ttft(started_at)
+                        ttft_pending = False
+                    yield event
+                self._metrics.success(started_at)
+                return
+            except GeneratorExit:
+                # The consumer stopped early; nothing is owed beyond the
+                # already-recorded counters.
                 raise
-            yield ErrorEvent(error=ErrorBody.from_error(exc))
+            except BaseException as exc:
+                error = FallbackPolicy.normalized(exc, deadline, request)
+                if error is None:
+                    raise
+                next_index: int | None = None
+                if not assembler.has_started and attempts < FallbackPolicy.MAX_ATTEMPTS:
+                    next_index = FallbackPolicy.next_candidate(
+                        error,
+                        request,
+                        candidates,
+                        index - 1,
+                        deadline,
+                    )
+                if next_index is not None:
+                    fallbacks.append(selection.binding)
+                    index = next_index
+                    continue
+                self._metrics.error(error.code, started_at)
+                if not assembler.has_started:
+                    if error is exc:
+                        raise
+                    raise error from exc
+                yield ErrorEvent(error=ErrorBody.from_error(error))
+                return

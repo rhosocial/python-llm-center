@@ -32,7 +32,8 @@ cli/        (standalone lightweight CLI; sync track only)
 ## Domain boundaries
 
 - `app_id="llm"`; scopes `llm.chat:invoke`, `llm.models:read`, `llm.providers:admin`,
-  `llm.models:admin`, `llm.usage:read`.
+  `llm.models:admin`, `llm.usage:read`, `llm.content:read`, `llm.content:admin`,
+  `llm.metrics:read`.
 - Auth: Keycloak-issued short-lived JWTs verified locally via JWKS
   (`AsyncKeycloakResolver`). Without issuer config, an empty in-memory directory rejects
   every token.
@@ -101,10 +102,17 @@ cli/        (standalone lightweight CLI; sync track only)
 - Core contract fields are either implemented or explicitly rejected; never silently
   ignored. Non-empty `extensions` are rejected in the first slice.
 - After first output (text or tool-call delta), no silent retry/model switch; failure becomes
-  a terminal `error` stream event. `content_filtered` never reroutes.
+  a terminal `error` stream event. `content_filtered` never reroutes. Before first output the
+  bounded fallback policy (`services/routing.py`, at most two fallbacks) may try the next
+  eligible candidate; `ChatResponse.fallback` lists the bindings that did not serve.
+- Affinity is a soft preference, never an override: a capable affinity model goes first,
+  otherwise normal selection runs, and the binding echoes the requested affinity. A `model`
+  pin is hard and exclusive.
 - `deadline_ms` is end-to-end; remaining budget is handed to provider calls and re-checked
   after completion and per stream delta.
 - Usage reports `source: provider | estimated`; cost is `Decimal`, computed with the price
   version captured at selection, serialized as string.
+- Metrics go through `MetricsPort` only (no-op default, in-memory Prometheus text behind the
+  opt-in `GET /metrics` route protected by `llm.metrics:read` unless made public).
 - The lightweight CLI never uses the center database/auth/quota/audit paths and is a demo,
   not a production call path.

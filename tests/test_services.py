@@ -15,8 +15,13 @@ from rhosocial.llm_center.app.config import LlmCenterConfig
 from rhosocial.llm_center.contracts.catalog import ModelCatalog
 from rhosocial.llm_center.contracts.errors import (
     ContentFiltered,
+    ContextLengthExceeded,
     DeadlineExceeded,
     InvalidRequest,
+    NotEntitled,
+    QuotaExceeded,
+    UpstreamRateLimited,
+    UpstreamTimeout,
     UpstreamUnavailable,
 )
 from rhosocial.llm_center.contracts.models import (
@@ -24,6 +29,9 @@ from rhosocial.llm_center.contracts.models import (
     ChatRequest,
     ChatResponse,
     ErrorEvent,
+    ModelCapabilities,
+    ModelDescriptor,
+    ModelPrice,
     ResponseCompletedEvent,
     ResponseStartedEvent,
     TextDeltaEvent,
@@ -35,6 +43,7 @@ from rhosocial.llm_center.contracts.models import (
     Usage,
     UsageEvent,
 )
+from rhosocial.llm_center.contracts.tokens import TokenEstimator
 from rhosocial.llm_center.providers.base import (
     ProviderCall,
     ProviderDelta,
@@ -47,6 +56,7 @@ from rhosocial.llm_center.providers.base import (
 )
 from rhosocial.llm_center.services.async_ import AsyncChatService
 from rhosocial.llm_center.services.chat import ChatService
+from rhosocial.llm_center.services.metrics import InMemoryMetrics, MetricName
 
 
 def make_request(**overrides: object) -> ChatRequest:
@@ -355,3 +365,304 @@ async def test_async_complete_deadline() -> None:
     service = AsyncChatService(make_catalog(), provider)
     with pytest.raises(DeadlineExceeded):
         await service.complete(make_request(deadline_ms=5))
+
+
+def routed_request(**overrides: object) -> ChatRequest:
+    """A request without a model pin, so the catalog routes it."""
+    data: dict[str, object] = {
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
+    }
+    data.update(overrides)
+    return ChatRequest.from_protocol_data(data)
+
+
+def make_routed_catalog(*context_windows: int) -> ModelCatalog:
+    """A catalog of equivalent models differing only in context window."""
+    return ModelCatalog(
+        tuple(
+            ModelDescriptor(
+                id=f"m{index}",
+                provider="test-provider",
+                upstream_model=f"upstream-m{index}",
+                revision="1",
+                capabilities=ModelCapabilities(
+                    tool_calling=True,
+                    context_window=window,
+                    max_output_tokens=8192,
+                ),
+                price=ModelPrice(
+                    version="v1",
+                    currency="USD",
+                    input_per_million=Decimal("1"),
+                    output_per_million=Decimal("2"),
+                ),
+            )
+            for index, window in enumerate(context_windows)
+        )
+    )
+
+
+class FailAfterOutput:
+    """Scripted stream outcome: emit the deltas, then raise the error."""
+
+    def __init__(self, deltas: tuple[ProviderDelta, ...], error: Exception) -> None:
+        self.deltas = deltas
+        self.error = error
+
+
+Outcome = Exception | ProviderReply | tuple[ProviderDelta, ...] | FailAfterOutput
+
+
+class SequenceAsyncProvider:
+    """Answer or raise per call in script order; records every ProviderCall."""
+
+    def __init__(self, outcomes: tuple[Outcome, ...]) -> None:
+        self.outcomes = outcomes
+        self.calls: list[ProviderCall] = []
+
+    def outcome(self) -> Outcome:
+        return self.outcomes[len(self.calls) - 1]
+
+    async def complete(self, call: ProviderCall) -> ProviderReply:
+        self.calls.append(call)
+        outcome = self.outcome()
+        if isinstance(outcome, Exception):
+            raise outcome
+        assert isinstance(outcome, ProviderReply)
+        return outcome
+
+    async def stream(self, call: ProviderCall) -> AsyncIterator[ProviderDelta]:
+        self.calls.append(call)
+        outcome = self.outcome()
+        if isinstance(outcome, Exception):
+            raise outcome
+        if isinstance(outcome, FailAfterOutput):
+            for delta in outcome.deltas:
+                yield delta
+            raise outcome.error
+        assert isinstance(outcome, tuple)
+        for delta in outcome:
+            yield delta
+
+
+class SequenceSyncProvider:
+    """Sync twin of SequenceAsyncProvider."""
+
+    def __init__(self, outcomes: tuple[Outcome, ...]) -> None:
+        self.outcomes = outcomes
+        self.calls: list[ProviderCall] = []
+
+    def outcome(self) -> Outcome:
+        return self.outcomes[len(self.calls) - 1]
+
+    def complete(self, call: ProviderCall) -> ProviderReply:
+        self.calls.append(call)
+        outcome = self.outcome()
+        if isinstance(outcome, Exception):
+            raise outcome
+        assert isinstance(outcome, ProviderReply)
+        return outcome
+
+    def stream(self, call: ProviderCall) -> Iterator[ProviderDelta]:
+        self.calls.append(call)
+        outcome = self.outcome()
+        if isinstance(outcome, Exception):
+            raise outcome
+        if isinstance(outcome, FailAfterOutput):
+            yield from outcome.deltas
+            raise outcome.error
+        assert isinstance(outcome, tuple)
+        yield from outcome
+
+
+async def test_async_complete_falls_back_before_output() -> None:
+    provider = SequenceAsyncProvider((UpstreamUnavailable("down"), completed_reply()))
+    service = AsyncChatService(make_routed_catalog(8192, 8192), provider)
+    response = await service.complete(routed_request())
+    assert response.binding.model == "m1"
+    assert response.binding.affinity is None
+    assert [binding.model for binding in response.fallback] == ["m0"]
+    assert [call.model.id for call in provider.calls] == ["m0", "m1"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ContentFiltered("blocked"),
+        QuotaExceeded("over quota"),
+        DeadlineExceeded("late"),
+        NotEntitled("not allowed"),
+        InvalidRequest("bad request"),
+    ],
+)
+async def test_async_complete_never_falls_back_on_terminal_codes(error: Exception) -> None:
+    provider = SequenceAsyncProvider((error, completed_reply()))
+    service = AsyncChatService(make_routed_catalog(8192, 8192), provider)
+    with pytest.raises(type(error)):
+        await service.complete(routed_request())
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [UpstreamRateLimited("slow down"), UpstreamTimeout("too slow"), UpstreamUnavailable("down")],
+)
+async def test_async_complete_retries_transient_codes(error: Exception) -> None:
+    provider = SequenceAsyncProvider((error, completed_reply()))
+    service = AsyncChatService(make_routed_catalog(8192, 8192), provider)
+    response = await service.complete(routed_request())
+    assert response.binding.model == "m1"
+    assert len(provider.calls) == 2
+
+
+async def test_async_complete_is_bounded_to_three_attempts() -> None:
+    provider = SequenceAsyncProvider(
+        tuple(UpstreamUnavailable(f"down {index}") for index in range(5))
+    )
+    service = AsyncChatService(make_routed_catalog(8192, 8192, 8192, 8192, 8192), provider)
+    with pytest.raises(UpstreamUnavailable):
+        await service.complete(routed_request())
+    assert [call.model.id for call in provider.calls] == ["m0", "m1", "m2"]
+
+
+async def test_async_complete_context_length_reroutes_only_to_fitting_model() -> None:
+    request = routed_request()
+    required = TokenEstimator.estimate_input(request) + request.max_output_tokens
+
+    too_small = SequenceAsyncProvider((ContextLengthExceeded("too long"), completed_reply()))
+    service = AsyncChatService(make_routed_catalog(8192, required - 1), too_small)
+    with pytest.raises(ContextLengthExceeded):
+        await service.complete(request)
+    assert len(too_small.calls) == 1
+
+    fitting = SequenceAsyncProvider((ContextLengthExceeded("too long"), completed_reply()))
+    service = AsyncChatService(make_routed_catalog(8192, required - 1, required), fitting)
+    response = await service.complete(request)
+    assert response.binding.model == "m2"
+    assert [call.model.id for call in fitting.calls] == ["m0", "m2"]
+
+
+async def test_async_complete_content_filter_finish_never_falls_back() -> None:
+    filtered = ProviderReply(
+        message=AssistantMessage(content=(TextPart(text="blocked"),)),
+        finish_reason="content_filter",
+        usage=None,
+    )
+    provider = SequenceAsyncProvider((filtered, completed_reply()))
+    service = AsyncChatService(make_routed_catalog(8192, 8192), provider)
+    with pytest.raises(ContentFiltered):
+        await service.complete(routed_request())
+    assert len(provider.calls) == 1
+
+
+async def test_async_stream_falls_back_before_output() -> None:
+    provider = SequenceAsyncProvider(
+        (
+            UpstreamUnavailable("down"),
+            (
+                ProviderTextDelta(text="hi"),
+                ProviderFinished(finish_reason="stop", usage=None),
+            ),
+        )
+    )
+    service = AsyncChatService(make_routed_catalog(8192, 8192), provider)
+    events = [event async for event in await service.stream(routed_request(stream=True))]
+    started = [event for event in events if isinstance(event, ResponseStartedEvent)]
+    assert len(started) == 1
+    assert started[0].binding.model == "m1"
+    completed = events[-1]
+    assert isinstance(completed, ResponseCompletedEvent)
+    assert [binding.model for binding in completed.response.fallback] == ["m0"]
+    assert [call.model.id for call in provider.calls] == ["m0", "m1"]
+
+
+async def test_async_stream_never_falls_back_after_output() -> None:
+    provider = SequenceAsyncProvider(
+        (
+            FailAfterOutput((ProviderTextDelta(text="partial"),), UpstreamUnavailable("down")),
+            (
+                ProviderTextDelta(text="other"),
+                ProviderFinished(finish_reason="stop", usage=None),
+            ),
+        )
+    )
+    service = AsyncChatService(make_routed_catalog(8192, 8192), provider)
+    events = [event async for event in await service.stream(routed_request(stream=True))]
+    assert isinstance(events[-1], ErrorEvent)
+    assert events[-1].error.code == "upstream_unavailable"
+    assert len(provider.calls) == 1
+
+
+def test_sync_complete_falls_back_before_output() -> None:
+    provider = SequenceSyncProvider((UpstreamUnavailable("down"), completed_reply()))
+    service = ChatService(make_routed_catalog(8192, 8192), provider)
+    response = service.complete(routed_request())
+    assert response.binding.model == "m1"
+    assert [binding.model for binding in response.fallback] == ["m0"]
+    assert [call.model.id for call in provider.calls] == ["m0", "m1"]
+
+
+def test_sync_stream_never_falls_back_after_output() -> None:
+    provider = SequenceSyncProvider(
+        (
+            FailAfterOutput((ProviderTextDelta(text="partial"),), UpstreamUnavailable("down")),
+            (
+                ProviderTextDelta(text="other"),
+                ProviderFinished(finish_reason="stop", usage=None),
+            ),
+        )
+    )
+    service = ChatService(make_routed_catalog(8192, 8192), provider)
+    events = list(service.stream(routed_request(stream=True)))
+    assert isinstance(events[-1], ErrorEvent)
+    assert events[-1].error.code == "upstream_unavailable"
+    assert len(provider.calls) == 1
+
+
+def test_metrics_count_success_and_latency() -> None:
+    metrics = InMemoryMetrics()
+    service = ChatService(
+        make_catalog(),
+        SyncFakeProvider(reply=completed_reply()),
+        metrics=metrics,
+    )
+    service.complete(make_request())
+    assert metrics.counter(MetricName.REQUESTS) == 1
+    assert metrics.counter(MetricName.SUCCESSES) == 1
+    assert len(metrics.observations(MetricName.TTFT)) == 1
+    assert len(metrics.observations(MetricName.LATENCY)) == 1
+    text = metrics.render()
+    assert "# TYPE llm_requests_total counter" in text
+    assert "llm_requests_total 1" in text
+    assert "llm_request_latency_seconds_count 1" in text
+
+
+def test_metrics_count_errors_by_normalized_code() -> None:
+    metrics = InMemoryMetrics()
+    service = ChatService(
+        make_catalog(),
+        SyncFakeProvider(error=ContentFiltered("blocked")),
+        metrics=metrics,
+    )
+    with pytest.raises(ContentFiltered):
+        service.complete(make_request())
+    assert metrics.counter(MetricName.ERRORS, {"code": "content_filtered"}) == 1
+    assert 'llm_errors_total{code="content_filtered"} 1' in metrics.render()
+
+
+async def test_metrics_count_fallbacks_and_ttft() -> None:
+    metrics = InMemoryMetrics()
+    provider = SequenceAsyncProvider(
+        (
+            UpstreamUnavailable("down"),
+            (
+                ProviderTextDelta(text="hi"),
+                ProviderFinished(finish_reason="stop", usage=None),
+            ),
+        )
+    )
+    service = AsyncChatService(make_routed_catalog(8192, 8192), provider, metrics=metrics)
+    _ = [event async for event in await service.stream(routed_request(stream=True))]
+    assert metrics.counter(MetricName.FALLBACKS, {"from": "m0", "to": "m1"}) == 1
+    assert len(metrics.observations(MetricName.TTFT)) == 1
+    assert metrics.counter(MetricName.SUCCESSES) == 1
