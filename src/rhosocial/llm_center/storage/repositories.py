@@ -10,6 +10,10 @@ fail-closed). Domain errors raised here keep their own codes.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import secrets
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, cast
@@ -25,6 +29,17 @@ from ..contracts.admin import (
     ProviderKeyVersionView,
     UsageQuery,
     UsageSummary,
+)
+from ..contracts.delegation import (
+    DelegatedChannel,
+    DelegatedLinkCreateInput,
+    DelegatedLinkIssued,
+    DelegatedLinkList,
+    DelegatedLinkQuery,
+    DelegatedLinkState,
+    DelegatedLinkView,
+    DelegatedRedemption,
+    DelegatedUseOutcome,
 )
 from ..contracts.errors import InvalidRequest, QuotaExceeded
 from ..contracts.evaluation import (
@@ -49,10 +64,21 @@ from ..contracts.models import (
     ModelSelection,
     Usage,
 )
-from ..contracts.principal import PrincipalKey
+from ..contracts.observability import (
+    RequestLogEntry,
+    RequestLogPage,
+    RequestLogQuery,
+    UsageBucket,
+    UsageBucketQuery,
+    UsageGroup,
+    UsageSeries,
+)
+from ..contracts.principal import PrincipalKey, PrincipalType
 from ..contracts.quota import QuotaPolicy, QuotaReservation
 from .module import LlmStorageModule
 from .records import (
+    AsyncDelegatedLinkRecord,
+    AsyncDelegatedUseRecord,
     AsyncEvalScoreRecord,
     AsyncIdempotencyRecord,
     AsyncModelVersionRecord,
@@ -687,6 +713,7 @@ class AsyncUsageRepository(AsyncRepository):
             cost_currency=cost.currency,
             latency_ms=latency_ms,
             ttft_ms=ttft_ms,
+            fallback_count=len(response.fallback) if response is not None else 0,
         )
         ledger = AsyncUsageLedgerRecord(
             principal_issuer=principal.issuer,
@@ -803,7 +830,137 @@ class AsyncUsageRepository(AsyncRepository):
                 rows = await builder.all()
         except Exception as exc:  # noqa: BLE001
             raise self.unavailable("usage storage unavailable", exc) from exc
+        return self.summary_of(rows)
+
+    async def list_requests(self, query: RequestLogQuery) -> RequestLogPage:
+        """One offset page of the request log, newest first, with the total."""
+        try:
+            async with self._storage.connection():
+                total = await self.request_query(query).count()
+                records = await (
+                    self.request_query(query)
+                    .order_by(
+                        (AsyncRequestRecord.c.created_at, "DESC"),
+                        (AsyncRequestRecord.c.id, "DESC"),
+                    )
+                    .limit(query.limit)
+                    .offset(query.offset)
+                    .all()
+                )
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("usage storage unavailable", exc) from exc
+        return RequestLogPage(
+            entries=tuple(self.log_entry(record) for record in records),
+            limit=query.limit,
+            offset=query.offset,
+            total=int(total),
+        )
+
+    async def get_request(self, request_id: int) -> RequestLogEntry | None:
+        """One request by id, or ``None`` when it does not exist."""
+        try:
+            async with self._storage.connection():
+                record = await AsyncRequestRecord.find_one(AsyncRequestRecord.c.id == request_id)
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("usage storage unavailable", exc) from exc
+        if record is None:
+            return None
+        return self.log_entry(record)
+
+    async def usage_series(
+        self,
+        query: UsageBucketQuery,
+        *,
+        now: datetime | None = None,
+    ) -> UsageSeries:
+        """Bucket the matching requests over the query's bounded UTC window.
+
+        ``now`` resolves the window defaults (last seven days); tests pass an
+        explicit moment instead of reading the wall clock.
+        """
+        since, until = query.window(now or datetime.now(timezone.utc))
+        try:
+            async with self._storage.connection():
+                builder = AsyncRequestRecord.query()
+                builder = builder.where(AsyncRequestRecord.c.created_at >= self.as_utc(since))
+                builder = builder.where(AsyncRequestRecord.c.created_at <= self.as_utc(until))
+                if query.principal_issuer is not None:
+                    builder = builder.where(
+                        AsyncRequestRecord.c.principal_issuer == query.principal_issuer
+                    )
+                if query.principal_subject is not None:
+                    builder = builder.where(
+                        AsyncRequestRecord.c.principal_subject == query.principal_subject
+                    )
+                rows = await builder.all()
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("usage storage unavailable", exc) from exc
+        return self.series_of(query, since, until, rows)
+
+    @classmethod
+    def request_query(cls, query: RequestLogQuery) -> Any:
+        """The filtered request query shared by the listing and its count."""
+        builder = AsyncRequestRecord.query()
+        if query.principal_issuer is not None:
+            builder = builder.where(AsyncRequestRecord.c.principal_issuer == query.principal_issuer)
+        if query.principal_subject is not None:
+            builder = builder.where(
+                AsyncRequestRecord.c.principal_subject == query.principal_subject
+            )
+        if query.since is not None:
+            builder = builder.where(AsyncRequestRecord.c.created_at >= cls.as_utc(query.since))
+        if query.until is not None:
+            builder = builder.where(AsyncRequestRecord.c.created_at <= cls.as_utc(query.until))
+        if query.model_id is not None:
+            builder = builder.where(AsyncRequestRecord.c.model_id == query.model_id)
+        if query.status is not None:
+            builder = builder.where(AsyncRequestRecord.c.status == query.status)
+        return builder
+
+    @classmethod
+    def log_entry(cls, record: AsyncRequestRecord) -> RequestLogEntry:
+        """Project one stored row onto the public log entry (never content)."""
+        return RequestLogEntry(
+            request_id=int(record.id or 0),
+            created_at=cast(datetime, cls.as_utc(record.created_at)),
+            trace_id=record.trace_id,
+            principal_issuer=record.principal_issuer,
+            principal_subject=record.principal_subject,
+            principal_type=record.principal_type,
+            principal_client_id=record.principal_client_id,
+            model_id=record.model_id,
+            provider=record.provider,
+            upstream_model=record.upstream_model,
+            revision=record.revision,
+            price_version=record.price_version,
+            finish_reason=record.finish_reason,
+            status=record.status,
+            input_tokens=record.input_tokens,
+            output_tokens=record.output_tokens,
+            cached_tokens=record.cached_tokens,
+            reasoning_tokens=record.reasoning_tokens,
+            cache_write_tokens=record.cache_write_tokens,
+            usage_source=record.usage_source,
+            cost_amount=record.cost_amount,
+            cost_currency=record.cost_currency,
+            latency_ms=record.latency_ms,
+            ttft_ms=record.ttft_ms,
+            fallback_count=record.fallback_count,
+        )
+
+    @staticmethod
+    def average(total: int, count: int) -> Decimal:
+        """One-decimal mean, or zero when there is nothing to average."""
+        if count <= 0:
+            return Decimal("0")
+        return (Decimal(total) / Decimal(count)).quantize(Decimal("0.1"))
+
+    @classmethod
+    def summary_of(cls, rows: Sequence[AsyncRequestRecord]) -> UsageSummary:
+        """Aggregate request rows into the shared usage totals."""
         latency_total = sum(row.latency_ms for row in rows)
+        ttft_values = [row.ttft_ms for row in rows if row.ttft_ms is not None]
+        ttft_total = sum(ttft_values)
         return UsageSummary(
             requests=len(rows),
             succeeded=sum(1 for row in rows if row.status == "succeeded"),
@@ -816,11 +973,57 @@ class AsyncUsageRepository(AsyncRepository):
             cost_total=sum((row.cost_amount for row in rows), Decimal("0")),
             cost_currency=rows[0].cost_currency if rows else "USD",
             latency_ms_total=latency_total,
-            average_latency_ms=(
-                (Decimal(latency_total) / Decimal(len(rows))).quantize(Decimal("0.1"))
-                if rows
-                else Decimal("0")
-            ),
+            average_latency_ms=cls.average(latency_total, len(rows)),
+            ttft_ms_total=ttft_total,
+            average_ttft_ms=cls.average(ttft_total, len(ttft_values)),
+            fallback_total=sum(row.fallback_count for row in rows),
+        )
+
+    @classmethod
+    def groups_of(
+        cls,
+        rows: Sequence[AsyncRequestRecord],
+        attribute: str,
+    ) -> tuple[UsageGroup, ...]:
+        """Aggregate rows per value of one stored attribute, key-sorted."""
+        grouped: dict[str, list[Any]] = {}
+        for row in rows:
+            grouped.setdefault(str(getattr(row, attribute) or ""), []).append(row)
+        return tuple(
+            UsageGroup(key=key, **cls.summary_of(group).model_dump())
+            for key, group in sorted(grouped.items())
+        )
+
+    @classmethod
+    def series_of(
+        cls,
+        query: UsageBucketQuery,
+        since: datetime,
+        until: datetime,
+        rows: Sequence[AsyncRequestRecord],
+    ) -> UsageSeries:
+        """Group rows into gap-filled buckets plus totals and groupings."""
+        grouped: dict[datetime, list[Any]] = {}
+        for row in rows:
+            moment = cls.as_utc(row.created_at) or since
+            grouped.setdefault(query.bucket_start(moment), []).append(row)
+        buckets: list[UsageBucket] = []
+        if grouped:
+            starts = sorted(grouped)
+            cursor = starts[0]
+            step = query.step()
+            while cursor <= starts[-1]:
+                summary = cls.summary_of(grouped.get(cursor, []))
+                buckets.append(UsageBucket(bucket_start=cursor, **summary.model_dump()))
+                cursor += step
+        return UsageSeries(
+            since=since,
+            until=until,
+            bucket=query.bucket,
+            buckets=tuple(buckets),
+            totals=cls.summary_of(rows),
+            by_model=cls.groups_of(rows, "model_id"),
+            by_status=cls.groups_of(rows, "status"),
         )
 
 
@@ -1159,3 +1362,228 @@ class AsyncEvalScoreRepository(AsyncRepository):
             for (metric_name, source), scores in sorted(groups.items())
         )
         return EvalSummary(total=len(rows), metrics=metrics)
+
+
+class AsyncDelegatedLinkRepository(AsyncRepository):
+    """Delegated access links: issue once, redeem atomically, list, revoke.
+
+    The plaintext token leaves :meth:`create` exactly once and is never stored:
+    the row keeps only its SHA-256 hex digest (unique). :meth:`redeem` counts a
+    use only when the link is active, unexpired and below ``max_uses``, inside
+    one transaction that also appends the use audit row -- so a spent token can
+    never work twice, and every attempt leaves a trace without the token.
+    """
+
+    #: 32 random bytes -> a 43-character URL-safe token (256 bits of entropy).
+    TOKEN_BYTES = 32
+
+    STATE_ACTIVE = "active"
+    STATE_REVOKED = "revoked"
+    STATE_EXHAUSTED = "exhausted"
+
+    @staticmethod
+    def issue_token() -> str:
+        """A fresh high-entropy token; the only copy is the caller's."""
+        return secrets.token_urlsafe(AsyncDelegatedLinkRepository.TOKEN_BYTES)
+
+    @staticmethod
+    def hash_token(token: str) -> str:
+        """The stored representation: SHA-256 hex, never the token itself."""
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def naive_utc(moment: datetime) -> datetime:
+        """A moment as naive UTC, the form every stored timestamp uses."""
+        if moment.tzinfo is None:
+            return moment
+        return moment.astimezone(timezone.utc).replace(tzinfo=None)
+
+    @classmethod
+    def scopes_text(cls, scopes: Sequence[str]) -> str:
+        """The comma-separated stored form of a scope subset."""
+        return ",".join(scopes)
+
+    @classmethod
+    def scopes_tuple(cls, text: str) -> tuple[str, ...]:
+        """Parse the stored scope string back into a tuple."""
+        return tuple(item for item in text.split(",") if item)
+
+    @classmethod
+    def view(cls, record: AsyncDelegatedLinkRecord) -> DelegatedLinkView:
+        """Project a stored row onto the metadata-only view (no token, no hash)."""
+        expires_at = AsyncRepository.as_utc(record.expires_at)
+        if expires_at is None:
+            raise ServiceUnavailable("delegated link is missing its expiry")
+        return DelegatedLinkView(
+            id=int(record.id or 0),
+            principal=PrincipalKey(
+                issuer=record.principal_issuer,
+                subject=record.principal_subject,
+                principal_type=cast(PrincipalType, record.principal_type or "user"),
+                client_id=record.principal_client_id,
+            ),
+            scopes=cls.scopes_tuple(record.scopes),
+            purpose=record.purpose,
+            state=cast(DelegatedLinkState, record.state),
+            max_uses=record.max_uses,
+            used_count=record.used_count,
+            expires_at=expires_at,
+            created_at=AsyncRepository.as_utc(record.created_at),
+        )
+
+    async def create(
+        self,
+        data: DelegatedLinkCreateInput,
+        *,
+        now: datetime | None = None,
+    ) -> DelegatedLinkIssued:
+        """Store one link and return it with its plaintext token, exactly once."""
+        moment = now or datetime.now(timezone.utc)
+        token = self.issue_token()
+        record = AsyncDelegatedLinkRecord(
+            token_hash=self.hash_token(token),
+            principal_issuer=data.principal.issuer,
+            principal_subject=data.principal.subject,
+            principal_type=data.principal.principal_type,
+            principal_client_id=data.principal.client_id,
+            scopes=self.scopes_text(data.scopes),
+            purpose=data.purpose,
+            state=self.STATE_ACTIVE,
+            max_uses=data.max_uses,
+            used_count=0,
+            expires_at=self.naive_utc(moment + timedelta(seconds=data.ttl_seconds)),
+        )
+        try:
+            async with self._storage.connection():
+                await record.save()
+        except Exception as exc:  # noqa: BLE001 - mapped to the normalized envelope
+            raise self.unavailable("delegated link storage unavailable", exc) from exc
+        return DelegatedLinkIssued(token=token, link=self.view(record))
+
+    async def redeem(
+        self,
+        token: str,
+        *,
+        channel: DelegatedChannel,
+        actor: PrincipalKey | None = None,
+        now: datetime | None = None,
+    ) -> DelegatedRedemption:
+        """Count one use of *token* when allowed, auditing every attempt.
+
+        The acceptance decision is made under one transaction: the row is
+        locked where the dialect supports it, the state/expiry/use checks run,
+        ``used_count`` is incremented and the audit row is written. The hash
+        is compared in constant time as well, so the accept path never leaks
+        timing about how close a guess was.
+        """
+        moment = now or datetime.now(timezone.utc)
+        token_hash = self.hash_token(token)
+        try:
+            async with self._storage.connection():
+                async with AsyncDelegatedLinkRecord.transaction():
+                    query = AsyncDelegatedLinkRecord.query().where(
+                        AsyncDelegatedLinkRecord.c.token_hash == token_hash
+                    )
+                    record = await self.locked(query).one()
+                    if record is None or not hmac.compare_digest(record.token_hash, token_hash):
+                        await self.audit(
+                            None, channel=channel, outcome="invalid", actor=actor, now=moment
+                        )
+                        return DelegatedRedemption(granted=False, outcome="invalid")
+                    refusal = self.refusal(record, moment)
+                    if refusal is not None:
+                        await self.audit(
+                            record, channel=channel, outcome=refusal, actor=actor, now=moment
+                        )
+                        return DelegatedRedemption(granted=False, outcome=refusal)
+                    record.used_count += 1
+                    if record.used_count >= record.max_uses:
+                        record.state = self.STATE_EXHAUSTED
+                    await record.save()
+                    await self.audit(record, channel=channel, outcome="ok", actor=actor, now=moment)
+                    return DelegatedRedemption(
+                        granted=True,
+                        outcome="ok",
+                        link=self.view(record),
+                    )
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("delegated link storage unavailable", exc) from exc
+
+    @classmethod
+    def refusal(
+        cls,
+        record: AsyncDelegatedLinkRecord,
+        moment: datetime,
+    ) -> DelegatedUseOutcome | None:
+        """Why this link cannot be redeemed now, or ``None`` when it can."""
+        if record.state == cls.STATE_REVOKED:
+            return "revoked"
+        expires_at = AsyncRepository.as_utc(record.expires_at)
+        if expires_at is None or expires_at <= moment:
+            return "expired"
+        if record.state != cls.STATE_ACTIVE or record.used_count >= record.max_uses:
+            return "exhausted"
+        return None
+
+    async def audit(
+        self,
+        record: AsyncDelegatedLinkRecord | None,
+        *,
+        channel: DelegatedChannel,
+        outcome: DelegatedUseOutcome,
+        actor: PrincipalKey | None,
+        now: datetime,
+    ) -> None:
+        """Append one use row: what was tried, where, by whom -- never the token."""
+        await AsyncDelegatedUseRecord(
+            link_id=int(record.id) if record is not None and record.id is not None else None,
+            channel=channel,
+            outcome=outcome,
+            actor_issuer=actor.issuer if actor is not None else "",
+            actor_subject=actor.subject if actor is not None else "",
+            actor_type=actor.principal_type if actor is not None else "user",
+            created_at=self.naive_utc(now),
+        ).save()
+
+    async def list(self, query: DelegatedLinkQuery) -> DelegatedLinkList:
+        """One offset page of links, newest first; metadata only."""
+        try:
+            async with self._storage.connection():
+                total = await AsyncDelegatedLinkRecord.query().count()
+                records = (
+                    await AsyncDelegatedLinkRecord.query()
+                    .order_by((AsyncDelegatedLinkRecord.c.id, "DESC"))
+                    .limit(query.limit)
+                    .offset(query.offset)
+                    .all()
+                )
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("delegated link storage unavailable", exc) from exc
+        return DelegatedLinkList(
+            links=tuple(self.view(record) for record in records),
+            limit=query.limit,
+            offset=query.offset,
+            total=int(total),
+        )
+
+    async def revoke(self, link_id: int) -> DelegatedLinkView:
+        """Revoke one link; revoking an already revoked link is idempotent."""
+        try:
+            async with self._storage.connection():
+                async with AsyncDelegatedLinkRecord.transaction():
+                    query = AsyncDelegatedLinkRecord.query().where(
+                        AsyncDelegatedLinkRecord.c.id == link_id
+                    )
+                    record = await self.locked(query).one()
+                    if record is None:
+                        raise NotFound(
+                            "delegated link does not exist",
+                            details={"link_id": link_id},
+                        )
+                    record.state = self.STATE_REVOKED
+                    await record.save()
+                    return self.view(record)
+        except NotFound:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("delegated link storage unavailable", exc) from exc

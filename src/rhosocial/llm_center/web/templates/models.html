@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Models") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Model catalog") }}</h1>
+{% if models %}
+<table class="data">
+  <thead>
+    <tr>
+      <th>{{ _("Model") }}</th>
+      <th>{{ _("Provider") }}</th>
+      <th>{{ _("Upstream model") }}</th>
+      <th>{{ _("Context window") }}</th>
+      <th>{{ _("Max output") }}</th>
+      <th>{{ _("Input price") }}</th>
+      <th>{{ _("Output price") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for model in models %}
+    <tr>
+      <td>
+        <strong>{{ model.display_name or model.id }}</strong>
+        <div class="muted small">{{ model.id }} · {{ model.revision }}</div>
+      </td>
+      <td>{{ model.provider }}</td>
+      <td>{{ model.upstream_model }}</td>
+      <td>{{ model.capabilities.context_window }}</td>
+      <td>{{ model.capabilities.max_output_tokens }}</td>
+      <td>{{ model.price.input_per_million }} {{ model.price.currency }}/M</td>
+      <td>{{ model.price.output_per_million }} {{ model.price.currency }}/M</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">{{ _("The catalog is empty.") }}</p>
+{% endif %}
+{% endblock %}

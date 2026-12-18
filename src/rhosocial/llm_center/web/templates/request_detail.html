@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Request details") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Request details") }}</h1>
+<p class="muted"><a href="/requests">{{ _("Back to the request log") }}</a></p>
+
+<section class="card">
+  <table class="data">
+    <tbody>
+      <tr><th>{{ _("Request id") }}</th><td>{{ entry.request_id }}</td></tr>
+      <tr><th>{{ _("Created") }}</th><td>{{ entry.created_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC</td></tr>
+      <tr><th>{{ _("Trace id") }}</th><td><code>{{ entry.trace_id }}</code></td></tr>
+      <tr><th>{{ _("Principal") }}</th><td>{{ entry.principal_subject }} <span class="badge">{{ entry.principal_type }}</span></td></tr>
+      <tr><th>{{ _("Principal issuer") }}</th><td>{{ entry.principal_issuer }}</td></tr>
+      <tr><th>{{ _("Client") }}</th><td>{{ entry.principal_client_id }}</td></tr>
+      <tr><th>{{ _("Model") }}</th><td>{{ entry.model_id }}</td></tr>
+      <tr><th>{{ _("Provider") }}</th><td>{{ entry.provider }}</td></tr>
+      <tr><th>{{ _("Upstream model") }}</th><td>{{ entry.upstream_model }}</td></tr>
+      <tr><th>{{ _("Revision") }}</th><td>{{ entry.revision }}</td></tr>
+      <tr><th>{{ _("Price version") }}</th><td>{{ entry.price_version }}</td></tr>
+      <tr><th>{{ _("Finish reason") }}</th><td>{{ entry.finish_reason }}</td></tr>
+      <tr><th>{{ _("Status") }}</th><td>{{ entry.status }}</td></tr>
+      <tr><th>{{ _("Usage source") }}</th><td>{{ entry.usage_source }}</td></tr>
+      <tr><th>{{ _("Input tokens") }}</th><td>{{ entry.input_tokens }}</td></tr>
+      <tr><th>{{ _("Output tokens") }}</th><td>{{ entry.output_tokens }}</td></tr>
+      <tr><th>{{ _("Cached tokens") }}</th><td>{{ entry.cached_tokens }}</td></tr>
+      <tr><th>{{ _("Reasoning tokens") }}</th><td>{{ entry.reasoning_tokens }}</td></tr>
+      <tr><th>{{ _("Cache write tokens") }}</th><td>{{ entry.cache_write_tokens }}</td></tr>
+      <tr><th>{{ _("Cost") }}</th><td>{{ entry.cost_amount }} {{ entry.cost_currency }}</td></tr>
+      <tr><th>{{ _("Latency") }}</th><td>{{ entry.latency_ms }} ms</td></tr>
+      <tr><th>{{ _("Time to first token") }}</th><td>{% if entry.ttft_ms is not none %}{{ entry.ttft_ms }} ms{% else %}–{% endif %}</td></tr>
+      <tr><th>{{ _("Fallback count") }}</th><td>{{ entry.fallback_count }}</td></tr>
+    </tbody>
+  </table>
+</section>
+
+{% if 'llm.content:read' in session.scopes %}
+<section class="card">
+  <h2>{{ _("Retained content") }}</h2>
+  <p class="muted">{{ _("Retained content needs a fresh sign-in (step-up).") }}</p>
+  <p><a class="button" href="/admin/content/{{ entry.request_id }}">{{ _("Read retained content") }}</a></p>
+</section>
+{% endif %}
+{% endblock %}

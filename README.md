@@ -26,7 +26,12 @@ strict base64) when the model descriptor declares image input; file sources and
 audio/video/document parts are refused. The assistant message carries provider
 reasoning/thinking parts (text, an opaque signature and an opaque provider round-trip
 slot), the stream vocabulary includes `reasoning_delta`, and assistant history may echo
-reasoning back so multi-turn thinking requests stay valid.
+reasoning back so multi-turn thinking requests stay valid. An optional server-rendered Web
+surface (Jinja, behind `LLM_CENTER_WEB_ENABLED`) adds a developer portal and an
+administration console with OIDC login, CSRF-checked forms, step-up content reads and
+six-language catalogs. One-time delegated access links let a user read their own usage on
+Web, REST or MCP without an account in the center; the token is stored only as its SHA-256
+hash.
 
 ## Layout
 
@@ -42,6 +47,8 @@ src/rhosocial/llm_center/
 │                       AsyncEmbeddingsService: selection, deadline, usage fallback, cost,
 │                       stream assembly, accounting ports; rerank services (no wire adapter)
 ├── app/                agentplane AsyncApplication, manifest, config, REST/SSE/MCP/CLI mounting
+├── web/                optional server-rendered Web surface (Jinja): signed session,
+│                       OIDC login, CSRF, i18n catalogs, developer portal and admin pages
 ├── storage/            PostgreSQL operational state: records, schema, migrations, repositories,
 │                       governed content retention (cipher, keyrings, redaction)
 └── cli/                standalone lightweight chat CLI and the llm-center-db CLI
@@ -59,7 +66,7 @@ py -3.14 -m venv .venv3.14
 $env:HTTP_PROXY='http://127.0.0.1:7897'; $env:HTTPS_PROXY=$env:HTTP_PROXY
 $env:NO_PROXY='127.0.0.1,localhost,::1'
 .\.venv3.14\Scripts\python.exe -m pip install -e "..\python-agentplane[mcp,pydantic,web]" -i https://mirrors.aliyun.com/pypi/simple/
-.\.venv3.14\Scripts\python.exe -m pip install -e ".[dev,server]" -i https://mirrors.aliyun.com/pypi/simple/
+.\.venv3.14\Scripts\python.exe -m pip install -e ".[dev,server,web]" -i https://mirrors.aliyun.com/pypi/simple/
 ```
 
 `python-agentplane`, `python-activerecord` and the PostgreSQL backend are installed from
@@ -203,14 +210,22 @@ bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer,
 | REST admin | `POST /v1/admin/eval-scores` | scope `llm.evals:admin`; record one Decimal score |
 | REST admin | `GET /v1/admin/eval-scores` | scope `llm.evals:read`; per-metric/source summary |
 | REST admin | `GET /v1/admin/content/{request_id}` | scope `llm.content:read`; own content, `llm.content:admin` crosses principals |
+| REST admin | `POST /v1/admin/delegated-links` | scope `llm.delegated:create`; returns the one-time token and Web URL |
+| REST admin | `GET /v1/admin/delegated-links` | scope `llm.delegated:create`; metadata only, never a token |
+| REST admin | `POST /v1/admin/delegated-links/{link_id}/revoke` | scope `llm.delegated:create`; idempotent |
+| REST | `POST /v1/delegated/usage` | no bearer: the delegated token in the body is the credential |
+| MCP | `llm_delegated_usage` | same token-in-arguments semantics; one-time delegated credential |
 | MCP admin | `llm_providers_upsert`, `llm_providers_list`, `llm_providers_get`, `llm_providers_known`, `llm_models_upsert`, `llm_prices_upsert`, `llm_usage_summary`, `llm_evals_record`, `llm_evals_summary` | same actions over MCP |
 | Manifest | `GET /.well-known/agent-app.json` | `app_id="llm"`, permissions, capabilities |
 | Probes | `/livez`, `/readyz` | mounted by the agentplane REST surface |
+| Web | `/`, `/models`, `/docs`, `/playground`, `/requests`, `/requests/{request_id}` | optional (`LLM_CENTER_WEB_ENABLED`); signed session cookie from OIDC login; the request log is metadata only |
+| Web | `/delegated/{token}` | one-time, login-free read-only usage page; consumes one use, `Referrer-Policy: no-referrer` |
+| Web admin | `/admin`, `/admin/usage`, `/admin/providers`, `/admin/content/{request_id}` | admin scopes; usage aggregation needs `llm.usage:read`; content read needs step-up and is audited |
 
 App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.embeddings:invoke`,
 `llm.models:read`, `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`,
 `llm.usage:read`, `llm.quota:admin`, `llm.content:read`, `llm.content:admin`,
-`llm.evals:admin`, `llm.evals:read`, `llm.metrics:read`.
+`llm.evals:admin`, `llm.evals:read`, `llm.metrics:read`, `llm.delegated:create`.
 
 REST conventions: list endpoints paginate with bounded `limit`/`offset` and return `total`;
 `Idempotency-Key` may replace the body `idempotency_key` (a mismatch is 422); SSE emits
@@ -219,6 +234,59 @@ principal when `LLM_CENTER_RATE_LIMIT` is set (in-memory, per process); FastAPI 
 disabled with `LLM_CENTER_DOCS_ENABLED=false`. The key-version, quota-policy
 and eval admin actions are REST-only; the older admin actions are also mounted on MCP
 and the agentplane CLI.
+
+### Web surface (optional)
+
+`LLM_CENTER_WEB_ENABLED=true` mounts a server-rendered developer portal and administration
+console on the same FastAPI application (`rhosocial.llm_center.web`, Jinja templates, no SPA).
+It reads the application's own services and repositories in-process; a page never calls the
+REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session key
+(`LLM_CENTER_WEB_SESSION_KEY`, a `SecretStr`; an empty key refuses to start the surface).
+
+- **Login**: `/login` starts the OIDC authorization-code flow with PKCE against Keycloak;
+  `/callback` exchanges the code and verifies the ID token locally against the issuer's
+  JWKS (PyJWT); `/logout` clears the session. No access token is kept or forwarded.
+- **Session**: one compact HMAC-SHA256-signed cookie carrying the principal key, scopes,
+  issue/authentication times, a CSRF token and the language. `HttpOnly`, `SameSite=Lax`,
+  `Secure` when the public base URL is https, bounded `Max-Age`.
+- **CSRF**: every POST must echo the session-bound token in the form field (or
+  `X-CSRF-Token`); a mismatch is a 403 page.
+- **Authorization**: page-level scope checks on the server. The developer portal shows only
+  the caller's own usage; `/admin/*` needs the administration scopes. Retained content
+  (`/admin/content/{request_id}`) additionally needs an `auth_time` younger than
+  `LLM_CENTER_WEB_STEP_UP_SECONDS` (default 300) and is read through the same audited
+  `content.read` action as REST.
+- **Request log**: `/requests` lists the caller's own request metadata, newest first, with
+  filters (time window, model, status) and offset pagination; `/requests/{request_id}`
+  shows one request's full metadata (principal, binding, token counts, cost, latency,
+  time to first token, fallback count). A caller with `llm.usage:read` may filter across
+  principals. The log pages never show content: only a session that also has
+  `llm.content:read` gets the link to the step-up content page.
+- **Usage**: `/admin/usage` (scope `llm.usage:read`) aggregates the request rows into UTC
+  hour or day buckets over a bounded window (last 7 days by default, at most 90), with
+  totals, per-model and per-status tables and server-rendered SVG charts for requests,
+  tokens, cost and average latency. No JavaScript chart library is involved; bucketing is
+  done in Python so PostgreSQL and SQLite behave alike.
+- **Playground**: `/playground/chat` posts one message through the async chat service with
+  the session principal (`llm.chat:invoke`); errors keep their normalized code. A streaming
+  variant is a later slice.
+- **i18n**: the six UN working languages, `en` as source. Chinese is only simplified
+  (`zh_CN`, every `zh` variant normalizes there), close languages map explicitly
+  (`pt`/`gl`/`ca` → `es`, `uk`/`be` → `ru`, `fa`/`ur` → `ar`) and everything else falls
+  back to `en`. Babel catalogs live under `web/locales/<code>/LC_MESSAGES/messages.po`;
+  Arabic pages render `dir="rtl"`.
+- **Docs**: when the Web surface is enabled, FastAPI's interactive docs move to
+  `/api/docs` (`/api/redoc`, `/api/openapi.json`) so the portal owns `/docs`.
+- **Security**: Jinja autoescaping for every page, a Content-Security-Policy header,
+  `Cache-Control: no-store`, no secrets or content in logs.
+- **Delegated page**: `/delegated/{token}` is the login-free, read-only page of a
+  delegated link. It consumes one use, renders that principal's usage summary and recent
+  request metadata, sends `Referrer-Policy: no-referrer` (the token is in the path, so the
+  page neither offers the language switcher nor a login link carrying it), and answers the
+  same 410 terminal page for unknown, expired, revoked and exhausted links so it is not an
+  existence oracle. It is our own route, not agentplane's delegated confirmation pages:
+  those model an approve/deny/execute lifecycle with subject binding and CSRF, while this
+  page is a one-shot read whose only transition is "consume a use".
 
 ### Chat contract (P0)
 
@@ -337,7 +405,7 @@ models on SQLite.
 | `llm_provider_key_versions` | per-account key versions: reference, fingerprint, status, weight |
 | `llm_model_versions` | catalog model versions, capability snapshot, price version |
 | `llm_price_versions` | immutable captured prices (`numeric`, never float) |
-| `llm_requests` | request metadata: trace id, principal key/client, binding, usage, cost, latency, TTFT |
+| `llm_requests` | request metadata: trace id, principal key/client, binding, usage, cost, latency, TTFT, fallback count |
 | `llm_usage_ledger` | append-only accounting entries tied to request and idempotency key |
 | `llm_quota_windows` | fixed-window counters: limit, reserved and used tokens |
 | `llm_quota_policies` | per-scope limits: issuer, subject/client wildcards, window, priority |
@@ -345,6 +413,8 @@ models on SQLite.
 | `llm_content_records` | optional encrypted request/response content with TTL |
 | `llm_content_audit` | content reads and purges (never content) |
 | `llm_eval_scores` | evaluation metric name, Decimal score, source and request id |
+| `llm_delegated_links` | delegated links: SHA-256 token hash, principal key, scopes, purpose, state, uses, expiry |
+| `llm_delegated_uses` | append-only redemption audit: link, channel, outcome, actor key and time (never a token) |
 | `llm_schema_migrations` | applied migration versions (the migrator's history) |
 
 Guarantees and boundaries:
@@ -417,6 +487,38 @@ Semantics:
   deletes remaining expired rows, writing a count-only audit entry.
   `llm-center-db partitions --months-ahead N` pre-creates future months.
 
+## Delegated access
+
+A delegated link is a one-time (or bounded-use), short-lived, scope-limited credential
+issued for one principal: the user opens it on Web, REST or MCP and sees their own usage
+information without an account in the center. It is the console-to-application handoff of
+the surfaces design, not a second login system.
+
+- **Issue**: `POST /v1/admin/delegated-links` (scope `llm.delegated:create`) takes the
+  principal key, a scope subset, a purpose, `ttl_seconds` (60..3600, default 600) and
+  `max_uses` (1..10, default 1). The answer carries the plaintext token and the ready Web
+  URL exactly once. `GET /v1/admin/delegated-links` lists links (metadata only) and
+  `POST /v1/admin/delegated-links/{link_id}/revoke` revokes one.
+- **Token**: `secrets.token_urlsafe(32)` (256 bits), stored only as its SHA-256 hex digest
+  (unique). No listing, error or log ever carries it; acceptance compares the digest in
+  constant time as well as by index lookup.
+- **Scopes**: delegated links may carry only `llm.usage:read` and `llm.models:read`.
+  Every `llm.content:*` scope is refused at creation, and so is `llm.delegated:create`:
+  a delegated credential can neither read retained content nor mint another link.
+- **Redeem**: one transaction checks state, expiry and `used_count < max_uses`, increments
+  the count, marks the link `exhausted` at its last use and appends an audit row. A spent
+  token never works twice.
+- **Surfaces**: `POST /v1/delegated/usage` and MCP `llm_delegated_usage` take the token in
+  the body/arguments -- it is the credential, so the action declares `credential="none"`
+  and no scopes (like a password-reset link), and no end-user token is required or
+  forwarded. The Web page `/delegated/{token}` consumes one use per open.
+- **Errors**: an unknown token is `invalid_request` (422); a known link that is expired,
+  revoked or exhausted is `not_entitled` (403) with `details.reason`. The Web page
+  collapses all four into one 410 page so it is not an existence oracle.
+- **Audit**: every attempt is a row in `llm_delegated_uses` (link or none, channel
+  `web`/`rest`/`mcp`, outcome, actor key when the channel had an identity, time) -- never
+  the token.
+
 ## Operational metrics
 
 `LLM_CENTER_METRICS_ENABLED=true` mounts `GET /metrics`, a Prometheus text snapshot
@@ -460,8 +562,10 @@ and `LLM_CENTER_IMAGE_DETAIL` (whether a non-default image detail hint is forwar
 `LLM_CENTER_METRICS_PUBLIC` (the optional metrics route), `LLM_CENTER_RATE_LIMIT`
 (fixed-window per-principal rate, e.g. `60/minute`; empty disables),
 `LLM_CENTER_SSE_HEARTBEAT_SECONDS` (keep-alive comment interval; 0 disables),
-`LLM_CENTER_DOCS_ENABLED` (FastAPI docs/openapi), and the `LLM_CENTER_CONTENT_*`
-variables above.
+`LLM_CENTER_DOCS_ENABLED` (FastAPI docs/openapi), the `LLM_CENTER_WEB_*` variables
+(`WEB_ENABLED`, `WEB_SESSION_KEY`, `WEB_SESSION_MAX_AGE_SECONDS`, `WEB_STEP_UP_SECONDS`,
+`WEB_CLIENT_ID`, `WEB_CLIENT_SECRET`, `WEB_REDIRECT_URI`) for the optional Web surface, and
+the `LLM_CENTER_CONTENT_*` variables above.
 
 The database CLI reads `LLM_CENTER_DB_HOST`, `LLM_CENTER_DB_PORT`,
 `LLM_CENTER_DB_USERNAME`, `LLM_CENTER_DB_PASSWORD`, `LLM_CENTER_DB_NAME`,
@@ -501,8 +605,8 @@ $env:LLM_CENTER_TEST_POSTGRES_SSLMODE = 'verify-full'
 ## Roadmap
 
 - **Next**: background reclaim of quota reservations leaked by a hard disconnect, ledger
-  and content partitioning at production volume, a Web management surface if operators
-  need one.
+  and content partitioning at production volume, Web write actions (provider/model forms)
+  and a streaming playground on top of the first Web slice.
 - **P1**: affinity routing, bounded pre-first-output fallback, metrics (TTFT, fallback
   count), capability-gated sampling parameters and structured output are implemented;
   embeddings has an adapter and rerank a declared contract (no wire adapter yet).

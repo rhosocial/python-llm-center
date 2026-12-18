@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Playground") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Chat playground") }}</h1>
+<p class="muted">{{ _("Send one message through the same chat service the REST surface uses. Nothing is stored unless content retention is enabled.") }}</p>
+
+<form class="card form" method="post" action="/playground/chat">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label for="model">{{ _("Model") }}</label>
+  <select id="model" name="model">
+    <option value="">{{ _("Default model") }}</option>
+    {% for model in models %}
+      <option value="{{ model.id }}" {% if form.model == model.id %}selected{% endif %}>{{ model.display_name or model.id }}</option>
+    {% endfor %}
+  </select>
+  <label for="message">{{ _("Message") }}</label>
+  <textarea id="message" name="message" rows="5" required>{{ form.message }}</textarea>
+  <button type="submit">{{ _("Send") }}</button>
+</form>
+
+{% if error %}
+<section class="card error" role="alert">
+  <h2>{{ _("The request failed") }}</h2>
+  <p><code>{{ error.code }}</code> {{ error.message }}</p>
+</section>
+{% endif %}
+
+{% if response %}
+<section class="card">
+  <h2>{{ _("Response") }}</h2>
+  <div class="answer">
+    {% for part in response.message.content %}<p>{{ part.text }}</p>{% endfor %}
+    {% for call in response.message.tool_calls %}
+      <p class="muted"><code>{{ call.name }}</code> {{ call.arguments }}</p>
+    {% endfor %}
+  </div>
+  <table class="data">
+    <tbody>
+      <tr><th>{{ _("Model") }}</th><td>{{ response.binding.model }}</td></tr>
+      <tr><th>{{ _("Finish reason") }}</th><td>{{ response.finish_reason }}</td></tr>
+      <tr><th>{{ _("Input tokens") }}</th><td>{{ response.usage.input_tokens }}</td></tr>
+      <tr><th>{{ _("Output tokens") }}</th><td>{{ response.usage.output_tokens }}</td></tr>
+      <tr><th>{{ _("Cost") }}</th><td>{{ response.cost.amount }} {{ response.cost.currency }}</td></tr>
+      <tr><th>{{ _("Latency") }}</th><td>{{ response.latency_ms }} ms</td></tr>
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endblock %}

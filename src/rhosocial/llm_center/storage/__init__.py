@@ -21,6 +21,8 @@ from .quota import AsyncQuotaPolicyRepository, QuotaPolicyResolver
 from .records import (
     AsyncContentAuditRecord,
     AsyncContentRecord,
+    AsyncDelegatedLinkRecord,
+    AsyncDelegatedUseRecord,
     AsyncEvalScoreRecord,
     AsyncIdempotencyRecord,
     AsyncModelVersionRecord,
@@ -35,6 +37,7 @@ from .records import (
 )
 from .repositories import (
     AsyncCatalogRepository,
+    AsyncDelegatedLinkRepository,
     AsyncEvalScoreRepository,
     AsyncIdempotencyRepository,
     AsyncProviderKeyRepository,
@@ -48,6 +51,9 @@ __all__ = [
     "AsyncContentAuditRecord",
     "AsyncContentRecord",
     "AsyncContentRepository",
+    "AsyncDelegatedLinkRecord",
+    "AsyncDelegatedLinkRepository",
+    "AsyncDelegatedUseRecord",
     "AsyncEvalScoreRecord",
     "AsyncEvalScoreRepository",
     "AsyncIdempotencyRecord",

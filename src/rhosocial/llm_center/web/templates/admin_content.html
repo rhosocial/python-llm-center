@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Retained content") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Retained content") }}</h1>
+<p class="muted">{{ _("Request") }} #{{ content.request_id }} · {{ _("Owner") }} {{ content.principal.subject }}
+  {% if content.expires_at %}· {{ _("Expires") }} {{ content.expires_at }}{% endif %}
+</p>
+
+{% if content.request %}
+<section class="card">
+  <h2>{{ _("Request") }}</h2>
+  {% for message in content.request.messages %}
+    <article class="message">
+      <h3>{{ message.role }}</h3>
+      {% for part in message.content %}<p>{{ part.text }}</p>{% endfor %}
+    </article>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if content.response %}
+<section class="card">
+  <h2>{{ _("Response") }}</h2>
+  {% for part in content.response.message.content %}<p>{{ part.text }}</p>{% endfor %}
+  <p class="muted">{{ _("Finish reason") }}: {{ content.response.finish_reason }}</p>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,472 @@
+# Russian translations for python-llm-center.
+# Copyright (C) 2026 ORGANIZATION
+# This file is distributed under the same license as the python-llm-center
+# project.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: python-llm-center 1.0.0.dev1\n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-18 16:32+0800\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language: ru\n"
+"Language-Team: ru <LL@li.org>\n"
+"Plural-Forms: nplurals=3; plural=n % 10 == 1 && n % 100 != 11 ? 0 : n % "
+"10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 1 : 2;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.19.0\n"
+
+msgid "Admin"
+msgstr "Администрирование"
+
+msgid "Administration"
+msgstr "Администрирование"
+
+msgid "The console shows only the sections your scopes allow."
+msgstr "Консоль показывает только разделы, разрешённые вашими областями действия."
+
+msgid "No administration section is available for this account."
+msgstr "Для этой учётной записи нет доступных разделов администрирования."
+
+msgid "Read retained content"
+msgstr "Прочитать сохранённое содержимое"
+
+msgid "Retained content needs a fresh sign-in (step-up)."
+msgstr "Для сохранённого содержимого нужен свежий вход (step-up)."
+
+msgid "Request id"
+msgstr "ID запроса"
+
+msgid "Open"
+msgstr "Открыть"
+
+msgid "Retained content"
+msgstr "Сохранённое содержимое"
+
+msgid "Request"
+msgstr "Запрос"
+
+msgid "Owner"
+msgstr "Владелец"
+
+msgid "Expires"
+msgstr "Истекает"
+
+msgid "Response"
+msgstr "Ответ"
+
+msgid "Finish reason"
+msgstr "Причина завершения"
+
+msgid "Provider accounts"
+msgstr "Учётные записи провайдеров"
+
+msgid ""
+"Key references are never shown here: only the provider, endpoint, "
+"fingerprint and version."
+msgstr ""
+"Ссылки на ключи здесь не показываются: только провайдер, конечная точка, "
+"отпечаток и версия."
+
+msgid "Id"
+msgstr "ID"
+
+msgid "Provider"
+msgstr "Провайдер"
+
+msgid "Protocol"
+msgstr "Протокол"
+
+msgid "Name"
+msgstr "Имя"
+
+msgid "Region"
+msgstr "Регион"
+
+msgid "Base URL"
+msgstr "Базовый URL"
+
+msgid "Key fingerprint"
+msgstr "Отпечаток ключа"
+
+msgid "Key version"
+msgstr "Версия ключа"
+
+msgid "Active"
+msgstr "Активна"
+
+msgid "Yes"
+msgstr "Да"
+
+msgid "No"
+msgstr "Нет"
+
+msgid "Showing"
+msgstr "Показано"
+
+msgid "No provider account is registered."
+msgstr "Ни одна учётная запись провайдера не зарегистрирована."
+
+msgid "Main navigation"
+msgstr "Основная навигация"
+
+msgid "Home"
+msgstr "Главная"
+
+msgid "Models"
+msgstr "Модели"
+
+msgid "Playground"
+msgstr "Песочница"
+
+msgid "Docs"
+msgstr "Документация"
+
+msgid "Language"
+msgstr "Язык"
+
+msgid "Apply"
+msgstr "Применить"
+
+msgid "Sign out"
+msgstr "Выйти"
+
+msgid "Sign in"
+msgstr "Войти"
+
+msgid "Connecting an application"
+msgstr "Подключение приложения"
+
+msgid ""
+"The center speaks REST (including SSE streaming) and MCP. Authenticate "
+"with a Keycloak bearer token that carries the scope of the operation you "
+"call."
+msgstr ""
+"Центр предоставляет REST (включая потоковую передачу SSE) и MCP. "
+"Аутентифицируйтесь bearer-токеном Keycloak, который несёт область "
+"действия вызываемой операции."
+
+msgid "Configured by the deployment."
+msgstr "Настраивается при развёртывании."
+
+msgid "Endpoints"
+msgstr "Конечные точки"
+
+msgid "Endpoint"
+msgstr "Конечная точка"
+
+msgid "Scope"
+msgstr "Область действия"
+
+msgid "MCP tools: the same scopes"
+msgstr "Инструменты MCP: те же области действия"
+
+msgid "Example"
+msgstr "Пример"
+
+msgid "Back to the portal"
+msgstr "Вернуться на портал"
+
+msgid "Developer portal"
+msgstr "Портал разработчика"
+
+msgid "Signed in as"
+msgstr "Вы вошли как"
+
+msgid "Your usage"
+msgstr "Ваше использование"
+
+msgid "Requests"
+msgstr "Запросы"
+
+msgid "Succeeded"
+msgstr "Успешные"
+
+msgid "Failed"
+msgstr "Неудачные"
+
+msgid "Input tokens"
+msgstr "Входные токены"
+
+msgid "Output tokens"
+msgstr "Выходные токены"
+
+msgid "Cost"
+msgstr "Стоимость"
+
+msgid "Average latency"
+msgstr "Средняя задержка"
+
+msgid "No usage data is available for this account."
+msgstr "Для этой учётной записи нет данных об использовании."
+
+msgid "Quick links"
+msgstr "Быстрые ссылки"
+
+msgid "Browse the model catalog"
+msgstr "Просмотреть каталог моделей"
+
+msgid "Try a model in the playground"
+msgstr "Попробовать модель в песочнице"
+
+msgid "Connect an application"
+msgstr "Подключить приложение"
+
+msgid "Model catalog"
+msgstr "Каталог моделей"
+
+msgid "Model"
+msgstr "Модель"
+
+msgid "Upstream model"
+msgstr "Вышестоящая модель"
+
+msgid "Context window"
+msgstr "Контекстное окно"
+
+msgid "Max output"
+msgstr "Максимум вывода"
+
+msgid "Input price"
+msgstr "Цена ввода"
+
+msgid "Output price"
+msgstr "Цена вывода"
+
+msgid "The catalog is empty."
+msgstr "Каталог пуст."
+
+msgid "Chat playground"
+msgstr "Песочница чата"
+
+msgid ""
+"Send one message through the same chat service the REST surface uses. "
+"Nothing is stored unless content retention is enabled."
+msgstr ""
+"Отправьте сообщение через ту же службу чата, что и REST. Ничего не "
+"сохраняется, если не включено хранение содержимого."
+
+msgid "Default model"
+msgstr "Модель по умолчанию"
+
+msgid "Message"
+msgstr "Сообщение"
+
+msgid "Send"
+msgstr "Отправить"
+
+msgid "The request failed"
+msgstr "Запрос не выполнен"
+
+msgid "Latency"
+msgstr "Задержка"
+
+#, python-format
+msgid "This page requires the scope: %(scope)s."
+msgstr "Эта страница требует область действия: %(scope)s."
+
+msgid "Step-up authentication is required for this page."
+msgstr "Для этой страницы требуется повторная аутентификация (step-up)."
+
+msgid "Sign in again"
+msgstr "Войти снова"
+
+msgid "The form token is missing or does not match this session."
+msgstr "Токен формы отсутствует или не совпадает с этой сессией."
+
+msgid "The identity provider could not complete the login."
+msgstr "Провайдер идентификации не смог завершить вход."
+
+msgid "The Web identity provider is not configured."
+msgstr "Провайдер идентификации для Web не настроен."
+
+msgid "The login could not be completed. Start again."
+msgstr "Не удалось завершить вход. Начните заново."
+
+msgid "All times are UTC."
+msgstr "Все время указано в UTC."
+
+msgid "All"
+msgstr "Все"
+
+msgid "Average latency over time"
+msgstr "Средняя задержка во времени"
+
+msgid "Average TTFT"
+msgstr "Среднее время до первого токена"
+
+msgid "Back to the request log"
+msgstr "Назад к журналу запросов"
+
+msgid "Bucket"
+msgstr "Интервал"
+
+msgid "Buckets"
+msgstr "Интервалы"
+
+msgid "By model"
+msgstr "По модели"
+
+msgid "By status"
+msgstr "По статусу"
+
+msgid "Cache write tokens"
+msgstr "Токены записи в кеш"
+
+msgid "Cached tokens"
+msgstr "Токены из кеша"
+
+msgid "Client"
+msgstr "Клиент"
+
+msgid "Cost over time"
+msgstr "Стоимость во времени"
+
+msgid "Created"
+msgstr "Создан"
+
+msgid "Day"
+msgstr "День"
+
+msgid "Fallback count"
+msgstr "Число резервных попыток"
+
+msgid "Fallbacks"
+msgstr "Резервные попытки"
+
+msgid "Filter"
+msgstr "Фильтровать"
+
+msgid "Filters"
+msgstr "Фильтры"
+
+msgid "Hour"
+msgstr "Час"
+
+msgid "Maximum"
+msgstr "Максимум"
+
+msgid "Next"
+msgstr "Далее"
+
+msgid "No request matches the filter."
+msgstr "Ни один запрос не соответствует фильтру."
+
+msgid "No usage in this window."
+msgstr "В этом окне нет использования."
+
+msgid "Pagination"
+msgstr "Постраничная навигация"
+
+msgid "Previous"
+msgstr "Назад"
+
+msgid "Principal"
+msgstr "Субъект"
+
+msgid "Principal issuer"
+msgstr "Издатель субъекта"
+
+msgid "Principal subject"
+msgstr "Идентификатор субъекта"
+
+msgid "Reasoning tokens"
+msgstr "Токены рассуждения"
+
+msgid "Request details"
+msgstr "Детали запроса"
+
+msgid "Request log"
+msgstr "Журнал запросов"
+
+msgid "Requests over time"
+msgstr "Запросы во времени"
+
+msgid "Requests, tokens, cost and latency over time."
+msgstr "Запросы, токены, стоимость и задержка во времени."
+
+msgid "Reset"
+msgstr "Сбросить"
+
+msgid "Revision"
+msgstr "Ревизия"
+
+msgid "Since"
+msgstr "С"
+
+msgid "Status"
+msgstr "Статус"
+
+msgid "Summary"
+msgstr "Сводка"
+
+msgid "Time"
+msgstr "Время"
+
+msgid "Time to first token"
+msgstr "Время до первого токена"
+
+msgid "Tokens"
+msgstr "Токены"
+
+msgid "Tokens over time"
+msgstr "Токены во времени"
+
+msgid "Trace id"
+msgstr "Идентификатор трассировки"
+
+msgid "Until"
+msgstr "По"
+
+msgid "Usage"
+msgstr "Использование"
+
+msgid "Usage overview"
+msgstr "Обзор использования"
+
+msgid "Usage source"
+msgstr "Источник использования"
+
+msgid "Price version"
+msgstr "Версия цены"
+
+msgid "Your requests, newest first. Content is never shown here."
+msgstr "Ваши запросы, сначала новые. Содержимое здесь никогда не отображается."
+
+msgid "Delegated access"
+msgstr "Делегированный доступ"
+
+msgid ""
+"This read-only page was opened with a one-time delegated link. It shows one "
+"principal's usage and never any request content."
+msgstr "Эта страница только для чтения открыта по одноразовой делегированной ссылке. Она показывает использование одного субъекта и никогда не показывает содержимое запросов."
+
+msgid "Issuer"
+msgstr "Издатель"
+
+msgid "Subject"
+msgstr "Субъект"
+
+msgid "Type"
+msgstr "Тип"
+
+msgid "Usage summary"
+msgstr "Сводка использования"
+
+msgid "Recent requests"
+msgstr "Последние запросы"
+
+msgid "Delegated link unavailable"
+msgstr "Делегированная ссылка недоступна"
+
+msgid "This link is invalid, expired, revoked or already used."
+msgstr "Эта ссылка недействительна, истекла, отозвана или уже использована."
+
+msgid "Ask the person who issued the link for a new one."
+msgstr "Запросите новую ссылку у того, кто её выдал."
+

@@ -11,8 +11,9 @@ testable locally.
 Tables are grouped by the migration that introduced them: ``BASE_MODELS`` is
 the operational state (migration 1), ``CONTENT_MODELS`` the optional governed
 content retention (migration 2), ``POLICY_MODELS`` the provider key versions
-and quota policies (migration 4) and ``EVAL_MODELS`` the evaluation scores
-(migration 5). ``MODELS`` is the union used by bootstrap and tests.
+and quota policies (migration 4), ``EVAL_MODELS`` the evaluation scores
+(migration 5) and ``DELEGATION_MODELS`` the delegated access links and their
+use audit (migration 7). ``MODELS`` is the union used by bootstrap and tests.
 
 Uniqueness is part of the design, not an optimization: one catalog entry per
 ``(model_id, revision)``, one price per version, one idempotency key per
@@ -29,6 +30,8 @@ from rhosocial.agentplane.core.storage.base import SchemaState
 from .records import (
     AsyncContentAuditRecord,
     AsyncContentRecord,
+    AsyncDelegatedLinkRecord,
+    AsyncDelegatedUseRecord,
     AsyncEvalScoreRecord,
     AsyncIdempotencyRecord,
     AsyncModelVersionRecord,
@@ -80,7 +83,15 @@ class LlmSchema:
     #: Migration 5: evaluation scores (quality feedback, no content).
     EVAL_MODELS: tuple[Any, ...] = (AsyncEvalScoreRecord,)
 
-    MODELS: tuple[Any, ...] = BASE_MODELS + CONTENT_MODELS + POLICY_MODELS + EVAL_MODELS
+    #: Migration 7: delegated access links (hash only) and their use audit.
+    DELEGATION_MODELS: tuple[Any, ...] = (
+        AsyncDelegatedLinkRecord,
+        AsyncDelegatedUseRecord,
+    )
+
+    MODELS: tuple[Any, ...] = (
+        BASE_MODELS + CONTENT_MODELS + POLICY_MODELS + EVAL_MODELS + DELEGATION_MODELS
+    )
 
     #: ``(table, index name, columns)`` -- enforced by the database, not by hope.
     BASE_UNIQUE_INDEXES: tuple[Index, ...] = (
@@ -130,6 +141,7 @@ class LlmSchema:
             "ix_llm_requests_principal",
             ("principal_issuer", "principal_subject", "created_at"),
         ),
+        ("llm_requests", "ix_llm_requests_created", ("created_at",)),
         ("llm_usage_ledger", "ix_llm_usage_ledger_request", ("request_id",)),
     )
 
@@ -200,11 +212,42 @@ class LlmSchema:
             ("metric_name", "source", "created_at"),
         ),
     )
+
+    DELEGATION_UNIQUE_INDEXES: tuple[Index, ...] = (
+        (
+            "llm_delegated_links",
+            "uq_llm_delegated_links_token",
+            ("token_hash",),
+        ),
+    )
+
+    DELEGATION_SECONDARY_INDEXES: tuple[Index, ...] = (
+        (
+            "llm_delegated_links",
+            "ix_llm_delegated_links_principal",
+            ("principal_issuer", "principal_subject", "created_at"),
+        ),
+        (
+            "llm_delegated_uses",
+            "ix_llm_delegated_uses_link",
+            ("link_id", "created_at"),
+        ),
+    )
+
+    DELEGATION_INDEXES: tuple[Index, ...] = DELEGATION_UNIQUE_INDEXES + DELEGATION_SECONDARY_INDEXES
+
     UNIQUE_INDEXES: tuple[Index, ...] = (
-        BASE_UNIQUE_INDEXES + CONTENT_UNIQUE_INDEXES + POLICY_UNIQUE_INDEXES
+        BASE_UNIQUE_INDEXES
+        + CONTENT_UNIQUE_INDEXES
+        + POLICY_UNIQUE_INDEXES
+        + DELEGATION_UNIQUE_INDEXES
     )
     SECONDARY_INDEXES: tuple[Index, ...] = (
-        BASE_SECONDARY_INDEXES + CONTENT_SECONDARY_INDEXES + POLICY_SECONDARY_INDEXES + EVAL_INDEXES
+        BASE_SECONDARY_INDEXES
+        + CONTENT_SECONDARY_INDEXES
+        + POLICY_SECONDARY_INDEXES
+        + EVAL_INDEXES
+        + DELEGATION_SECONDARY_INDEXES
     )
 
     @classmethod
@@ -228,6 +271,10 @@ class LlmSchema:
     @classmethod
     def eval_table_names(cls) -> tuple[str, ...]:
         return tuple(model.table_name() for model in cls.EVAL_MODELS)
+
+    @classmethod
+    def delegation_table_names(cls) -> tuple[str, ...]:
+        return tuple(model.table_name() for model in cls.DELEGATION_MODELS)
 
     @classmethod
     async def create_schema(cls, backend: Any, schema: str | None = None) -> None:
@@ -255,7 +302,11 @@ class LlmSchema:
         selected = (
             indexes
             if indexes is not None
-            else cls.BASE_INDEXES + cls.CONTENT_INDEXES + cls.POLICY_INDEXES + cls.EVAL_INDEXES
+            else cls.BASE_INDEXES
+            + cls.CONTENT_INDEXES
+            + cls.POLICY_INDEXES
+            + cls.EVAL_INDEXES
+            + cls.DELEGATION_INDEXES
         )
         unique = {entry[:2] for entry in cls.UNIQUE_INDEXES}
         for table, name, columns in selected:

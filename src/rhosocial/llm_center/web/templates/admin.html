@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Admin") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Administration") }}</h1>
+<p class="muted">{{ _("The console shows only the sections your scopes allow.") }}</p>
+
+<div class="tiles">
+  {% for section in sections %}
+  <a class="tile" href="{{ section.href }}">
+    <strong>{{ section.title }}</strong>
+    <span class="muted">{{ section.description }}</span>
+  </a>
+  {% endfor %}
+</div>
+
+{% if not sections %}
+<p class="muted">{{ _("No administration section is available for this account.") }}</p>
+{% endif %}
+
+{% if 'llm.content:read' in session.scopes %}
+<section class="card">
+  <h2>{{ _("Read retained content") }}</h2>
+  <p class="muted">{{ _("Retained content needs a fresh sign-in (step-up).") }}</p>
+  <form class="form" method="get" action="/admin/content">
+    <label for="request-id">{{ _("Request id") }}</label>
+    <input id="request-id" name="request_id" type="number" min="1" required>
+    <button type="submit">{{ _("Open") }}</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}
