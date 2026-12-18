@@ -13,6 +13,7 @@
     {% if session %}
       <a href="/" {% if path == "/" %}class="active"{% endif %}>{{ _("Home") }}</a>
       <a href="/models" {% if path == "/models" %}class="active"{% endif %}>{{ _("Models") }}</a>
+      <a href="/requests" {% if path.startswith("/requests") %}class="active"{% endif %}>{{ _("Request log") }}</a>
       <a href="/playground" {% if path == "/playground" %}class="active"{% endif %}>{{ _("Playground") }}</a>
       <a href="/docs" {% if path == "/docs" %}class="active"{% endif %}>{{ _("Docs") }}</a>
       {% if session.has_any_scope(admin_scopes) %}

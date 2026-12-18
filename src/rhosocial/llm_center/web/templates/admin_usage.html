@@ -1,0 +1,187 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Usage") }} · {{ app_name }}{% endblock %}
+
+{% macro chart_svg(chart, title) %}
+<svg class="chart" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ title }}" dir="ltr">
+  {% for bar in chart.bars %}
+  <rect x="{{ bar.x }}" y="{{ bar.y }}" width="{{ bar.width }}" height="{{ bar.height }}"><title>{{ bar.datum.title }}</title></rect>
+  {% endfor %}
+  {% if chart.points %}
+  <polyline points="{{ chart.polyline }}" fill="none" stroke="currentColor" stroke-width="2"></polyline>
+  {% for point in chart.points %}
+  <circle cx="{{ point.x }}" cy="{{ point.y }}" r="2.5"><title>{{ point.datum.title }}</title></circle>
+  {% endfor %}
+  {% endif %}
+  {% for label in chart.labels %}
+  <text x="{{ label.x }}" y="{{ label.y }}" text-anchor="{{ label.anchor }}" class="chart-label">{{ label.text }}</text>
+  {% endfor %}
+</svg>
+<p class="muted small">{{ _("Maximum") }}: {{ chart.maximum }}</p>
+{% endmacro %}
+
+{% block content %}
+<h1>{{ _("Usage overview") }}</h1>
+<p class="muted">{{ _("All times are UTC.") }}</p>
+
+<form class="card form filters" method="get" action="/admin/usage">
+  <h2>{{ _("Filters") }}</h2>
+  <div class="field-row">
+    <label for="since">{{ _("Since") }}</label>
+    <input id="since" name="since" type="datetime-local" value="{{ filters.since.strftime('%Y-%m-%dT%H:%M') if filters.since else '' }}">
+    <label for="until">{{ _("Until") }}</label>
+    <input id="until" name="until" type="datetime-local" value="{{ filters.until.strftime('%Y-%m-%dT%H:%M') if filters.until else '' }}">
+    <label for="bucket">{{ _("Bucket") }}</label>
+    <select id="bucket" name="bucket">
+      <option value="day" {% if filters.bucket == 'day' %}selected{% endif %}>{{ _("Day") }}</option>
+      <option value="hour" {% if filters.bucket == 'hour' %}selected{% endif %}>{{ _("Hour") }}</option>
+    </select>
+  </div>
+  <div class="field-row">
+    <label for="principal_issuer">{{ _("Principal issuer") }}</label>
+    <input id="principal_issuer" name="principal_issuer" type="text" value="{{ filters.principal_issuer or '' }}">
+    <label for="principal_subject">{{ _("Principal subject") }}</label>
+    <input id="principal_subject" name="principal_subject" type="text" value="{{ filters.principal_subject or '' }}">
+  </div>
+  <div class="actions">
+    <button type="submit">{{ _("Filter") }}</button>
+    <a class="link-button" href="/admin/usage">{{ _("Reset") }}</a>
+  </div>
+</form>
+
+{% if series.buckets %}
+<section class="card">
+  <h2>{{ _("Summary") }}</h2>
+  <p class="muted small">{{ series.since.strftime('%Y-%m-%d %H:%M') }} – {{ series.until.strftime('%Y-%m-%d %H:%M') }} UTC</p>
+  <table class="data">
+    <tbody>
+      <tr><th>{{ _("Requests") }}</th><td>{{ series.totals.requests }}</td></tr>
+      <tr><th>{{ _("Succeeded") }}</th><td>{{ series.totals.succeeded }}</td></tr>
+      <tr><th>{{ _("Failed") }}</th><td>{{ series.totals.failed }}</td></tr>
+      <tr><th>{{ _("Input tokens") }}</th><td>{{ series.totals.input_tokens }}</td></tr>
+      <tr><th>{{ _("Output tokens") }}</th><td>{{ series.totals.output_tokens }}</td></tr>
+      <tr><th>{{ _("Reasoning tokens") }}</th><td>{{ series.totals.reasoning_tokens }}</td></tr>
+      <tr><th>{{ _("Cost") }}</th><td>{{ series.totals.cost_total }} {{ series.totals.cost_currency }}</td></tr>
+      <tr><th>{{ _("Average latency") }}</th><td>{{ series.totals.average_latency_ms }} ms</td></tr>
+      <tr><th>{{ _("Average TTFT") }}</th><td>{{ series.totals.average_ttft_ms }} ms</td></tr>
+      <tr><th>{{ _("Fallbacks") }}</th><td>{{ series.totals.fallback_total }}</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>{{ _("Requests over time") }}</h2>
+  {{ chart_svg(charts.requests, _("Requests over time")) }}
+</section>
+
+<section class="card">
+  <h2>{{ _("Tokens over time") }}</h2>
+  {{ chart_svg(charts.tokens, _("Tokens over time")) }}
+</section>
+
+<section class="card">
+  <h2>{{ _("Cost over time") }}</h2>
+  {{ chart_svg(charts.cost, _("Cost over time")) }}
+</section>
+
+<section class="card">
+  <h2>{{ _("Average latency over time") }}</h2>
+  {{ chart_svg(charts.latency, _("Average latency over time")) }}
+</section>
+
+<section class="card">
+  <h2>{{ _("By model") }}</h2>
+  <table class="data">
+    <thead>
+      <tr>
+        <th>{{ _("Model") }}</th>
+        <th>{{ _("Requests") }}</th>
+        <th>{{ _("Succeeded") }}</th>
+        <th>{{ _("Failed") }}</th>
+        <th>{{ _("Input tokens") }}</th>
+        <th>{{ _("Output tokens") }}</th>
+        <th>{{ _("Cost") }}</th>
+        <th>{{ _("Average latency") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for group in series.by_model %}
+      <tr>
+        <td>{{ group.key }}</td>
+        <td>{{ group.requests }}</td>
+        <td>{{ group.succeeded }}</td>
+        <td>{{ group.failed }}</td>
+        <td>{{ group.input_tokens }}</td>
+        <td>{{ group.output_tokens }}</td>
+        <td>{{ group.cost_total }} {{ group.cost_currency }}</td>
+        <td>{{ group.average_latency_ms }} ms</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>{{ _("By status") }}</h2>
+  <table class="data">
+    <thead>
+      <tr>
+        <th>{{ _("Status") }}</th>
+        <th>{{ _("Requests") }}</th>
+        <th>{{ _("Input tokens") }}</th>
+        <th>{{ _("Output tokens") }}</th>
+        <th>{{ _("Cost") }}</th>
+        <th>{{ _("Average latency") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for group in series.by_status %}
+      <tr>
+        <td><span class="badge status-{{ group.key }}">{{ group.key }}</span></td>
+        <td>{{ group.requests }}</td>
+        <td>{{ group.input_tokens }}</td>
+        <td>{{ group.output_tokens }}</td>
+        <td>{{ group.cost_total }} {{ group.cost_currency }}</td>
+        <td>{{ group.average_latency_ms }} ms</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>{{ _("Buckets") }}</h2>
+  <table class="data">
+    <thead>
+      <tr>
+        <th>{{ _("Bucket") }}</th>
+        <th>{{ _("Requests") }}</th>
+        <th>{{ _("Succeeded") }}</th>
+        <th>{{ _("Failed") }}</th>
+        <th>{{ _("Input tokens") }}</th>
+        <th>{{ _("Output tokens") }}</th>
+        <th>{{ _("Reasoning tokens") }}</th>
+        <th>{{ _("Cost") }}</th>
+        <th>{{ _("Average latency") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for bucket in series.buckets %}
+      <tr>
+        <td>{{ bucket.bucket_start.strftime('%Y-%m-%d %H:%M') }}</td>
+        <td>{{ bucket.requests }}</td>
+        <td>{{ bucket.succeeded }}</td>
+        <td>{{ bucket.failed }}</td>
+        <td>{{ bucket.input_tokens }}</td>
+        <td>{{ bucket.output_tokens }}</td>
+        <td>{{ bucket.reasoning_tokens }}</td>
+        <td>{{ bucket.cost_total }} {{ bucket.cost_currency }}</td>
+        <td>{{ bucket.average_latency_ms }} ms</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% else %}
+<p class="muted">{{ _("No usage in this window.") }}</p>
+{% endif %}
+{% endblock %}

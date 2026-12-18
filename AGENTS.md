@@ -26,6 +26,9 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   HTTP, and it changes nothing for REST/MCP when disabled. Its login is an OIDC code flow
   against Keycloak, its session is one HMAC-signed HttpOnly cookie, every POST is
   CSRF-checked, and retained-content reads need step-up and reuse `ReadContentAction`.
+  The request log pages show metadata only (the caller's own principal unless
+  `llm.usage:read`), and `/admin/usage` aggregates the same rows into UTC buckets with
+  server-rendered SVG charts.
 - Sync/async tracks never import each other: `ChatService` lives in `services/chat.py`,
   `AsyncChatService` in `services/async_.py`; each protocol package keeps its codec shared
   and its clients separate (`providers/openai/{codec,sync,async_}.py`,

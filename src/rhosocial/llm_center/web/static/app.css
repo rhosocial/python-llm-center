@@ -167,3 +167,41 @@ button, .button {
 html[dir="rtl"] .nav,
 html[dir="rtl"] .topbar-tools { flex-direction: row; }
 html[dir="rtl"] .links { padding-inline-start: 1.2rem; }
+
+.filters .field-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: end;
+}
+.filters .field-row label { min-width: 8rem; }
+.filters input,
+.filters select {
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.4rem 0.5rem;
+}
+.actions { display: flex; gap: 0.75rem; align-items: center; }
+.pagination { display: flex; gap: 0.75rem; margin-block: 1rem; }
+
+.badge.status-succeeded { color: #1a7f37; border-color: #1a7f37; }
+.badge.status-failed { color: var(--danger); border-color: var(--danger); }
+
+/* Server-rendered SVG charts: LTR even on an RTL page. */
+.chart {
+  display: block;
+  width: 100%;
+  max-width: 48rem;
+  height: auto;
+  color: var(--accent);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0.5rem;
+}
+.chart rect,
+.chart circle { fill: var(--accent); }
+.chart-label { fill: var(--muted); font-size: 10px; }

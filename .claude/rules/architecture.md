@@ -61,6 +61,14 @@ cli/        (standalone lightweight CLI; sync track only)
   `auth_time` no older than `LLM_CENTER_WEB_STEP_UP_SECONDS` (default 300); stale sessions
   get a 403 step-up page. The read reuses `ReadContentAction`/`AsyncContentRepository`, so
   principal scoping and the audit row are the REST ones.
+- Request log pages are metadata only: `/requests` and `/requests/{request_id}` read
+  `AsyncUsageRepository` for the caller's own principal, and a caller with
+  `llm.usage:read` may filter across principals. Content is never rendered there; the
+  step-up content link appears only with `llm.content:read`.
+- `/admin/usage` (scope `llm.usage:read`) aggregates the request rows into bounded UTC
+  hour/day buckets (7 days by default, 90 at most) with totals, per-model/per-status
+  tables and server-rendered SVG charts -- no JavaScript and no dialect date functions
+  (the floor is computed in Python).
 - Interface languages are the six UN working languages through Babel catalogs
   (`locales/<code>/LC_MESSAGES/messages.po`); Chinese is simplified only and Arabic renders
   `dir="rtl"`. Templates autoescape, pages send a CSP and `Cache-Control: no-store`.

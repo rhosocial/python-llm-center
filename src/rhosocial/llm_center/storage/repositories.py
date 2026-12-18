@@ -10,6 +10,7 @@ fail-closed). Domain errors raised here keep their own codes.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, cast
@@ -48,6 +49,15 @@ from ..contracts.models import (
     ModelPrice,
     ModelSelection,
     Usage,
+)
+from ..contracts.observability import (
+    RequestLogEntry,
+    RequestLogPage,
+    RequestLogQuery,
+    UsageBucket,
+    UsageBucketQuery,
+    UsageGroup,
+    UsageSeries,
 )
 from ..contracts.principal import PrincipalKey
 from ..contracts.quota import QuotaPolicy, QuotaReservation
@@ -687,6 +697,7 @@ class AsyncUsageRepository(AsyncRepository):
             cost_currency=cost.currency,
             latency_ms=latency_ms,
             ttft_ms=ttft_ms,
+            fallback_count=len(response.fallback) if response is not None else 0,
         )
         ledger = AsyncUsageLedgerRecord(
             principal_issuer=principal.issuer,
@@ -803,7 +814,137 @@ class AsyncUsageRepository(AsyncRepository):
                 rows = await builder.all()
         except Exception as exc:  # noqa: BLE001
             raise self.unavailable("usage storage unavailable", exc) from exc
+        return self.summary_of(rows)
+
+    async def list_requests(self, query: RequestLogQuery) -> RequestLogPage:
+        """One offset page of the request log, newest first, with the total."""
+        try:
+            async with self._storage.connection():
+                total = await self.request_query(query).count()
+                records = await (
+                    self.request_query(query)
+                    .order_by(
+                        (AsyncRequestRecord.c.created_at, "DESC"),
+                        (AsyncRequestRecord.c.id, "DESC"),
+                    )
+                    .limit(query.limit)
+                    .offset(query.offset)
+                    .all()
+                )
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("usage storage unavailable", exc) from exc
+        return RequestLogPage(
+            entries=tuple(self.log_entry(record) for record in records),
+            limit=query.limit,
+            offset=query.offset,
+            total=int(total),
+        )
+
+    async def get_request(self, request_id: int) -> RequestLogEntry | None:
+        """One request by id, or ``None`` when it does not exist."""
+        try:
+            async with self._storage.connection():
+                record = await AsyncRequestRecord.find_one(AsyncRequestRecord.c.id == request_id)
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("usage storage unavailable", exc) from exc
+        if record is None:
+            return None
+        return self.log_entry(record)
+
+    async def usage_series(
+        self,
+        query: UsageBucketQuery,
+        *,
+        now: datetime | None = None,
+    ) -> UsageSeries:
+        """Bucket the matching requests over the query's bounded UTC window.
+
+        ``now`` resolves the window defaults (last seven days); tests pass an
+        explicit moment instead of reading the wall clock.
+        """
+        since, until = query.window(now or datetime.now(timezone.utc))
+        try:
+            async with self._storage.connection():
+                builder = AsyncRequestRecord.query()
+                builder = builder.where(AsyncRequestRecord.c.created_at >= self.as_utc(since))
+                builder = builder.where(AsyncRequestRecord.c.created_at <= self.as_utc(until))
+                if query.principal_issuer is not None:
+                    builder = builder.where(
+                        AsyncRequestRecord.c.principal_issuer == query.principal_issuer
+                    )
+                if query.principal_subject is not None:
+                    builder = builder.where(
+                        AsyncRequestRecord.c.principal_subject == query.principal_subject
+                    )
+                rows = await builder.all()
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("usage storage unavailable", exc) from exc
+        return self.series_of(query, since, until, rows)
+
+    @classmethod
+    def request_query(cls, query: RequestLogQuery) -> Any:
+        """The filtered request query shared by the listing and its count."""
+        builder = AsyncRequestRecord.query()
+        if query.principal_issuer is not None:
+            builder = builder.where(AsyncRequestRecord.c.principal_issuer == query.principal_issuer)
+        if query.principal_subject is not None:
+            builder = builder.where(
+                AsyncRequestRecord.c.principal_subject == query.principal_subject
+            )
+        if query.since is not None:
+            builder = builder.where(AsyncRequestRecord.c.created_at >= cls.as_utc(query.since))
+        if query.until is not None:
+            builder = builder.where(AsyncRequestRecord.c.created_at <= cls.as_utc(query.until))
+        if query.model_id is not None:
+            builder = builder.where(AsyncRequestRecord.c.model_id == query.model_id)
+        if query.status is not None:
+            builder = builder.where(AsyncRequestRecord.c.status == query.status)
+        return builder
+
+    @classmethod
+    def log_entry(cls, record: AsyncRequestRecord) -> RequestLogEntry:
+        """Project one stored row onto the public log entry (never content)."""
+        return RequestLogEntry(
+            request_id=int(record.id or 0),
+            created_at=cast(datetime, cls.as_utc(record.created_at)),
+            trace_id=record.trace_id,
+            principal_issuer=record.principal_issuer,
+            principal_subject=record.principal_subject,
+            principal_type=record.principal_type,
+            principal_client_id=record.principal_client_id,
+            model_id=record.model_id,
+            provider=record.provider,
+            upstream_model=record.upstream_model,
+            revision=record.revision,
+            price_version=record.price_version,
+            finish_reason=record.finish_reason,
+            status=record.status,
+            input_tokens=record.input_tokens,
+            output_tokens=record.output_tokens,
+            cached_tokens=record.cached_tokens,
+            reasoning_tokens=record.reasoning_tokens,
+            cache_write_tokens=record.cache_write_tokens,
+            usage_source=record.usage_source,
+            cost_amount=record.cost_amount,
+            cost_currency=record.cost_currency,
+            latency_ms=record.latency_ms,
+            ttft_ms=record.ttft_ms,
+            fallback_count=record.fallback_count,
+        )
+
+    @staticmethod
+    def average(total: int, count: int) -> Decimal:
+        """One-decimal mean, or zero when there is nothing to average."""
+        if count <= 0:
+            return Decimal("0")
+        return (Decimal(total) / Decimal(count)).quantize(Decimal("0.1"))
+
+    @classmethod
+    def summary_of(cls, rows: Sequence[AsyncRequestRecord]) -> UsageSummary:
+        """Aggregate request rows into the shared usage totals."""
         latency_total = sum(row.latency_ms for row in rows)
+        ttft_values = [row.ttft_ms for row in rows if row.ttft_ms is not None]
+        ttft_total = sum(ttft_values)
         return UsageSummary(
             requests=len(rows),
             succeeded=sum(1 for row in rows if row.status == "succeeded"),
@@ -816,11 +957,57 @@ class AsyncUsageRepository(AsyncRepository):
             cost_total=sum((row.cost_amount for row in rows), Decimal("0")),
             cost_currency=rows[0].cost_currency if rows else "USD",
             latency_ms_total=latency_total,
-            average_latency_ms=(
-                (Decimal(latency_total) / Decimal(len(rows))).quantize(Decimal("0.1"))
-                if rows
-                else Decimal("0")
-            ),
+            average_latency_ms=cls.average(latency_total, len(rows)),
+            ttft_ms_total=ttft_total,
+            average_ttft_ms=cls.average(ttft_total, len(ttft_values)),
+            fallback_total=sum(row.fallback_count for row in rows),
+        )
+
+    @classmethod
+    def groups_of(
+        cls,
+        rows: Sequence[AsyncRequestRecord],
+        attribute: str,
+    ) -> tuple[UsageGroup, ...]:
+        """Aggregate rows per value of one stored attribute, key-sorted."""
+        grouped: dict[str, list[Any]] = {}
+        for row in rows:
+            grouped.setdefault(str(getattr(row, attribute) or ""), []).append(row)
+        return tuple(
+            UsageGroup(key=key, **cls.summary_of(group).model_dump())
+            for key, group in sorted(grouped.items())
+        )
+
+    @classmethod
+    def series_of(
+        cls,
+        query: UsageBucketQuery,
+        since: datetime,
+        until: datetime,
+        rows: Sequence[AsyncRequestRecord],
+    ) -> UsageSeries:
+        """Group rows into gap-filled buckets plus totals and groupings."""
+        grouped: dict[datetime, list[Any]] = {}
+        for row in rows:
+            moment = cls.as_utc(row.created_at) or since
+            grouped.setdefault(query.bucket_start(moment), []).append(row)
+        buckets: list[UsageBucket] = []
+        if grouped:
+            starts = sorted(grouped)
+            cursor = starts[0]
+            step = query.step()
+            while cursor <= starts[-1]:
+                summary = cls.summary_of(grouped.get(cursor, []))
+                buckets.append(UsageBucket(bucket_start=cursor, **summary.model_dump()))
+                cursor += step
+        return UsageSeries(
+            since=since,
+            until=until,
+            bucket=query.bucket,
+            buckets=tuple(buckets),
+            totals=cls.summary_of(rows),
+            by_model=cls.groups_of(rows, "model_id"),
+            by_status=cls.groups_of(rows, "status"),
         )
 
 

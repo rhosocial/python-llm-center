@@ -289,3 +289,153 @@ msgstr "El proveedor de identidad web no está configurado."
 msgid "The login could not be completed. Start again."
 msgstr "No se pudo completar el inicio de sesión. Inténtalo de nuevo."
 
+msgid "All times are UTC."
+msgstr "Todas las horas están en UTC."
+
+msgid "All"
+msgstr "Todos"
+
+msgid "Average latency over time"
+msgstr "Latencia media a lo largo del tiempo"
+
+msgid "Average TTFT"
+msgstr "TTFT medio"
+
+msgid "Back to the request log"
+msgstr "Volver al registro de solicitudes"
+
+msgid "Bucket"
+msgstr "Intervalo"
+
+msgid "Buckets"
+msgstr "Intervalos"
+
+msgid "By model"
+msgstr "Por modelo"
+
+msgid "By status"
+msgstr "Por estado"
+
+msgid "Cache write tokens"
+msgstr "Tokens escritos en caché"
+
+msgid "Cached tokens"
+msgstr "Tokens en caché"
+
+msgid "Client"
+msgstr "Cliente"
+
+msgid "Cost over time"
+msgstr "Coste a lo largo del tiempo"
+
+msgid "Created"
+msgstr "Creada"
+
+msgid "Day"
+msgstr "Día"
+
+msgid "Fallback count"
+msgstr "Número de reintentos alternativos"
+
+msgid "Fallbacks"
+msgstr "Reintentos alternativos"
+
+msgid "Filter"
+msgstr "Filtrar"
+
+msgid "Filters"
+msgstr "Filtros"
+
+msgid "Hour"
+msgstr "Hora"
+
+msgid "Maximum"
+msgstr "Máximo"
+
+msgid "Next"
+msgstr "Siguiente"
+
+msgid "No request matches the filter."
+msgstr "Ninguna solicitud coincide con el filtro."
+
+msgid "No usage in this window."
+msgstr "No hay uso en esta ventana."
+
+msgid "Pagination"
+msgstr "Paginación"
+
+msgid "Previous"
+msgstr "Anterior"
+
+msgid "Principal"
+msgstr "Principal"
+
+msgid "Principal issuer"
+msgstr "Emisor del principal"
+
+msgid "Principal subject"
+msgstr "Sujeto del principal"
+
+msgid "Reasoning tokens"
+msgstr "Tokens de razonamiento"
+
+msgid "Request details"
+msgstr "Detalles de la solicitud"
+
+msgid "Request log"
+msgstr "Registro de solicitudes"
+
+msgid "Requests over time"
+msgstr "Solicitudes a lo largo del tiempo"
+
+msgid "Requests, tokens, cost and latency over time."
+msgstr "Solicitudes, tokens, coste y latencia a lo largo del tiempo."
+
+msgid "Reset"
+msgstr "Restablecer"
+
+msgid "Revision"
+msgstr "Revisión"
+
+msgid "Since"
+msgstr "Desde"
+
+msgid "Status"
+msgstr "Estado"
+
+msgid "Summary"
+msgstr "Resumen"
+
+msgid "Time"
+msgstr "Hora"
+
+msgid "Time to first token"
+msgstr "Tiempo hasta el primer token"
+
+msgid "Tokens"
+msgstr "Tokens"
+
+msgid "Tokens over time"
+msgstr "Tokens a lo largo del tiempo"
+
+msgid "Trace id"
+msgstr "Id de traza"
+
+msgid "Until"
+msgstr "Hasta"
+
+msgid "Usage"
+msgstr "Uso"
+
+msgid "Usage overview"
+msgstr "Resumen de uso"
+
+msgid "Usage source"
+msgstr "Origen del uso"
+
+msgid "Price version"
+msgstr "Versión de precio"
+
+msgid "Your requests, newest first. Content is never shown here."
+msgstr "Tus solicitudes, las más recientes primero. El contenido nunca se muestra aquí."
+

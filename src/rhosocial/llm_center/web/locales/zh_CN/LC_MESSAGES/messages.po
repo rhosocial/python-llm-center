@@ -280,3 +280,153 @@ msgstr "未配置 Web 身份提供商。"
 msgid "The login could not be completed. Start again."
 msgstr "登录未能完成，请重新开始。"
 
+msgid "All times are UTC."
+msgstr "所有时间均为 UTC。"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Average latency over time"
+msgstr "平均延迟趋势"
+
+msgid "Average TTFT"
+msgstr "平均首字时间"
+
+msgid "Back to the request log"
+msgstr "返回请求日志"
+
+msgid "Bucket"
+msgstr "时间粒度"
+
+msgid "Buckets"
+msgstr "分桶明细"
+
+msgid "By model"
+msgstr "按模型"
+
+msgid "By status"
+msgstr "按状态"
+
+msgid "Cache write tokens"
+msgstr "缓存写入 Token"
+
+msgid "Cached tokens"
+msgstr "缓存 Token"
+
+msgid "Client"
+msgstr "客户端"
+
+msgid "Cost over time"
+msgstr "费用趋势"
+
+msgid "Created"
+msgstr "创建时间"
+
+msgid "Day"
+msgstr "天"
+
+msgid "Fallback count"
+msgstr "回退次数"
+
+msgid "Fallbacks"
+msgstr "回退"
+
+msgid "Filter"
+msgstr "筛选"
+
+msgid "Filters"
+msgstr "筛选条件"
+
+msgid "Hour"
+msgstr "小时"
+
+msgid "Maximum"
+msgstr "最大值"
+
+msgid "Next"
+msgstr "下一页"
+
+msgid "No request matches the filter."
+msgstr "没有请求匹配当前筛选条件。"
+
+msgid "No usage in this window."
+msgstr "此时间窗口内没有用量。"
+
+msgid "Pagination"
+msgstr "分页"
+
+msgid "Previous"
+msgstr "上一页"
+
+msgid "Principal"
+msgstr "主体"
+
+msgid "Principal issuer"
+msgstr "主体签发方"
+
+msgid "Principal subject"
+msgstr "主体标识"
+
+msgid "Reasoning tokens"
+msgstr "推理 Token"
+
+msgid "Request details"
+msgstr "请求详情"
+
+msgid "Request log"
+msgstr "请求日志"
+
+msgid "Requests over time"
+msgstr "请求数趋势"
+
+msgid "Requests, tokens, cost and latency over time."
+msgstr "请求、Token、费用与延迟的时间趋势。"
+
+msgid "Reset"
+msgstr "重置"
+
+msgid "Revision"
+msgstr "修订版本"
+
+msgid "Since"
+msgstr "起始"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Summary"
+msgstr "汇总"
+
+msgid "Time"
+msgstr "时间"
+
+msgid "Time to first token"
+msgstr "首字时间"
+
+msgid "Tokens"
+msgstr "Token"
+
+msgid "Tokens over time"
+msgstr "Token 趋势"
+
+msgid "Trace id"
+msgstr "追踪 ID"
+
+msgid "Until"
+msgstr "截止"
+
+msgid "Usage"
+msgstr "用量"
+
+msgid "Usage overview"
+msgstr "用量总览"
+
+msgid "Usage source"
+msgstr "用量来源"
+
+msgid "Price version"
+msgstr "价格版本"
+
+msgid "Your requests, newest first. Content is never shown here."
+msgstr "您的请求，最新在前。此处从不显示内容。"
+
