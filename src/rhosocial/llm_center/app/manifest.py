@@ -75,7 +75,11 @@ class LlmCenterManifest:
                 ),
                 PermissionDescriptor(
                     name=Scopes.USAGE_READ,
-                    label={"en": "Read usage and cost summaries"},
+                    label={"en": "Read usage, cost and quota-policy summaries"},
+                ),
+                PermissionDescriptor(
+                    name=Scopes.QUOTA_ADMIN,
+                    label={"en": "Manage quota policies"},
                 ),
                 PermissionDescriptor(
                     name=Scopes.CONTENT_READ,
@@ -92,6 +96,7 @@ class LlmCenterManifest:
                 "quota": {
                     "window_kind": config.quota_window_kind,
                     "enforced": config.quota_policy().enabled,
+                    "policy_resolution": "most_specific",
                 },
                 "content_retention": {
                     "mode": config.content_retention,

@@ -30,8 +30,10 @@ from .ports import (
     AsyncContentPort,
     AsyncIdempotencyPort,
     AsyncNullQuota,
+    AsyncQuotaPolicyPort,
     AsyncQuotaPort,
     AsyncUsagePort,
+    StaticQuotaPolicyResolver,
 )
 
 logger = logging.getLogger(__name__)
@@ -66,16 +68,23 @@ class AsyncRequestAccounting:
         quota: AsyncQuotaPort | None = None,
         policy: QuotaPolicy | None = None,
         content: AsyncContentPort | None = None,
+        policy_resolver: AsyncQuotaPolicyPort | None = None,
     ) -> None:
         self._usage = usage
         self._idempotency = idempotency
         self._quota = quota or AsyncNullQuota()
         self._policy = policy or QuotaPolicy()
         self._content = content
+        self._policy_resolver = policy_resolver or StaticQuotaPolicyResolver(self._policy)
 
     @property
     def policy(self) -> QuotaPolicy:
+        """The configured default; a resolver may answer more specifically."""
         return self._policy
+
+    @property
+    def policy_resolver(self) -> AsyncQuotaPolicyPort:
+        return self._policy_resolver
 
     async def begin(
         self,
@@ -114,15 +123,19 @@ class AsyncRequestAccounting:
                     "idempotency key is in progress",
                     details={"idempotency_key": request.idempotency_key},
                 )
-        if not self._policy.enabled:
-            return RequestClaim(claim_id=claim_id, key=request.idempotency_key)
         tokens = TokenEstimator.estimate_input(request) + request.max_output_tokens
         try:
+            # The resolver decides which policy applies to this principal; it
+            # is the documented precedence over stored scopes, then the
+            # configured default.
+            policy = await self._policy_resolver.resolve(principal)
+            if not policy.enabled:
+                return RequestClaim(claim_id=claim_id, key=request.idempotency_key)
             reservation = await self._quota.reserve(
                 principal,
                 tokens,
                 selection.binding.price_version,
-                self._policy,
+                policy,
             )
         except BaseException:
             await self.abandon(claim_id)
