@@ -77,6 +77,13 @@ cli/        (standalone lightweight CLI; sync track only)
   tables, a provider-health table (attempts, failures, failure rate, average and p95
   latency per `(provider, protocol)`) and server-rendered SVG charts -- no JavaScript and
   no dialect date functions (the floor is computed in Python).
+- `/config` is the Web end of the CLI bootstrap and does not need OIDC login: the CLI
+  creates a session and prints a rotating HOTP code, the page verifies it (constant time,
+  current and previous 30 s window), checks the request source against the session's IP
+  allowlist and then sets a short-lived signed configuration cookie. The settings and
+  finish forms are CSRF-checked against the token in that cookie; saves go through
+  `AsyncSettingsRepository` (encrypted secrets, audit), and finishing marks the session
+  completed so the CLI loop exits.
 - Interface languages are the six UN working languages through Babel catalogs
   (`locales/<code>/LC_MESSAGES/messages.po`); Chinese is simplified only and Arabic renders
   `dir="rtl"`. Templates autoescape, pages send a CSP and `Cache-Control: no-store`.
@@ -132,8 +139,15 @@ cli/        (standalone lightweight CLI; sync track only)
   `llm_quota_policies`, `llm_idempotency_keys`, `llm_eval_scores`,
   `llm_content_records`, `llm_content_audit`, `llm_delegated_links`,
   `llm_delegated_uses`, `llm_request_attempts`, `llm_users`, `llm_user_audit`,
+  `llm_system_settings`, `llm_config_audit`, `llm_config_sessions`,
   `llm_schema_migrations`. Never store
   plaintext credentials, prompt/response content or user profile data.
+- Stored settings (`llm_system_settings`) are typed by the registry in
+  `contracts/config.py`: unknown keys are refused, secrets are AES-256-GCM envelopes under
+  `LLM_CENTER_MASTER_KEY` (a `SecretStr`, never stored; separate namespace from content
+  keys) and every write appends an audit row without the value. `llm_config_sessions`
+  holds the encrypted HOTP secret, the IP allowlist, expiry and completion of a
+  CLI-started Web configuration session; the plaintext secret never leaves the CLI.
 - Key versions are the BYOK rotation unit: at most one `active` per account, enforced by
   the repository (retire the previous one in the same transaction); the account row keeps
   mirroring the active version. Listings expose fingerprint/label/status, never the

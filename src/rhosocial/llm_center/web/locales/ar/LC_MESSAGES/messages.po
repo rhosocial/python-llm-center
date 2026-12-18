@@ -488,3 +488,117 @@ msgstr "زمن الاستجابة p95"
 
 msgid "No attempts in this window."
 msgstr "لا توجد محاولات في هذه النافذة."
+
+msgid "Configuration session"
+msgstr "جلسة الإعداد"
+
+msgid "Enter the code shown by the CLI."
+msgstr "أدخل الرمز المعروض في واجهة سطر الأوامر."
+
+msgid "Session"
+msgstr "الجلسة"
+
+msgid "Expires at"
+msgstr "تنتهي في"
+
+msgid "Allowed sources"
+msgstr "المصادر المسموح بها"
+
+msgid "Code"
+msgstr "الرمز"
+
+msgid "Verify"
+msgstr "تحقّق"
+
+msgid "Expires in"
+msgstr "تنتهي خلال"
+
+msgid "seconds"
+msgstr "ثانية"
+
+msgid "A secret is stored"
+msgstr "تم تخزين قيمة سرية"
+
+msgid "fingerprint"
+msgstr "البصمة"
+
+msgid "Leave blank to keep it."
+msgstr "اتركه فارغًا للاحتفاظ به."
+
+msgid "Leave blank to keep the stored value."
+msgstr "اتركه فارغًا للاحتفاظ بالقيمة المخزنة."
+
+msgid "Save"
+msgstr "حفظ"
+
+msgid "Finish session"
+msgstr "إنهاء الجلسة"
+
+msgid "Recent audit"
+msgstr "آخر التدقيق"
+
+msgid "Action"
+msgstr "الإجراء"
+
+msgid "Setting"
+msgstr "الإعداد"
+
+msgid "Detail"
+msgstr "التفاصيل"
+
+msgid "Quota"
+msgstr "الحصة"
+
+msgid "Content retention"
+msgstr "الاحتفاظ بالمحتوى"
+
+msgid "Metrics"
+msgstr "المقاييس"
+
+msgid "Provider base URL"
+msgstr "عنوان URL الأساسي للمزود"
+
+msgid "Provider API key"
+msgstr "مفتاح واجهة برمجة المزود"
+
+msgid "Provider protocol"
+msgstr "بروتوكول المزود"
+
+msgid "Model id"
+msgstr "معرّف النموذج"
+
+msgid "Quota window"
+msgstr "نافذة الحصة"
+
+msgid "Quota window tokens"
+msgstr "رموز نافذة الحصة"
+
+msgid "Metrics enabled"
+msgstr "تمكين المقاييس"
+
+msgid "Saved."
+msgstr "تم الحفظ."
+
+msgid "No configuration session was requested. Run the CLI with --configure."
+msgstr "لم تُطلب أي جلسة إعداد. شغّل واجهة سطر الأوامر مع --configure."
+
+msgid "This configuration session was already completed."
+msgstr "اكتملت جلسة الإعداد هذه بالفعل."
+
+msgid "This configuration session has expired. Start a new one from the CLI."
+msgstr "انتهت جلسة الإعداد هذه. ابدأ جلسة جديدة من واجهة سطر الأوامر."
+
+msgid "Configuration is unavailable: operational storage is not configured."
+msgstr "الإعداد غير متاح: لم يتم إعداد التخزين التشغيلي."
+
+msgid "Verify the code from the CLI before changing settings."
+msgstr "تحقّق من الرمز في واجهة سطر الأوامر قبل تغيير الإعدادات."
+
+msgid "This address is not allowed to open the configuration page."
+msgstr "هذا العنوان غير مسموح له بفتح صفحة الإعداد."
+
+msgid "The code is not valid. Check the CLI for the current code."
+msgstr "الرمز غير صالح. راجع واجهة سطر الأوامر للحصول على الرمز الحالي."
+
+msgid "Invalid value for: %(key)s"
+msgstr "قيمة غير صالحة: %(key)s"

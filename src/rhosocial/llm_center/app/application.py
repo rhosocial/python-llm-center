@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from typing import Any, TextIO
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import SecretStr
 from rhosocial.agentplane import (
     AccessConfig,
     ActionSpec,
@@ -61,6 +62,7 @@ from ..contracts.admin import (
     UsageSummary,
 )
 from ..contracts.catalog import ModelCatalog
+from ..contracts.config import StoredSettings
 from ..contracts.content import ContentReadInput, ContentView
 from ..contracts.delegation import (
     DelegatedLinkCreated,
@@ -100,6 +102,7 @@ from ..services.delegation import AsyncDelegatedAccessService
 from ..services.embeddings_async import AsyncEmbeddingsService
 from ..services.limits import InMemoryRateLimiter
 from ..services.metrics import InMemoryMetrics, MetricsPort, NullMetrics
+from ..storage.config import AsyncConfigSessionRepository, AsyncSettingsRepository, SettingsCipher
 from ..storage.content import AsyncContentRepository, ContentCipher, EnvContentKeyProvider
 from ..storage.module import LlmStorageModule
 from ..storage.quota import AsyncQuotaPolicyRepository, QuotaPolicyResolver
@@ -170,6 +173,8 @@ class LlmCenterApp:
         delegation: AsyncDelegatedAccessService | None = None,
         user_gate: LocalUserGate | None = None,
         web_identity: Any = None,
+        settings_repository: AsyncSettingsRepository | None = None,
+        config_sessions: AsyncConfigSessionRepository | None = None,
     ) -> None:
         self._config = config
         self._catalog = catalog
@@ -187,6 +192,8 @@ class LlmCenterApp:
         self._delegation = delegation
         self._user_gate = user_gate or LocalUserGate()
         self._web_identity = web_identity
+        self._settings_repository = settings_repository
+        self._config_sessions = config_sessions
         self._manifest = LlmCenterManifest.build(
             config,
             specs=tuple(mounted.spec for mounted in application.actions),
@@ -245,6 +252,14 @@ class LlmCenterApp:
         return self._user_gate
 
     @property
+    def settings_repository(self) -> AsyncSettingsRepository | None:
+        return self._settings_repository
+
+    @property
+    def config_sessions(self) -> AsyncConfigSessionRepository | None:
+        return self._config_sessions
+
+    @property
     def manifest(self) -> Any:
         return self._manifest
 
@@ -272,6 +287,7 @@ class LlmCenterApp:
         storage: LlmStorageModule | None = None,
         metrics: MetricsPort | None = None,
         web_identity: Any = None,
+        settings_overrides: Mapping[str, str] | StoredSettings | None = None,
     ) -> LlmCenterApp:
         """Assemble the application. Sync callers supply their own async provider for tests.
 
@@ -280,8 +296,13 @@ class LlmCenterApp:
         in-memory registry when the metrics route is enabled and to a no-op
         port otherwise, so nothing is collected unless a deployment asks.
         ``web_identity`` is the Web OIDC provider; tests inject a fake one.
+        ``settings_overrides`` are rows read from ``llm_system_settings`` (the
+        caller reads them, see :meth:`stored_settings`): they are validated and
+        applied over the environment configuration, which stays the fallback.
         """
         settings = config or LlmCenterConfig.from_env()
+        if settings_overrides is not None:
+            settings = settings.with_overrides(settings_overrides)
         models = catalog or settings.catalog()
         metrics_port = metrics or (InMemoryMetrics() if settings.metrics_enabled else NullMetrics())
         rate_limit = settings.rate_limit_spec()
@@ -357,6 +378,13 @@ class LlmCenterApp:
         embeddings_invoke = EmbeddingsInvokeAction(embeddings_service)
         catalog_repository = AsyncCatalogRepository(storage) if storage is not None else None
         usage_repository = AsyncUsageRepository(storage) if storage is not None else None
+        settings_repository: AsyncSettingsRepository | None = None
+        config_sessions: AsyncConfigSessionRepository | None = None
+        if storage is not None:
+            settings_cipher = SettingsCipher.from_secret(settings.master_key)
+            if settings_cipher is not None:
+                settings_repository = AsyncSettingsRepository(storage, settings_cipher)
+                config_sessions = AsyncConfigSessionRepository(storage, settings_cipher)
         key_repository = AsyncProviderKeyRepository(storage) if storage is not None else None
         eval_repository = AsyncEvalScoreRepository(storage) if storage is not None else None
         delegated_repository = (
@@ -454,6 +482,8 @@ class LlmCenterApp:
             delegation=delegated_service,
             user_gate=user_gate,
             web_identity=web_identity,
+            settings_repository=settings_repository,
+            config_sessions=config_sessions,
         )
 
     @classmethod
@@ -1084,6 +1114,32 @@ class LlmCenterApp:
             delegation=self._delegation,
         )
         routes.mount(app)
+        from ..web.config_session import ConfigSessionRoutes
+
+        ConfigSessionRoutes(
+            config=self._config,
+            web=routes,
+            settings=self._settings_repository,
+            sessions=self._config_sessions,
+        ).mount(app)
+
+    @classmethod
+    async def stored_settings(
+        cls,
+        storage: LlmStorageModule,
+        master_key: SecretStr,
+    ) -> StoredSettings:
+        """Read the database settings when a master key is configured, else empty.
+
+        The overlay itself is synchronous (``build(settings_overrides=...)``);
+        this helper is the async read a caller performs first. Without a
+        master key nothing stored can be trusted, so the environment stays the
+        only source.
+        """
+        cipher = SettingsCipher.from_secret(master_key)
+        if cipher is None:
+            return StoredSettings()
+        return await AsyncSettingsRepository(storage, cipher).read_all()
 
     async def manifest_response(self) -> JSONResponse:
         return JSONResponse(self._manifest.to_mapping())

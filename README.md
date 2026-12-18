@@ -37,7 +37,10 @@ six-language catalogs. One-time delegated access links let a user read their own
 Web, REST or MCP without an account in the center; the token is stored only as its SHA-256
 hash. Each authenticated caller is also provisioned just in time into a local user row
 (an opaque principal key, never a profile) and every request propagates W3C trace context
-so a call chain stays correlatable across applications.
+so a call chain stays correlatable across applications. Deployment settings can be
+persisted in the database (secrets encrypted with a master key) and edited from a Web
+configuration page that is only reachable after the CLI starts a session and prints a
+rotating code.
 
 ## Layout
 
@@ -56,7 +59,8 @@ src/rhosocial/llm_center/
 ├── web/                optional server-rendered Web surface (Jinja): signed session,
 │                       OIDC login, CSRF, i18n catalogs, developer portal and admin pages
 ├── storage/            PostgreSQL operational state: records, schema, migrations, repositories,
-│                       governed content retention (cipher, keyrings, redaction)
+│                       governed content retention (cipher, keyrings, redaction),
+│                       stored settings (AES-GCM cipher) and configuration sessions
 └── cli/                standalone lightweight chat CLI and the llm-center-db CLI
 ```
 
@@ -108,6 +112,28 @@ cross-checks it against the mounted actions and configuration (exit code 2 on a 
 surfaces come from the actions actually mounted plus the optional Web shell.
 Use `--api-key-env NAME` to read the key from a differently named environment variable;
 keys are never passed as command-line values and are never printed.
+
+### Configuration bootstrap
+
+The chat path above needs no database. Configuration, when persisted, is changed through
+a CLI-started Web session instead of command-line flags:
+
+```powershell
+$env:LLM_CENTER_MASTER_KEY = '<32+ character master key, kept outside the database>'
+$env:LLM_CENTER_PUBLIC_BASE_URL = 'http://127.0.0.1:8000'
+llm-center-demo --configure                  # prints the Web URL and a rotating 6-digit code
+llm-center-demo --configure --allow-ip 10.0.0.0/8
+llm-center-demo --configure --configure-once # one code, then exit (scripts/tests)
+```
+
+`--configure` creates a row in `llm_config_sessions` (10-minute TTL by default) and prints
+a code that rotates every 30 seconds; the current and previous window are accepted for
+clock skew. It keeps printing until the session is completed from the Web page, expires,
+or is interrupted. `--allow-ip` is repeatable and defaults to loopback only. The Web page
+`/config?session=<id>` verifies the code (constant time, source address checked against
+the allowlist), sets a short-lived signed cookie and shows the grouped settings form.
+`--configure` is the one explicit operator path of the lightweight CLI that touches the
+center database; the chat behavior is unchanged.
 
 ## Provider protocols
 
@@ -255,6 +281,7 @@ bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer,
 | Manifest | `GET /.well-known/agent-app.json` | `app_id="llm"`, permissions, capabilities |
 | Probes | `/livez`, `/readyz` | mounted by the agentplane REST surface |
 | Web | `/`, `/models`, `/docs`, `/playground`, `/requests`, `/requests/{request_id}` | optional (`LLM_CENTER_WEB_ENABLED`); signed session cookie from OIDC login; the request log is metadata only |
+| Web | `/config` | CLI-started configuration session: rotating code -> grouped settings form; no OIDC login required |
 | Web | `/delegated/{token}` | one-time, login-free read-only usage page; consumes one use, `Referrer-Policy: no-referrer` |
 | Web admin | `/admin`, `/admin/usage`, `/admin/providers`, `/admin/content/{request_id}` | admin scopes; usage aggregation needs `llm.usage:read`; content read needs step-up and is audited |
 
@@ -325,6 +352,29 @@ REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session k
   existence oracle. It is our own route, not agentplane's delegated confirmation pages:
   those model an approve/deny/execute lifecycle with subject binding and CSRF, while this
   page is a one-shot read whose only transition is "consume a use".
+- **Configuration page**: `/config?session=<id>` is the Web end of the CLI bootstrap. It
+  renders the code form until the rotating code is verified, then the grouped settings
+  form (`provider_base_url`, `provider_api_key` as a write-only secret, `provider_protocol`,
+  `model_id`, `upstream_model`, `quota_window_kind`, `quota_window_tokens`,
+  `content_retention`, `metrics_enabled`) with the remaining session time. It needs no
+  OIDC login -- the CLI-started session is the authority -- but checks the request source
+  against the session's IP allowlist before anything else. The settings and finish forms
+  are CSRF-protected by a token inside the signed configuration cookie; saving writes
+  `llm_system_settings` and `llm_config_audit`, and finishing marks the session completed so
+  the CLI loop exits.
+
+### Stored configuration
+
+Settings may live in the database and win over the environment for the keys they carry
+(`LlmCenterConfig.with_overrides`); the environment stays the fallback. `llm_system_settings`
+holds one row per registry key: ordinary values as text, secrets as AES-256-GCM envelopes
+produced from `LLM_CENTER_MASTER_KEY` (a `SecretStr` that never enters the database, in a
+key namespace separate from content retention). Without a valid master key a secret is
+neither stored nor read -- the operation fails closed. The typed registry refuses unknown
+keys and validates every value; `llm_config_audit` records each `set`/`unset` plus the
+session start/completion events, and never a secret value. `llm_config_sessions` stores the
+session's encrypted HOTP secret, IP allowlist and expiry; the plaintext code secret exists
+only in the CLI process that created the session.
 
 ### Chat contract (P0)
 
@@ -456,6 +506,9 @@ models on SQLite.
 | `llm_delegated_uses` | append-only redemption audit: link, channel, outcome, actor key and time (never a token) |
 | `llm_users` | local user identity: opaque `(issuer, subject, principal_type)` key, client id, status, first/last seen |
 | `llm_user_audit` | local-user lifecycle audit: provisioned, seen or disabled, with the actor key |
+| `llm_system_settings` | stored deployment settings, one row per registry key; secret values are AES-GCM envelopes |
+| `llm_config_audit` | configuration events (`set`/`unset`/`session_started`/`session_completed`), never a secret value |
+| `llm_config_sessions` | CLI-started Web configuration sessions: encrypted code secret, IP allowlist, expiry, completion |
 | `llm_schema_migrations` | applied migration versions (the migrator's history) |
 
 Guarantees and boundaries:
@@ -469,6 +522,13 @@ Guarantees and boundaries:
 - Request/response content is not persisted by default. It is stored only when a deployment
   enables governed retention (below); the idempotency fingerprint is always a SHA-256 of the
   canonical request, never the request itself.
+- Stored configuration is layered over the environment, not instead of it: a stored key wins,
+  every other value keeps the environment's. Secret settings are AES-256-GCM encrypted with
+  the deployment master key (its own namespace, separate from content retention) and the key
+  never enters the database; without a valid key a secret is refused, never stored in clear.
+  The Web configuration page is gated by a CLI-started session (rotating HOTP code, IP
+  allowlist, short-lived signed cookie, CSRF on every write) and every change is audited
+  without its value.
 - Idempotency: one key per principal. A duplicate in-flight key is `conflict` (409); reusing
   a key with a different request is `invalid_request` (422); an expired claim is recycled.
   A completed key replays the stored response when retention is enabled, otherwise it is
@@ -636,8 +696,10 @@ and `LLM_CENTER_IMAGE_DETAIL` (whether a non-default image detail hint is forwar
 `LLM_CENTER_SSE_HEARTBEAT_SECONDS` (keep-alive comment interval; 0 disables),
 `LLM_CENTER_DOCS_ENABLED` (FastAPI docs/openapi), the `LLM_CENTER_WEB_*` variables
 (`WEB_ENABLED`, `WEB_SESSION_KEY`, `WEB_SESSION_MAX_AGE_SECONDS`, `WEB_STEP_UP_SECONDS`,
-`WEB_CLIENT_ID`, `WEB_CLIENT_SECRET`, `WEB_REDIRECT_URI`) for the optional Web surface, and
-the `LLM_CENTER_CONTENT_*` variables above.
+`WEB_CLIENT_ID`, `WEB_CLIENT_SECRET`, `WEB_REDIRECT_URI`) for the optional Web surface,
+`LLM_CENTER_MASTER_KEY` (the `SecretStr` that encrypts stored settings; 32+ characters,
+never persisted) and `LLM_CENTER_CONFIG_SESSION_TTL_SECONDS` (lifetime of a CLI-started
+configuration session, default 600), and the `LLM_CENTER_CONTENT_*` variables above.
 
 The database CLI reads `LLM_CENTER_DB_HOST`, `LLM_CENTER_DB_PORT`,
 `LLM_CENTER_DB_USERNAME`, `LLM_CENTER_DB_PASSWORD`, `LLM_CENTER_DB_NAME`,
