@@ -48,6 +48,11 @@ DESCRIPTOR = ModelDescriptor(
     ),
 )
 
+TINY_PNG_BASE64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhf"
+    "DwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
+
 
 def make_call(**overrides: object) -> ProviderCall:
     data: dict[str, object] = {
@@ -119,6 +124,49 @@ def test_build_payload_max_tokens_field_is_configurable() -> None:
     )
     assert legacy["max_tokens"] == 64
     assert "max_completion_tokens" not in legacy
+
+
+def test_build_payload_with_image_parts() -> None:
+    call = make_call(
+        messages=[
+            {"role": "system", "content": [{"type": "text", "text": "be brief"}]},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "look"},
+                    {
+                        "type": "image",
+                        "source": {"type": "url", "url": "https://example.com/cat.png"},
+                        "detail": "high",
+                    },
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "image/png",
+                            "data": TINY_PNG_BASE64,
+                        },
+                    },
+                ],
+            },
+        ]
+    )
+    payload = OpenAICodec.build_payload(call, stream=False, stream_usage=False)
+    assert payload["messages"][0]["content"] == "be brief"
+    assert payload["messages"][1]["content"] == [
+        {"type": "text", "text": "look"},
+        {
+            "type": "image_url",
+            "image_url": {"url": "https://example.com/cat.png", "detail": "high"},
+        },
+        {
+            "type": "image_url",
+            "image_url": {
+                "url": f"data:image/png;base64,{TINY_PNG_BASE64}",
+                "detail": "auto",
+            },
+        },
+    ]
 
 
 def test_build_payload_omits_tool_fields_without_tools() -> None:

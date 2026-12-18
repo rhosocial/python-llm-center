@@ -17,6 +17,7 @@ from .errors import InvalidRequest
 from .models import (
     ChatRequest,
     EmbeddingsRequest,
+    ImagePart,
     JsonSchemaFormat,
     ModelBinding,
     ModelCatalogResponse,
@@ -91,6 +92,9 @@ class ModelCatalog:
             if self.satisfies(descriptor, request, needs_tool)
         )
         if not eligible:
+            image_error = self.image_unsatisfied_error(request)
+            if image_error is not None:
+                raise image_error
             raise InvalidRequest(
                 "no model satisfies the requested capabilities",
                 details=self.unsatisfied_details(request, needs_tool),
@@ -118,6 +122,8 @@ class ModelCatalog:
             "needs": list(request.needs),
             "tool_calling": needs_tool,
             "max_output_tokens": request.max_output_tokens,
+            "modalities": list(self.requested_modalities(request)),
+            "sources": list(self.requested_sources(request)),
             "sampling": list(self.requested_sampling(request)),
             "structured_output": self.requested_structured_output(request),
         }
@@ -235,6 +241,9 @@ class ModelCatalog:
                 f"model {descriptor.id} does not accept text input",
                 details={"field": "messages", "model": descriptor.id},
             )
+        image_error = cls.image_capability_error(descriptor, request)
+        if image_error is not None:
+            return image_error
         for parameter in cls.requested_sampling(request):
             if parameter not in descriptor.capabilities.sampling:
                 return InvalidRequest(
@@ -256,6 +265,86 @@ class ModelCatalog:
                 },
             )
         return None
+
+    def image_unsatisfied_error(self, request: ChatRequest) -> InvalidRequest | None:
+        """The image refusal when no catalog entry at all can accept the request."""
+        if not any(
+            isinstance(part, ImagePart) for message in request.messages for part in message.content
+        ):
+            return None
+        errors = [self.image_capability_error(descriptor, request) for descriptor in self.models]
+        first = errors[0]
+        if first is not None and all(error is not None for error in errors):
+            return first
+        return None
+
+    @classmethod
+    def image_capability_error(
+        cls,
+        descriptor: ModelDescriptor,
+        request: ChatRequest,
+    ) -> InvalidRequest | None:
+        """The first image part a descriptor cannot accept, with its field path."""
+        capabilities = descriptor.capabilities
+        for message_index, message in enumerate(request.messages):
+            for part_index, part in enumerate(message.content):
+                if not isinstance(part, ImagePart):
+                    continue
+                field = f"messages[{message_index}].content[{part_index}]"
+                if "image" not in capabilities.modalities:
+                    return InvalidRequest(
+                        f"model {descriptor.id} does not accept image input",
+                        details={
+                            "field": field,
+                            "model": descriptor.id,
+                            "capability": "input.image",
+                        },
+                    )
+                if part.source.type not in capabilities.image_sources:
+                    return InvalidRequest(
+                        f"model {descriptor.id} does not accept "
+                        f"{part.source.type} image sources",
+                        details={
+                            "field": field,
+                            "model": descriptor.id,
+                            "capability": "input.image",
+                            "source": part.source.type,
+                        },
+                    )
+                if part.detail != "auto" and not capabilities.image_detail:
+                    return InvalidRequest(
+                        f"model {descriptor.id} does not support image detail hints",
+                        details={
+                            "field": field,
+                            "model": descriptor.id,
+                            "capability": "image_detail",
+                        },
+                    )
+        return None
+
+    @staticmethod
+    def requested_modalities(request: ChatRequest) -> tuple[str, ...]:
+        """Input modalities the request actually asks for."""
+        modalities = {"text"}
+        if any(
+            isinstance(part, ImagePart) for message in request.messages for part in message.content
+        ):
+            modalities.add("image")
+        return tuple(sorted(modalities))
+
+    @staticmethod
+    def requested_sources(request: ChatRequest) -> tuple[str, ...]:
+        """Media source kinds the request actually asks for."""
+        return tuple(
+            sorted(
+                {
+                    part.source.type
+                    for message in request.messages
+                    for part in message.content
+                    if isinstance(part, ImagePart)
+                }
+            )
+        )
 
     @staticmethod
     def requested_sampling(request: ChatRequest) -> tuple[str, ...]:

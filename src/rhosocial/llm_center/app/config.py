@@ -13,10 +13,12 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from ..contracts.catalog import ModelCatalog
 from ..contracts.content import ContentPolicy, RetentionMode
 from ..contracts.models import (
+    InputModality,
     ModelCapabilities,
     ModelDescriptor,
     ModelPrice,
     SamplingParameter,
+    SourceKind,
     StructuredOutputKind,
 )
 from ..contracts.quota import QuotaPolicy, WindowKind
@@ -65,6 +67,12 @@ class LlmCenterConfig(BaseModel):
     sampling: tuple[SamplingParameter, ...] = ()
     #: Structured-output shapes the model accepts.
     structured_output: tuple[StructuredOutputKind, ...] = ()
+    #: Input modalities the configured model declares; chat always needs text.
+    modalities: tuple[InputModality, ...] = ("text",)
+    #: Source kinds accepted for image parts; empty means no image input.
+    image_sources: tuple[SourceKind, ...] = ()
+    #: Whether a non-default image detail hint is forwarded.
+    image_detail: bool = False
     price_version: str = Field(default="v1", min_length=1, max_length=64)
     currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
     input_per_million: Decimal = Field(default=Decimal("0"), ge=0)
@@ -153,6 +161,9 @@ class LlmCenterConfig(BaseModel):
             "rerank": source.get("LLM_CENTER_RERANK", "false"),
             "sampling": cls.csv(source.get("LLM_CENTER_SAMPLING", "")),
             "structured_output": cls.csv(source.get("LLM_CENTER_STRUCTURED_OUTPUT", "")),
+            "modalities": cls.csv(source.get("LLM_CENTER_MODALITIES", "text")),
+            "image_sources": cls.csv(source.get("LLM_CENTER_IMAGE_SOURCES", "")),
+            "image_detail": source.get("LLM_CENTER_IMAGE_DETAIL", "false"),
             "price_version": source.get("LLM_CENTER_PRICE_VERSION", "v1"),
             "currency": source.get("LLM_CENTER_CURRENCY", "USD"),
             "input_per_million": source.get("LLM_CENTER_INPUT_PRICE_PER_MILLION", "0"),
@@ -222,7 +233,9 @@ class LlmCenterConfig(BaseModel):
                 tool_calling=self.tool_calling,
                 context_window=self.context_window,
                 max_output_tokens=self.model_max_output_tokens,
-                modalities=("text",),
+                modalities=self.modalities,
+                image_sources=self.image_sources,
+                image_detail=self.image_detail,
                 embeddings=self.embeddings,
                 rerank=self.rerank,
                 sampling=self.sampling,

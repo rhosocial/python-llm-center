@@ -25,14 +25,17 @@ from ...contracts.errors import (
 from ...contracts.inputs import ContractInput
 from ...contracts.models import (
     AssistantMessage,
+    Base64Source,
     ChatRequest,
     FinishReason,
     JsonSchemaFormat,
+    ImagePart,
     Message,
     ResponseFormat,
     TextPart,
     ToolCall,
     ToolDefinition,
+    UrlSource,
     Usage,
 )
 from ..base import (
@@ -168,21 +171,27 @@ class AnthropicCodec(WireCodec):
 
     @classmethod
     def build_system(cls, request: ChatRequest) -> str:
-        texts = [
-            "".join(part.text for part in message.content)
-            for message in request.messages
-            if message.role == "system"
-        ]
-        return "\n\n".join(text for text in texts if text)
+        texts: list[str] = []
+        for index, message in enumerate(request.messages):
+            if message.role != "system":
+                continue
+            text = cls.text_content(
+                message.content,
+                provider="anthropic_messages",
+                field=f"messages[{index}]",
+            )
+            if text:
+                texts.append(text)
+        return "\n\n".join(texts)
 
     @classmethod
     def build_messages(cls, request: ChatRequest) -> list[dict[str, Any]]:
         turns: list[AnthropicTurn] = []
-        for message in request.messages:
+        for index, message in enumerate(request.messages):
             if message.role == "system":
                 continue
             role = cls.ROLE_MAP[message.role]
-            blocks = cls.build_content(message)
+            blocks = cls.build_content(message, field=f"messages[{index}]")
             if turns and turns[-1].role == role:
                 turns[-1].merge(blocks)
             else:
@@ -190,8 +199,7 @@ class AnthropicCodec(WireCodec):
         return [turn.as_payload() for turn in turns]
 
     @classmethod
-    def build_content(cls, message: Message) -> list[dict[str, Any]]:
-        text = "".join(part.text for part in message.content)
+    def build_content(cls, message: Message, field: str = "messages") -> list[dict[str, Any]]:
         if message.role == "tool":
             if message.tool_call_id is None:
                 raise InvalidRequest(
@@ -202,12 +210,31 @@ class AnthropicCodec(WireCodec):
                 {
                     "type": "tool_result",
                     "tool_use_id": message.tool_call_id,
-                    "content": text,
+                    "content": cls.text_content(
+                        message.content,
+                        provider="anthropic_messages",
+                        field=field,
+                    ),
                 }
             ]
         blocks: list[dict[str, Any]] = []
-        if text:
-            blocks.append({"type": "text", "text": text})
+        if cls.has_media(message.content):
+            for part in message.content:
+                if isinstance(part, TextPart):
+                    if part.text:
+                        blocks.append({"type": "text", "text": part.text})
+                elif isinstance(part, ImagePart):
+                    blocks.append(cls.image_block(part, field=field))
+                else:
+                    cls.reject_part(part, provider="anthropic_messages", field=field)
+        else:
+            text = cls.text_content(
+                message.content,
+                provider="anthropic_messages",
+                field=field,
+            )
+            if text:
+                blocks.append({"type": "text", "text": text})
         for call in message.tool_calls:
             blocks.append(
                 {
@@ -220,9 +247,36 @@ class AnthropicCodec(WireCodec):
         if not blocks:
             raise InvalidRequest(
                 "message has no non-empty content",
-                details={"field": "messages", "role": message.role},
+                details={"field": field, "role": message.role},
             )
         return blocks
+
+    @classmethod
+    def image_block(cls, part: ImagePart, *, field: str) -> dict[str, Any]:
+        """The Messages image block for one image part, or an explicit refusal."""
+        if part.detail != "auto":
+            raise InvalidRequest(
+                "anthropic_messages cannot represent image detail hints",
+                details={
+                    "field": field,
+                    "part_type": "image",
+                    "provider": "anthropic_messages",
+                    "detail": part.detail,
+                },
+            )
+        source = part.source
+        if isinstance(source, Base64Source):
+            return {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": source.media_type,
+                    "data": source.data,
+                },
+            }
+        if isinstance(source, UrlSource):
+            return {"type": "image", "source": {"type": "url", "url": source.url}}
+        cls.reject_part(part, provider="anthropic_messages", field=field)
 
     @classmethod
     def build_tool(cls, tool: ToolDefinition) -> dict[str, Any]:

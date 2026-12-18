@@ -16,8 +16,10 @@ from .models import (
     AssistantMessage,
     ChatRequest,
     EmbeddingsRequest,
+    ImagePart,
     InputUsage,
     RerankRequest,
+    TextPart,
     Usage,
 )
 
@@ -26,6 +28,9 @@ class TokenEstimator:
     """A conservative character-count heuristic for provider-less usage."""
 
     CHARS_PER_TOKEN = 4
+    #: Fixed allowance per input image: the center cannot tokenize media, and
+    #: base64 characters must never be counted as text tokens.
+    IMAGE_INPUT_TOKENS = 1024
 
     @classmethod
     def from_chars(cls, chars: int) -> int:
@@ -36,9 +41,14 @@ class TokenEstimator:
     @classmethod
     def estimate_input(cls, request: ChatRequest) -> int:
         chars = 0
+        media_tokens = 0
         for message in request.messages:
             chars += 8
-            chars += sum(len(part.text) for part in message.content)
+            for part in message.content:
+                if isinstance(part, TextPart):
+                    chars += len(part.text)
+                elif isinstance(part, ImagePart):
+                    media_tokens += cls.IMAGE_INPUT_TOKENS
             if message.tool_call_id:
                 chars += len(message.tool_call_id)
             for call in message.tool_calls:
@@ -47,7 +57,7 @@ class TokenEstimator:
         for tool in request.tools:
             chars += len(tool.name) + len(tool.description)
             chars += len(json.dumps(tool.input_schema, sort_keys=True, ensure_ascii=False))
-        return cls.from_chars(chars)
+        return cls.from_chars(chars) + media_tokens
 
     @classmethod
     def estimate_output(cls, message: AssistantMessage) -> int:
