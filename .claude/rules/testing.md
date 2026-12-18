@@ -18,6 +18,10 @@
     parsing, SSE decoding, error mapping), their sync/async clients over
     `httpx.MockTransport`, and the protocol registry/configuration defaults
     (`openai_chat` remains the default).
+  - `tests/test_embeddings.py`: embeddings request/response validation, codec payload and
+    reply (ordering, malformed vectors, usage), sync/async `/embeddings` clients over
+    `httpx.MockTransport` (no real network), service usage/cost/estimate/deadline and
+    capability selection, and the documented rerank refusal plus a fake-provider path.
   - `tests/test_services.py`: sync and async service selection/deadline/usage fallback/
     cost/stream event sequence/failure policy (no retry or reroute after output, single
     provider call on `content_filtered`), bounded pre-output fallback (non-retryable codes,

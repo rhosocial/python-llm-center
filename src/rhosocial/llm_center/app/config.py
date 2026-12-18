@@ -52,6 +52,10 @@ class LlmCenterConfig(BaseModel):
     context_window: int = Field(default=128_000, ge=1)
     model_max_output_tokens: int = Field(default=16_384, ge=1)
     tool_calling: bool = True
+    #: Whether the configured model version serves the embeddings operation.
+    embeddings: bool = False
+    #: Whether the configured model version serves the rerank operation.
+    rerank: bool = False
     #: Sampling parameters the model accepts; anything else is refused.
     sampling: tuple[SamplingParameter, ...] = ()
     #: Structured-output shapes the model accepts.
@@ -124,6 +128,8 @@ class LlmCenterConfig(BaseModel):
             "context_window": source.get("LLM_CENTER_CONTEXT_WINDOW", "128000"),
             "model_max_output_tokens": source.get("LLM_CENTER_MODEL_MAX_OUTPUT_TOKENS", "16384"),
             "tool_calling": source.get("LLM_CENTER_TOOL_CALLING", "true"),
+            "embeddings": source.get("LLM_CENTER_EMBEDDINGS", "false"),
+            "rerank": source.get("LLM_CENTER_RERANK", "false"),
             "sampling": cls.csv(source.get("LLM_CENTER_SAMPLING", "")),
             "structured_output": cls.csv(source.get("LLM_CENTER_STRUCTURED_OUTPUT", "")),
             "price_version": source.get("LLM_CENTER_PRICE_VERSION", "v1"),
@@ -190,6 +196,8 @@ class LlmCenterConfig(BaseModel):
                 context_window=self.context_window,
                 max_output_tokens=self.model_max_output_tokens,
                 modalities=("text",),
+                embeddings=self.embeddings,
+                rerank=self.rerank,
                 sampling=self.sampling,
                 structured_output=self.structured_output,
             ),

@@ -10,9 +10,12 @@ provider keys or model catalog concepts to the framework.
 
 ```
 app/        (agentplane AsyncApplication, actions, manifest, config, REST/SSE/MCP/CLI)
-  └── services/   (ChatService sync, AsyncChatService async: select, deadline, stream)
-        └── contracts/   (Pydantic models, errors, catalog, cost, tokens, deadline)
-        └── providers/   (base protocols; per-protocol codecs and sync/async httpx
+  ??? services/   (ChatService and EmbeddingsService sync; AsyncChatService and
+                   AsyncEmbeddingsService async; rerank services; select, deadline, stream)
+        ??? contracts/   (Pydantic models, errors, catalog, cost, tokens, deadline,
+                          embeddings/rerank models, evaluation contracts, quota,
+                          content, principal)
+        ??? providers/   (base protocols; per-protocol codecs and sync/async httpx
                            clients; registry.py maps stable protocol names)
 cli/        (standalone lightweight CLI; sync track only)
 ```
@@ -28,17 +31,36 @@ cli/        (standalone lightweight CLI; sync track only)
   returns `JSONResponse`. It reuses the same contracts, service and bearer/scope rules as
   the ActionSpec path; do not fork business logic into it.
 - `POST /v1/chat` and MCP `llm_chat` go through `ChatCompleteAction`; `GET /v1/models` and
-  MCP `llm_models_list` go through `ListModelsAction`.
+  MCP `llm_models_list` go through `ListModelsAction`; `POST /v1/embeddings` and MCP
+  `llm_embeddings` go through `EmbeddingsInvokeAction`; the eval admin routes go through
+  `EvalRecordAction` / `EvalSummaryAction`.
 - Provider protocols are selected by stable name through `providers/registry.py`
   (`openai_chat` default, `openai_responses`, `anthropic_messages`). Adding a protocol
   means adding a codec package plus sync/async clients and registering the name; it must
   not change services or contracts.
 
+## Operation families
+
+- Chat: the P0 completion contract, streaming and tools.
+- Embeddings: a batch of texts in, one vector per input out. Usage is `InputUsage`
+  (input tokens only): the operation has no output side, so the contract never fabricates
+  output tokens. The OpenAI-compatible adapter forwards `dimensions` and reuses the shared
+  settings, bearer header and error normalization. The model version must declare the
+  `embeddings` capability. No streaming.
+- Rerank: contracts, provider protocols and sync/async services only. No rerank wire
+  specification is standardized, so **no concrete adapter ships**; a deployment may inject
+  a provider, otherwise the service refuses with `not_entitled` and never invents scores.
+  There is no REST/MCP action yet.
+- Evaluation scores: `llm_eval_scores` stores request id, metric, Decimal score, source and
+  created_at. `evals.record` writes under `llm.evals:admin`; `evals.summary` aggregates
+  under `llm.evals:read`.
+
 ## Domain boundaries
 
-- `app_id="llm"`; scopes `llm.chat:invoke`, `llm.models:read`, `llm.providers:admin`,
-  `llm.models:admin`, `llm.usage:read`, `llm.quota:admin`, `llm.content:read`,
-  `llm.content:admin`, `llm.metrics:read`.
+- `app_id="llm"`; scopes `llm.chat:invoke`, `llm.embeddings:invoke`, `llm.models:read`,
+  `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`,
+  `llm.quota:admin`, `llm.content:read`, `llm.content:admin`, `llm.evals:admin`,
+  `llm.evals:read`, `llm.metrics:read`.
 - Auth: Keycloak-issued short-lived JWTs verified locally via JWKS
   (`AsyncKeycloakResolver`). Without issuer config, an empty in-memory directory rejects
   every token.
@@ -58,9 +80,11 @@ cli/        (standalone lightweight CLI; sync track only)
   `AsyncBackendPool`; `provision()`/`drop()` are deployment or test steps, never request
   paths; `inspect_schema()` runs once at startup and feeds readiness.
 - Tables: `llm_provider_accounts` (key reference/fingerprint/version only),
-  `llm_provider_key_versions`, `llm_model_versions`, `llm_price_versions`, `llm_requests`,
-  `llm_usage_ledger`, `llm_quota_windows`, `llm_quota_policies`, `llm_idempotency_keys`.
-  Never store plaintext credentials, prompt/response content or user profile data.
+  `llm_provider_accounts`, `llm_provider_key_versions`, `llm_model_versions`,
+  `llm_price_versions`, `llm_requests`, `llm_usage_ledger`, `llm_quota_windows`,
+  `llm_quota_policies`, `llm_idempotency_keys`, `llm_eval_scores`,
+  `llm_content_records`, `llm_content_audit`, `llm_schema_migrations`. Never store
+  plaintext credentials, prompt/response content or user profile data.
 - Key versions are the BYOK rotation unit: at most one `active` per account, enforced by
   the repository (retire the previous one in the same transaction); the account row keeps
   mirroring the active version. Listings expose fingerprint/label/status, never the
@@ -82,9 +106,10 @@ cli/        (standalone lightweight CLI; sync track only)
 - Schema changes run through `LlmMigrator`; the `llm-center-db` CLI is the deployment entry
   (`migrate --create-schema`, `inspect`, `drop`). No ad-hoc DDL in request paths.
 - Administration is ActionSpec surfaces (`providers.upsert`, `providers.keys.*`,
-  `models.upsert`, `prices.upsert`, `usage.summary`, `quota.policies.*`) with explicit
+  `providers.list/get/known/disable/delete`, `models.upsert`, `prices.upsert`,
+  `usage.summary`, `quota.policies.*`, `evals.record`, `evals.summary`) with explicit
   admin/read scopes; without storage they answer 503 rather than silently succeeding. The
-  key-version and quota-policy actions are REST-only.
+  key-version, quota-policy and eval actions are REST-only.
 - The storage seam is async-only (async dispatch + async pool; the CLI has no DB). Do not
   add a sync twin for symmetry.
 

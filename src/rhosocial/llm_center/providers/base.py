@@ -17,8 +17,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..contracts.models import (
     AssistantMessage,
     ChatRequest,
+    EmbeddingsRequest,
     FinishReason,
+    InputUsage,
     ModelDescriptor,
+    RerankRequest,
+    RerankResult,
     Usage,
 )
 
@@ -104,3 +108,74 @@ class AsyncChatProvider(Protocol):
     async def complete(self, call: ProviderCall) -> ProviderReply: ...
 
     def stream(self, call: ProviderCall) -> AsyncIterator[ProviderDelta]: ...
+
+
+class EmbeddingsProviderCall(BaseModel):
+    """One embeddings invocation: the batch request, selected model and budget."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    request: EmbeddingsRequest
+    model: ModelDescriptor
+    timeout_seconds: float = Field(gt=0)
+
+
+class EmbeddingsProviderReply(BaseModel):
+    """A completed embeddings reply before center-side usage fallback and cost."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    embeddings: tuple[tuple[float, ...], ...]
+    usage: InputUsage | None = None
+
+
+@runtime_checkable
+class EmbeddingsProvider(Protocol):
+    """Structural sync embeddings provider contract."""
+
+    def embed(self, call: EmbeddingsProviderCall) -> EmbeddingsProviderReply: ...
+
+
+@runtime_checkable
+class AsyncEmbeddingsProvider(Protocol):
+    """Structural async embeddings provider contract."""
+
+    async def embed(self, call: EmbeddingsProviderCall) -> EmbeddingsProviderReply: ...
+
+
+class RerankProviderCall(BaseModel):
+    """One rerank invocation: the query/documents request, model and budget."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    request: RerankRequest
+    model: ModelDescriptor
+    timeout_seconds: float = Field(gt=0)
+
+
+class RerankProviderReply(BaseModel):
+    """A completed rerank reply before the center assembles the public response."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    results: tuple[RerankResult, ...]
+    usage: InputUsage | None = None
+
+
+@runtime_checkable
+class RerankProvider(Protocol):
+    """Structural sync rerank provider contract.
+
+    No concrete wire adapter implements it: no rerank endpoint is standardized
+    yet. A deployment may inject its own provider; otherwise the service
+    refuses with ``not_entitled`` instead of inventing scores.
+    """
+
+    def rerank(self, call: RerankProviderCall) -> RerankProviderReply: ...
+
+
+@runtime_checkable
+class AsyncRerankProvider(Protocol):
+    """Structural async rerank provider contract (see ``RerankProvider``)."""
+
+    async def rerank(self, call: RerankProviderCall) -> RerankProviderReply: ...

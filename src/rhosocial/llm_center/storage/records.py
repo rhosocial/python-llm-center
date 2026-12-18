@@ -41,6 +41,8 @@ from rhosocial.activerecord.model import AsyncActiveRecord
 
 #: Money columns: exact decimal, never float.
 MONEY = DecimalType(precision=18, scale=6)
+#: Evaluation scores: exact decimal like money, but not a currency amount.
+SCORE = DecimalType(precision=18, scale=6)
 
 
 class _PrincipalFields:
@@ -418,6 +420,29 @@ class AsyncContentAuditRecord(UtcTimestampMixin, AsyncActiveRecord):
     action: Annotated[str, UseSqlType(VarCharType(length=16))] = "read"
     request_id: int = 0
     outcome: Annotated[str, UseSqlType(VarCharType(length=16))] = "ok"
+    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncEvalScoreRecord(UtcTimestampMixin, AsyncActiveRecord):
+    """One evaluation score for one request and metric. Never request content."""
+
+    __table_name__ = "llm_eval_scores"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    request_id: int = 0
+    metric_name: Annotated[str, UseSqlType(VarCharType(length=100))] = ""
+    score: Annotated[Decimal, UseSqlType(SCORE)] = Decimal("0")
+    source: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
     created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
 
     @classmethod

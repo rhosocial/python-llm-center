@@ -10,6 +10,7 @@ validation instead of being ignored.
 
 from __future__ import annotations
 
+import math
 from decimal import Decimal
 from typing import Annotated, Any, Literal, TypeAlias
 
@@ -204,6 +205,10 @@ class ModelCapabilities(BaseModel):
     context_window: int = Field(default=8192, ge=1)
     max_output_tokens: int = Field(default=4096, ge=1)
     modalities: tuple[Literal["text"], ...] = ("text",)
+    #: Whether this model version serves the embeddings operation.
+    embeddings: bool = False
+    #: Whether this model version serves the rerank operation.
+    rerank: bool = False
     #: Sampling parameters this model accepts; anything else is refused.
     sampling: tuple[SamplingParameter, ...] = ()
     #: Structured-output shapes this model accepts.
@@ -291,6 +296,20 @@ class Usage(BaseModel):
         return self
 
 
+class InputUsage(BaseModel):
+    """Usage of an input-only operation (embeddings, rerank).
+
+    These operations have no output side, so this dedicated shape carries only
+    the consumed input tokens instead of a ``Usage`` with a fabricated output
+    count. ``source`` keeps the same provider/estimated distinction as chat.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    input_tokens: int = Field(ge=0)
+    source: UsageSource
+
+
 class Cost(BaseModel):
     """Computed cost against a captured price version; never float."""
 
@@ -336,6 +355,128 @@ class ModelCatalogResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     models: tuple[ModelDescriptor, ...]
+
+
+class EmbeddingsRequest(ContractInput):
+    """The provider-neutral embeddings request.
+
+    ``input`` is a batch of non-empty texts. ``dimensions`` is an optional
+    output-shortening hint that OpenAI-compatible endpoints implement with the
+    ``dimensions`` payload field; it is forwarded, never silently dropped.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    input: tuple[str, ...] = Field(min_length=1, max_length=2048)
+    dimensions: int | None = Field(default=None, ge=1, le=65536)
+    deadline_ms: int = Field(default=30_000, ge=1, le=3_600_000)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
+    extensions: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("input")
+    @classmethod
+    def validate_input_texts(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if any(not item for item in value):
+            raise ValueError("input strings must be non-empty")
+        return value
+
+    @model_validator(mode="after")
+    def validate_consistency(self) -> EmbeddingsRequest:
+        if self.extensions:
+            keys = ", ".join(sorted(self.extensions))
+            raise ValueError(f"extensions are not supported in this build: {keys}")
+        return self
+
+
+class EmbeddingsResponse(BaseModel):
+    """A completed embeddings call: one vector per input, in input order."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    embeddings: tuple[tuple[float, ...], ...]
+    usage: InputUsage
+    cost: Cost
+    binding: ModelBinding
+    trace_id: str = ""
+
+    @field_validator("embeddings")
+    @classmethod
+    def validate_embeddings(
+        cls, value: tuple[tuple[float, ...], ...]
+    ) -> tuple[tuple[float, ...], ...]:
+        if not value:
+            raise ValueError("at least one embedding is required")
+        dimensions = {len(vector) for vector in value}
+        if 0 in dimensions:
+            raise ValueError("embedding vectors must be non-empty")
+        if len(dimensions) != 1:
+            raise ValueError("all embedding vectors must have the same dimension")
+        if any(not math.isfinite(number) for vector in value for number in vector):
+            raise ValueError("embedding values must be finite")
+        return value
+
+
+class RerankRequest(ContractInput):
+    """The provider-neutral rerank request: one query against candidate documents."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    query: str = Field(min_length=1)
+    documents: tuple[str, ...] = Field(min_length=1, max_length=1024)
+    top_n: int | None = Field(default=None, ge=1)
+    deadline_ms: int = Field(default=30_000, ge=1, le=3_600_000)
+    extensions: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("documents")
+    @classmethod
+    def validate_documents(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if any(not item for item in value):
+            raise ValueError("documents must be non-empty strings")
+        return value
+
+    @model_validator(mode="after")
+    def validate_consistency(self) -> RerankRequest:
+        if self.top_n is not None and self.top_n > len(self.documents):
+            raise ValueError("top_n cannot exceed the number of documents")
+        if self.extensions:
+            keys = ", ".join(sorted(self.extensions))
+            raise ValueError(f"extensions are not supported in this build: {keys}")
+        return self
+
+
+class RerankResult(BaseModel):
+    """One ranked document: its position in the request and the provider score."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    index: int = Field(ge=0)
+    score: float
+
+    @field_validator("score")
+    @classmethod
+    def validate_score(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("score must be finite")
+        return value
+
+
+class RerankResponse(BaseModel):
+    """A completed rerank call; results are in rank order, best first."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    results: tuple[RerankResult, ...]
+    usage: InputUsage
+    binding: ModelBinding
+
+    @model_validator(mode="after")
+    def validate_results(self) -> RerankResponse:
+        indexes = [result.index for result in self.results]
+        if len(set(indexes)) != len(indexes):
+            raise ValueError("rerank results must have unique indexes")
+        return self
 
 
 class StreamEventBase(BaseModel):
