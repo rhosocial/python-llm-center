@@ -7,17 +7,19 @@
   focused iterations, e.g. `pytest tests/test_app.py -q`.
 - Test layers:
   - `tests/test_contracts.py`: request/response model validation, explicit rejection of
-    extensions/unknown fields/non-text parts, tool/role rules, error vocabulary, catalog
-    selection and capability guards, affinity preference/echo/miss, Decimal cost/cached
-    price, token estimation, deadline expiry.
-  - `tests/test_codec.py`: OpenAI-compatible payload building, reply parsing, SSE decoder
-    (text/tool calls/usage/DONE/errors), HTTP error mapping.
+    extensions/unknown fields/file sources/audio-video-document parts, image part rules
+    (https URL, strict base64, MIME allowlist and signature, size/count ceilings, user
+    role only), tool/role rules, error vocabulary, catalog selection and capability
+    guards (including image modality/source/detail), affinity preference/echo/miss,
+    Decimal cost/cached price, token estimation, deadline expiry.
+  - `tests/test_codec.py`: OpenAI-compatible payload building (text and image parts),
+    reply parsing, SSE decoder (text/tool calls/usage/DONE/errors), HTTP error mapping.
   - `tests/test_providers.py`: sync/async providers over `httpx.MockTransport` (headers,
-    payload, SSE, timeout/HTTP errors, secret redaction).
-  - `tests/test_provider_protocols.py`: Responses and Anthropic codecs (payloads, reply
-    parsing, SSE decoding, error mapping), their sync/async clients over
-    `httpx.MockTransport`, and the protocol registry/configuration defaults
-    (`openai_chat` remains the default).
+    text and image payloads, SSE, timeout/HTTP errors, secret redaction).
+  - `tests/test_provider_protocols.py`: Responses and Anthropic codecs (payloads including
+    image blocks, reply parsing, SSE decoding, error mapping, explicit refusal of
+    unrepresentable parts), their sync/async clients over `httpx.MockTransport`, and the
+    protocol registry/configuration defaults (`openai_chat` remains the default).
   - `tests/test_embeddings.py`: embeddings request/response validation, codec payload and
     reply (ordering, malformed vectors, usage), sync/async `/embeddings` clients over
     `httpx.MockTransport` (no real network), service usage/cost/estimate/deadline and
@@ -26,7 +28,9 @@
     cost/stream event sequence/failure policy (no retry or reroute after output, single
     provider call on `content_filtered`), bounded pre-output fallback (non-retryable codes,
     context-length rule, three-attempt cap, `fallback` field content), metrics counters and
-    TTFT observations, terminal error events after output vs raised errors before output.
+    TTFT observations, terminal error events after output vs raised errors before output,
+    image requests end-to-end through a fake provider (accepted by a capable model,
+    refused by a text-only one).
   - `tests/test_app.py`: REST models/chat/stream auth and scope matrix, normalized JSON
     errors, SSE sequence and terminal error event, the optional `/metrics` route (absent by
     default, scoped vs public), manifest/probes, MCP tools via auth contextvar + `ToolError`

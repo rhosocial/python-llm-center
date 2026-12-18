@@ -19,13 +19,17 @@ from ...contracts.errors import ContentFiltered, InvalidRequest, UpstreamUnavail
 from ...contracts.inputs import ContractInput
 from ...contracts.models import (
     AssistantMessage,
+    Base64Source,
     ChatRequest,
     FinishReason,
+    ImagePart,
+    InputPart,
     JsonSchemaFormat,
     ResponseFormat,
     TextPart,
     ToolCall,
     ToolDefinition,
+    UrlSource,
     Usage,
 )
 from ..base import (
@@ -109,10 +113,11 @@ class OpenAICodec(WireCodec):
     @classmethod
     def build_messages(cls, request: ChatRequest) -> list[dict[str, Any]]:
         messages: list[dict[str, Any]] = []
-        for message in request.messages:
-            text = "".join(part.text for part in message.content)
+        for index, message in enumerate(request.messages):
+            field = f"messages[{index}]"
             item: dict[str, Any] = {"role": message.role}
             if message.role == "assistant":
+                text = cls.text_content(message.content, provider="openai_chat", field=field)
                 item["content"] = text if text else None
                 if message.tool_calls:
                     item["tool_calls"] = [
@@ -131,12 +136,50 @@ class OpenAICodec(WireCodec):
                         for call in message.tool_calls
                     ]
             elif message.role == "tool":
-                item["content"] = text
+                item["content"] = cls.text_content(
+                    message.content, provider="openai_chat", field=field
+                )
                 item["tool_call_id"] = message.tool_call_id
+            elif message.role == "user":
+                item["content"] = cls.build_user_content(message.content, field)
             else:
-                item["content"] = text
+                item["content"] = cls.text_content(
+                    message.content, provider="openai_chat", field=field
+                )
             messages.append(item)
         return messages
+
+    @classmethod
+    def build_user_content(
+        cls,
+        parts: tuple[InputPart, ...],
+        field: str,
+    ) -> str | list[dict[str, Any]]:
+        """A plain string for text-only turns; a content array once media appears."""
+        if not cls.has_media(parts):
+            return cls.text_content(parts, provider="openai_chat", field=field)
+        blocks: list[dict[str, Any]] = []
+        for part in parts:
+            if isinstance(part, TextPart):
+                if part.text:
+                    blocks.append({"type": "text", "text": part.text})
+            elif isinstance(part, ImagePart):
+                blocks.append(cls.image_block(part, field=field))
+            else:
+                cls.reject_part(part, provider="openai_chat", field=field)
+        return blocks
+
+    @classmethod
+    def image_block(cls, part: ImagePart, *, field: str) -> dict[str, Any]:
+        """The chat-completions ``image_url`` block for one image part."""
+        source = part.source
+        if isinstance(source, UrlSource):
+            url = source.url
+        elif isinstance(source, Base64Source):
+            url = cls.data_uri(source)
+        else:
+            cls.reject_part(part, provider="openai_chat", field=field)
+        return {"type": "image_url", "image_url": {"url": url, "detail": part.detail}}
 
     @classmethod
     def build_tool(cls, tool: ToolDefinition) -> dict[str, Any]:

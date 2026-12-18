@@ -11,7 +11,7 @@ payload shapes stay in each provider package.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, NoReturn
 
 from ..contracts.errors import (
@@ -22,7 +22,7 @@ from ..contracts.errors import (
     UpstreamTimeout,
     UpstreamUnavailable,
 )
-from ..contracts.models import Usage
+from ..contracts.models import Base64Source, InputPart, TextPart, Usage
 from .base import ProviderDelta
 
 
@@ -62,6 +62,46 @@ class WireCodec:
         if not isinstance(parsed, dict):
             raise UpstreamUnavailable("provider tool call arguments must be a JSON object")
         return parsed
+
+    @classmethod
+    def has_media(cls, parts: Sequence[InputPart]) -> bool:
+        """Whether any part is not plain text."""
+        return any(not isinstance(part, TextPart) for part in parts)
+
+    @classmethod
+    def text_content(
+        cls,
+        parts: Sequence[InputPart],
+        *,
+        provider: str,
+        field: str,
+    ) -> str:
+        """Join text parts; a media part in a text-only position is refused."""
+        chunks: list[str] = []
+        for part in parts:
+            if isinstance(part, TextPart):
+                chunks.append(part.text)
+            else:
+                cls.reject_part(part, provider=provider, field=field)
+        return "".join(chunks)
+
+    @classmethod
+    def reject_part(cls, part: InputPart, *, provider: str, field: str) -> NoReturn:
+        """Refuse a part the protocol cannot represent; never drop it."""
+        details: dict[str, Any] = {
+            "field": field,
+            "part_type": part.type,
+            "provider": provider,
+        }
+        source = getattr(part, "source", None)
+        if source is not None:
+            details["source"] = source.type
+        raise InvalidRequest("provider cannot represent the content part", details=details)
+
+    @classmethod
+    def data_uri(cls, source: Base64Source) -> str:
+        """The ``data:`` URI form of an inline media payload."""
+        return f"data:{source.media_type};base64,{source.data}"
 
     @classmethod
     def parse_usage(cls, raw: object) -> Usage | None:

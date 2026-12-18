@@ -56,6 +56,11 @@ SSE_BODY = (
     "data: [DONE]\n\n"
 )
 
+TINY_PNG_BASE64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhf"
+    "DwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
+
 
 def make_call(stream: bool = False) -> ProviderCall:
     request = ChatRequest.from_protocol_data(
@@ -177,6 +182,57 @@ def test_sync_stream_decodes_sse() -> None:
     assert final.finish_reason == "stop"
     assert final.usage is not None
     assert final.usage.output_tokens == 2
+
+
+def test_sync_complete_sends_image_content() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(200, json=completion_body())
+
+    request = ChatRequest.from_protocol_data(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "look"},
+                        {
+                            "type": "image",
+                            "source": {"type": "url", "url": "https://example.com/cat.png"},
+                        },
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": "image/png",
+                                "data": TINY_PNG_BASE64,
+                            },
+                        },
+                    ],
+                }
+            ]
+        }
+    )
+    call = ProviderCall(request=request, model=DESCRIPTOR, timeout_seconds=5.0)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        OpenAICompatibleProvider(settings(), client=client).complete(call)
+
+    assert captured["payload"]["messages"][0]["content"] == [
+        {"type": "text", "text": "look"},
+        {
+            "type": "image_url",
+            "image_url": {"url": "https://example.com/cat.png", "detail": "auto"},
+        },
+        {
+            "type": "image_url",
+            "image_url": {
+                "url": f"data:image/png;base64,{TINY_PNG_BASE64}",
+                "detail": "auto",
+            },
+        },
+    ]
 
 
 def test_sync_complete_maps_http_errors() -> None:
