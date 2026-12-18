@@ -207,7 +207,20 @@ async def test_provider_account_repository_lifecycle(storage: LlmStorageModule) 
     assert other.id != saved.id
 
     listed = await repository.list_provider_accounts()
-    assert [item.id for item in listed] == [saved.id, other.id]
+    assert [item.id for item in listed.accounts] == [saved.id, other.id]
+    assert listed.total == 2
+    assert listed.limit == 50
+    assert listed.offset == 0
+
+    page = await repository.list_provider_accounts(limit=1, offset=1)
+    assert [item.id for item in page.accounts] == [other.id]
+    assert page.total == 2
+    assert page.limit == 1
+    assert page.offset == 1
+
+    empty = await repository.list_provider_accounts(offset=10)
+    assert empty.accounts == ()
+    assert empty.total == 2
 
     fetched = await repository.get_provider_account(saved.id)
     assert fetched == updated

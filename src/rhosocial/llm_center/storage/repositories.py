@@ -18,6 +18,7 @@ from rhosocial.agentplane.errors import NotFound, ServiceUnavailable
 
 from ..contracts.admin import (
     ProviderAccountInput,
+    ProviderAccountListResponse,
     ProviderAccountView,
     ProviderKeyStatus,
     ProviderKeyVersionList,
@@ -148,18 +149,31 @@ class AsyncCatalogRepository(AsyncRepository):
         except Exception as exc:  # noqa: BLE001 - mapped to the normalized envelope
             raise self.unavailable("catalog storage unavailable", exc) from exc
 
-    async def list_provider_accounts(self) -> tuple[ProviderAccountView, ...]:
-        """Every provider account, in stored id order; references only."""
+    async def list_provider_accounts(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ProviderAccountListResponse:
+        """One page of provider accounts in stored id order; references only."""
         try:
             async with self._storage.connection():
+                total = await AsyncProviderAccountRecord.query().count()
                 records = (
                     await AsyncProviderAccountRecord.query()
                     .order_by(AsyncProviderAccountRecord.c.id)
+                    .limit(limit)
+                    .offset(offset)
                     .all()
                 )
         except Exception as exc:  # noqa: BLE001
             raise self.unavailable("catalog storage unavailable", exc) from exc
-        return tuple(self.provider_view(record) for record in records)
+        return ProviderAccountListResponse(
+            accounts=tuple(self.provider_view(record) for record in records),
+            limit=limit,
+            offset=offset,
+            total=int(total),
+        )
 
     async def get_provider_account(self, account_id: int) -> ProviderAccountView | None:
         """One account by id, or ``None`` when it does not exist."""

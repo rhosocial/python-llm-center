@@ -170,9 +170,11 @@ class ListProviderAccountsAction(StorageBackedAction):
 
     async def run(self, ctx: ActionContext) -> ProviderAccountListResponse:
         ctx.require_identity()
-        ProviderAccountListInput.coerce(ctx.input)
-        accounts = await self.require_catalog().list_provider_accounts()
-        return ProviderAccountListResponse(accounts=accounts)
+        query = ProviderAccountListInput.coerce(ctx.input)
+        return await self.require_catalog().list_provider_accounts(
+            limit=query.limit,
+            offset=query.offset,
+        )
 
 
 class GetProviderAccountAction(StorageBackedAction):
