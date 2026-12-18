@@ -69,7 +69,12 @@ class ProviderAccountIdInput(ContractInput):
 
 
 class ProviderAccountListInput(ContractInput):
-    """No filters yet; unknown parameters are rejected."""
+    """Offset pagination over the registered accounts; unknown fields are rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=50, ge=1, le=200)
+    offset: int = Field(default=0, ge=0, le=100_000)
 
 
 class ProviderAccountView(BaseModel):
@@ -90,11 +95,15 @@ class ProviderAccountView(BaseModel):
 
 
 class ProviderAccountListResponse(BaseModel):
-    """Every registered provider account, references only."""
+    """One page of registered provider accounts, references only."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     accounts: tuple[ProviderAccountView, ...]
+    limit: int = 50
+    offset: int = 0
+    #: Rows matching the filter, independent of the page.
+    total: int = 0
 
 
 class ProviderAccountDeleteView(BaseModel):
