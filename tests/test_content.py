@@ -389,7 +389,9 @@ async def test_non_streaming_replay_does_not_call_the_provider(
     assert provider.complete_calls == 1
     async with storage.connection():
         requests = await AsyncRequestRecord.query().all()
+        audit = await AsyncContentAuditRecord.query().all()
     assert len(requests) == 1
+    assert [(entry.action, entry.outcome) for entry in audit] == [("replay", "ok")]
 
 
 async def test_streaming_replay_emits_events_without_calling_the_provider(

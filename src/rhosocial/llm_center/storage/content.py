@@ -485,9 +485,17 @@ class AsyncContentRepository(AsyncRepository):
         request_id: int,
         principal: PrincipalKey,
     ) -> ChatResponse | None:
-        """The stored response for replay, or ``None`` when absent/expired."""
+        """The stored response for replay, or ``None`` when absent/expired.
+
+        Every replay attempt is audited. An audit failure is fail-closed: the
+        caller gets ``service_unavailable`` instead of unaudited content.
+        """
         view = await self.load(request_id, principal)
-        return view.response if view is not None else None
+        if view is None:
+            await self.audit(principal, action="replay", request_id=request_id, outcome="missing")
+            return None
+        await self.audit(principal, action="replay", request_id=request_id, outcome="ok")
+        return view.response
 
     async def purge(self, *, now: datetime | None = None) -> int:
         """Delete expired rows; the audit entry carries a count, never content."""
