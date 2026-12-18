@@ -280,13 +280,21 @@ class ModelSelection(BaseModel):
 
 
 class Usage(BaseModel):
-    """Token accounting; source distinguishes provider-reported from estimated."""
+    """Token accounting; source distinguishes provider-reported from estimated.
+
+    ``cached_tokens`` and ``cache_write_tokens`` describe how the input side
+    was served (cache read / cache write) and are subsets of the input the
+    provider reports. ``reasoning_tokens`` is the part of the output spent on
+    hidden reasoning when the provider exposes it.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     input_tokens: int = Field(ge=0)
     output_tokens: int = Field(ge=0)
     cached_tokens: int = Field(default=0, ge=0)
+    reasoning_tokens: int = Field(default=0, ge=0)
+    cache_write_tokens: int = Field(default=0, ge=0)
     source: UsageSource
 
     @model_validator(mode="after")
@@ -294,6 +302,10 @@ class Usage(BaseModel):
         if self.cached_tokens > self.input_tokens:
             raise ValueError("cached_tokens cannot exceed input_tokens")
         return self
+
+    def total_tokens(self) -> int:
+        """The billable token total the provider reports."""
+        return self.input_tokens + self.output_tokens
 
 
 class InputUsage(BaseModel):
@@ -347,6 +359,11 @@ class ChatResponse(BaseModel):
     binding: ModelBinding
     fallback: tuple[ModelBinding, ...] = ()
     trace_id: str = ""
+    #: Wall-clock time of the whole call, measured by the center.
+    latency_ms: int = Field(default=0, ge=0)
+    #: Time to the first output event, measured by the center; for a
+    #: non-streaming call it equals ``latency_ms``.
+    ttft_ms: int | None = Field(default=None, ge=0)
 
 
 class ModelCatalogResponse(BaseModel):

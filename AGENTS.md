@@ -101,7 +101,9 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   model descriptor declares them; otherwise `invalid_request`, never a silent drop.
 - Usage: provider-reported counts are `source=provider`; when absent, estimate and mark
   `source=estimated`. Cost: `Decimal` only, computed against the price version captured at
-  selection, serialized as a string. Never use float for money.
+  selection, serialized as a string. Never use float for money. Usage carries cached,
+  reasoning and cache-write token counts when the provider reports them; the service
+  measures latency and time-to-first-output and stores them with the request.
 - Quota rules: quota exceeded → 429 + `Retry-After`; inability to reserve quota (DB
   failure) → 503 fail-closed. Idempotency keys prevent double billing on retry.
 

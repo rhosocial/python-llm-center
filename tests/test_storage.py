@@ -182,6 +182,7 @@ async def test_usage_repository_records_request_and_ledger(storage: LlmStorageMo
         usage=response.usage,
         cost=response.cost,
         latency_ms=12,
+        ttft_ms=8,
     )
     assert request_id > 0
     async with storage.connection():
@@ -191,6 +192,8 @@ async def test_usage_repository_records_request_and_ledger(storage: LlmStorageMo
     assert requests[0].principal_subject == "user-1"
     assert requests[0].status == "succeeded"
     assert requests[0].input_tokens == 3
+    assert requests[0].reasoning_tokens == 0
+    assert requests[0].ttft_ms == 8
     assert str(requests[0].cost_amount) == "0.000007"
     assert len(ledger) == 1
     assert ledger[0].request_id == request_id
@@ -569,7 +572,12 @@ async def test_usage_summary_filters_and_totals(storage: LlmStorageModule) -> No
     assert everything.failed == 1
     assert everything.input_tokens == 4
     assert everything.output_tokens == 2
+    assert everything.cached_tokens == 0
+    assert everything.reasoning_tokens == 0
+    assert everything.cache_write_tokens == 0
     assert everything.cost_total == Decimal("0.000014")
+    assert everything.latency_ms_total == 14
+    assert everything.average_latency_ms == Decimal("7.0")
 
     mine = await repository.summarize(UsageQuery(principal_subject="user-1"))
     assert mine.requests == 1

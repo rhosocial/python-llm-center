@@ -197,10 +197,13 @@ class AsyncRequestRecord(
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0
+    reasoning_tokens: int = 0
+    cache_write_tokens: int = 0
     usage_source: Annotated[str, UseSqlType(VarCharType(length=16))] = "estimated"
     cost_amount: Annotated[Decimal, UseSqlType(MONEY)] = Decimal("0")
     cost_currency: Annotated[str, UseSqlType(VarCharType(length=3))] = "USD"
     latency_ms: int = 0
+    ttft_ms: int | None = None
 
     @classmethod
     def table_name(cls) -> str:
