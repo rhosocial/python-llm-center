@@ -121,6 +121,12 @@ class LlmMigrator:
             tables=LlmSchema.DELEGATION_MODELS,
             indexes=LlmSchema.DELEGATION_INDEXES,
         ),
+        Migration(
+            version=8,
+            name="per-attempt facts for provider health",
+            tables=LlmSchema.ATTEMPT_MODELS,
+            indexes=LlmSchema.ATTEMPT_INDEXES,
+        ),
     )
 
     def __init__(self, backend: Any, *, schema: str | None = LlmSchema.SCHEMA) -> None:

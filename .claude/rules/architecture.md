@@ -74,8 +74,9 @@ cli/        (standalone lightweight CLI; sync track only)
   with subject binding and CSRF, which a one-shot read does not have.
 - `/admin/usage` (scope `llm.usage:read`) aggregates the request rows into bounded UTC
   hour/day buckets (7 days by default, 90 at most) with totals, per-model/per-status
-  tables and server-rendered SVG charts -- no JavaScript and no dialect date functions
-  (the floor is computed in Python).
+  tables, a provider-health table (attempts, failures, failure rate, average and p95
+  latency per `(provider, protocol)`) and server-rendered SVG charts -- no JavaScript and
+  no dialect date functions (the floor is computed in Python).
 - Interface languages are the six UN working languages through Babel catalogs
   (`locales/<code>/LC_MESSAGES/messages.po`); Chinese is simplified only and Arabic renders
   `dir="rtl"`. Templates autoescape, pages send a CSP and `Cache-Control: no-store`.
@@ -130,7 +131,7 @@ cli/        (standalone lightweight CLI; sync track only)
   `llm_price_versions`, `llm_requests`, `llm_usage_ledger`, `llm_quota_windows`,
   `llm_quota_policies`, `llm_idempotency_keys`, `llm_eval_scores`,
   `llm_content_records`, `llm_content_audit`, `llm_delegated_links`,
-  `llm_delegated_uses`, `llm_schema_migrations`. Never store
+  `llm_delegated_uses`, `llm_request_attempts`, `llm_schema_migrations`. Never store
   plaintext credentials, prompt/response content or user profile data.
 - Key versions are the BYOK rotation unit: at most one `active` per account, enforced by
   the repository (retire the previous one in the same transaction); the account row keeps
@@ -138,7 +139,8 @@ cli/        (standalone lightweight CLI; sync track only)
   reference.
 - Repositories own one unit of work: pooled connection, transaction for multi-row writes,
   dialect-aware `FOR UPDATE`. Backend failures map to `service_unavailable` (fail-closed);
-  domain errors keep `invalid_request` / `conflict`.
+  domain errors keep `invalid_request` / `conflict`. A request row, its ledger entry and
+  its attempt rows share one transaction.
 - Idempotency is one key per principal with a TTL: duplicates are `conflict` (409),
   payload reuse `invalid_request` (422), expired claims recycled; the stored request id is
   the replay marker because responses are not stored. Response replay needs content
@@ -210,5 +212,10 @@ cli/        (standalone lightweight CLI; sync track only)
   version captured at selection, serialized as string.
 - Metrics go through `MetricsPort` only (no-op default, in-memory Prometheus text behind the
   opt-in `GET /metrics` route protected by `llm.metrics:read` unless made public).
+- Every provider attempt is one stored fact row; provider health is aggregated from them,
+  never counted separately. A terminal pre-output failure still keeps a failed request row
+  (normalized reason, zero usage marked `estimated`, zero cost against the captured price)
+  so failure rates have a denominator; the reservation is released and the idempotency
+  claim abandoned. A replay writes neither a request nor an attempt row.
 - The lightweight CLI never uses the center database/auth/quota/audit paths and is a demo,
   not a production call path.

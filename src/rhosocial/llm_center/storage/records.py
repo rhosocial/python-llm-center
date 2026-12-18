@@ -213,6 +213,45 @@ class AsyncRequestRecord(
         return cls.__table_name__
 
 
+class AsyncRequestAttemptRecord(UtcTimestampMixin, AsyncActiveRecord):
+    """One provider attempt of a request: binding, latency, outcome, error code.
+
+    The row repeats the attempted binding (provider, protocol, upstream model,
+    revision) so provider health is derivable without joining the catalog, and
+    it carries no prompt or response content. ``ttft_ms`` is ``None`` when the
+    attempt produced no output; ``retryable`` says the normalized error belongs
+    to the pre-output fallback set and ``produced_output`` whether output had
+    already started when the attempt ended.
+    """
+
+    __table_name__ = "llm_request_attempts"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    request_id: int = 0
+    attempt_index: int = 0
+    provider: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    protocol: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    upstream_model: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    revision: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    latency_ms: int = 0
+    ttft_ms: int | None = None
+    outcome: Annotated[str, UseSqlType(VarCharType(length=16))] = "failed"
+    error_code: Annotated[str, UseSqlType(VarCharType(length=32))] = ""
+    retryable: bool = False
+    produced_output: bool = False
+    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
 class AsyncUsageLedgerRecord(
     _PrincipalFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
 ):

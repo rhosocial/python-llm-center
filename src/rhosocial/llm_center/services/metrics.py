@@ -16,6 +16,7 @@ from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import ClassVar, Protocol, runtime_checkable
 
+from ..contracts.attempts import RequestAttempt
 from ..contracts.models import ModelBinding
 
 
@@ -26,8 +27,10 @@ class MetricName:
     SUCCESSES = "llm_successes_total"
     ERRORS = "llm_errors_total"
     FALLBACKS = "llm_fallbacks_total"
+    ATTEMPTS = "llm_attempts_total"
     TTFT = "llm_time_to_first_output_seconds"
     LATENCY = "llm_request_latency_seconds"
+    ATTEMPT_LATENCY = "llm_attempt_latency_seconds"
 
 
 #: Label sets attached to a counter or observation.
@@ -77,8 +80,10 @@ class InMemoryMetrics:
             MetricName.SUCCESSES: "Chat requests that completed successfully.",
             MetricName.ERRORS: "Failed chat requests by normalized error code.",
             MetricName.FALLBACKS: "Pre-output fallback attempts between catalog models.",
+            MetricName.ATTEMPTS: "Provider attempts by provider, protocol, outcome and error code.",
             MetricName.TTFT: "Seconds from request acceptance to the first output event.",
             MetricName.LATENCY: "Total request latency in seconds.",
+            MetricName.ATTEMPT_LATENCY: "Provider attempt latency in seconds.",
         }
     )
 
@@ -191,6 +196,28 @@ class RequestMetrics:
 
     def ttft(self, started_at: float) -> None:
         self._port.observe(MetricName.TTFT, time.monotonic() - started_at)
+
+    def attempt(self, attempt: RequestAttempt) -> None:
+        """Count one provider attempt and observe its latency.
+
+        The labels are bounded: provider, protocol, outcome and the normalized
+        error code (empty for a served attempt). Principal keys never become
+        labels -- they stay in the stored rows.
+        """
+        self._port.count(
+            MetricName.ATTEMPTS,
+            labels={
+                "provider": attempt.provider,
+                "protocol": attempt.protocol,
+                "outcome": attempt.outcome,
+                "code": attempt.error_code,
+            },
+        )
+        self._port.observe(
+            MetricName.ATTEMPT_LATENCY,
+            attempt.latency_ms / 1000.0,
+            labels={"provider": attempt.provider, "protocol": attempt.protocol},
+        )
 
     def success(self, started_at: float) -> None:
         self._port.count(MetricName.SUCCESSES)

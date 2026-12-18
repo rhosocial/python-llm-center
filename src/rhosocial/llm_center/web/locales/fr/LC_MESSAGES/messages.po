@@ -470,3 +470,21 @@ msgstr "Ce lien est invalide, expiré, révoqué ou déjà utilisé."
 msgid "Ask the person who issued the link for a new one."
 msgstr "Demandez un nouveau lien à la personne qui l'a émis."
 
+
+msgid "Provider health"
+msgstr "Santé du fournisseur"
+
+msgid "Attempts"
+msgstr "Tentatives"
+
+msgid "Failures"
+msgstr "Échecs"
+
+msgid "Failure rate"
+msgstr "Taux d'échec"
+
+msgid "p95 latency"
+msgstr "Latence p95"
+
+msgid "No attempts in this window."
+msgstr "Aucune tentative dans cette fenêtre."

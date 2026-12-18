@@ -12,8 +12,10 @@ Tables are grouped by the migration that introduced them: ``BASE_MODELS`` is
 the operational state (migration 1), ``CONTENT_MODELS`` the optional governed
 content retention (migration 2), ``POLICY_MODELS`` the provider key versions
 and quota policies (migration 4), ``EVAL_MODELS`` the evaluation scores
-(migration 5) and ``DELEGATION_MODELS`` the delegated access links and their
-use audit (migration 7). ``MODELS`` is the union used by bootstrap and tests.
+(migration 5), ``DELEGATION_MODELS`` the delegated access links and their
+use audit (migration 7) and ``ATTEMPT_MODELS`` the per-attempt facts behind
+provider health (migration 8). ``MODELS`` is the union used by bootstrap and
+tests.
 
 Uniqueness is part of the design, not an optimization: one catalog entry per
 ``(model_id, revision)``, one price per version, one idempotency key per
@@ -40,6 +42,7 @@ from .records import (
     AsyncProviderKeyVersionRecord,
     AsyncQuotaPolicyRecord,
     AsyncQuotaWindowRecord,
+    AsyncRequestAttemptRecord,
     AsyncRequestRecord,
     AsyncSchemaMigrationRecord,
     AsyncUsageLedgerRecord,
@@ -89,8 +92,16 @@ class LlmSchema:
         AsyncDelegatedUseRecord,
     )
 
+    #: Migration 8: per-attempt facts behind provider health.
+    ATTEMPT_MODELS: tuple[Any, ...] = (AsyncRequestAttemptRecord,)
+
     MODELS: tuple[Any, ...] = (
-        BASE_MODELS + CONTENT_MODELS + POLICY_MODELS + EVAL_MODELS + DELEGATION_MODELS
+        BASE_MODELS
+        + CONTENT_MODELS
+        + POLICY_MODELS
+        + EVAL_MODELS
+        + DELEGATION_MODELS
+        + ATTEMPT_MODELS
     )
 
     #: ``(table, index name, columns)`` -- enforced by the database, not by hope.
@@ -236,6 +247,20 @@ class LlmSchema:
 
     DELEGATION_INDEXES: tuple[Index, ...] = DELEGATION_UNIQUE_INDEXES + DELEGATION_SECONDARY_INDEXES
 
+    #: Migration 8: one attempt row per request attempt, grouped by provider.
+    ATTEMPT_INDEXES: tuple[Index, ...] = (
+        (
+            "llm_request_attempts",
+            "ix_llm_request_attempts_request",
+            ("request_id",),
+        ),
+        (
+            "llm_request_attempts",
+            "ix_llm_request_attempts_provider",
+            ("provider", "protocol", "created_at"),
+        ),
+    )
+
     UNIQUE_INDEXES: tuple[Index, ...] = (
         BASE_UNIQUE_INDEXES
         + CONTENT_UNIQUE_INDEXES
@@ -248,6 +273,7 @@ class LlmSchema:
         + POLICY_SECONDARY_INDEXES
         + EVAL_INDEXES
         + DELEGATION_SECONDARY_INDEXES
+        + ATTEMPT_INDEXES
     )
 
     @classmethod
@@ -275,6 +301,10 @@ class LlmSchema:
     @classmethod
     def delegation_table_names(cls) -> tuple[str, ...]:
         return tuple(model.table_name() for model in cls.DELEGATION_MODELS)
+
+    @classmethod
+    def attempt_table_names(cls) -> tuple[str, ...]:
+        return tuple(model.table_name() for model in cls.ATTEMPT_MODELS)
 
     @classmethod
     async def create_schema(cls, backend: Any, schema: str | None = None) -> None:
@@ -307,6 +337,7 @@ class LlmSchema:
             + cls.POLICY_INDEXES
             + cls.EVAL_INDEXES
             + cls.DELEGATION_INDEXES
+            + cls.ATTEMPT_INDEXES
         )
         unique = {entry[:2] for entry in cls.UNIQUE_INDEXES}
         for table, name, columns in selected:

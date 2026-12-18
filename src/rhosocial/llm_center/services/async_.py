@@ -20,6 +20,7 @@ import asyncio
 import time
 from collections.abc import AsyncIterator
 
+from ..contracts.attempts import AttemptOutcome, RequestAttempt
 from ..contracts.catalog import ModelCatalog
 from ..contracts.cost import CostCalculator
 from ..contracts.deadline import Deadline
@@ -65,6 +66,8 @@ class AsyncChatService:
         provider: AsyncChatProvider,
         accounting: AsyncRequestAccounting | None = None,
         metrics: MetricsPort | None = None,
+        *,
+        protocol: str = "",
     ) -> None:
         self._catalog = catalog
         self._provider = provider
@@ -73,6 +76,7 @@ class AsyncChatService:
             AsyncNullIdempotency(),
         )
         self._metrics = RequestMetrics(metrics)
+        self._protocol = protocol
 
     @property
     def catalog(self) -> ModelCatalog:
@@ -134,14 +138,17 @@ class AsyncChatService:
         if claim.replay is not None:
             return claim.replay
         fallbacks: list[ModelBinding] = []
-        attempts = 0
+        attempts: list[RequestAttempt] = []
+        tried = 0
         index = 0
-        while index < len(candidates) and attempts < FallbackPolicy.MAX_ATTEMPTS:
+        while index < len(candidates) and tried < FallbackPolicy.MAX_ATTEMPTS:
             descriptor = candidates[index]
             index += 1
-            attempts += 1
+            tried += 1
             selection = self._catalog.selection_for(descriptor, request)
             self._metrics.fallback(fallbacks, descriptor.id)
+            attempt_started = time.monotonic()
+            produced = False
             try:
                 call = ProviderCall(
                     request=request,
@@ -149,6 +156,7 @@ class AsyncChatService:
                     timeout_seconds=deadline.remaining_for_provider(),
                 )
                 reply = await self._provider.complete(call)
+                produced = True
                 deadline.check()
                 response = self.build_response(
                     request,
@@ -161,11 +169,20 @@ class AsyncChatService:
                 )
             except BaseException as exc:
                 error = FallbackPolicy.normalized(exc, deadline, request)
+                self.record_attempt(
+                    attempts,
+                    descriptor,
+                    attempt_started,
+                    outcome="failed",
+                    error_code=error.code if error is not None else "",
+                    produced_output=produced,
+                    ttft_ms=self.elapsed_ms(attempt_started) if produced else None,
+                )
                 if error is None:
                     await self._accounting.release(claim)
                     raise
                 next_index: int | None = None
-                if attempts < FallbackPolicy.MAX_ATTEMPTS:
+                if tried < FallbackPolicy.MAX_ATTEMPTS:
                     next_index = FallbackPolicy.next_candidate(
                         error,
                         request,
@@ -174,13 +191,28 @@ class AsyncChatService:
                         deadline,
                     )
                 if next_index is None:
-                    await self._accounting.release(claim)
+                    await self._accounting.fail_before_output(
+                        claim,
+                        request,
+                        selection,
+                        principal,
+                        error=error,
+                        started_at=started_at,
+                        attempts=tuple(attempts),
+                    )
                     if error is exc:
                         raise
                     raise error from exc
                 fallbacks.append(selection.binding)
                 index = next_index
                 continue
+            self.record_attempt(
+                attempts,
+                descriptor,
+                attempt_started,
+                outcome="served",
+                produced_output=True,
+            )
             await self._accounting.settle(
                 claim,
                 request,
@@ -188,9 +220,67 @@ class AsyncChatService:
                 principal,
                 response,
                 started_at=started_at,
+                attempts=tuple(attempts),
             )
             return response
         raise UpstreamUnavailable("no eligible model remained for the request")
+
+    def attempt_record(
+        self,
+        descriptor: ModelDescriptor,
+        attempt_index: int,
+        started_at: float,
+        *,
+        outcome: AttemptOutcome,
+        error_code: str = "",
+        produced_output: bool = False,
+        ttft_ms: int | None = None,
+    ) -> RequestAttempt:
+        """One attempt fact: measured latency, normalized code, retryable flag.
+
+        ``ttft_ms`` falls back to the measured latency when the attempt
+        produced output but no earlier first-output moment was captured (a
+        non-streaming attempt emits everything at once).
+        """
+        latency = self.elapsed_ms(started_at)
+        return RequestAttempt(
+            attempt_index=attempt_index,
+            provider=descriptor.provider,
+            protocol=self._protocol,
+            upstream_model=descriptor.upstream_model,
+            revision=descriptor.revision,
+            latency_ms=latency,
+            ttft_ms=latency if produced_output and ttft_ms is None else ttft_ms,
+            outcome=outcome,
+            error_code=error_code,
+            retryable=FallbackPolicy.retryable(error_code),
+            produced_output=produced_output,
+        )
+
+    def record_attempt(
+        self,
+        attempts: list[RequestAttempt],
+        descriptor: ModelDescriptor,
+        started_at: float,
+        *,
+        outcome: AttemptOutcome,
+        error_code: str = "",
+        produced_output: bool = False,
+        ttft_ms: int | None = None,
+    ) -> RequestAttempt:
+        """Append one attempt fact and record its metric series."""
+        attempt = self.attempt_record(
+            descriptor,
+            len(attempts),
+            started_at,
+            outcome=outcome,
+            error_code=error_code,
+            produced_output=produced_output,
+            ttft_ms=ttft_ms if produced_output else None,
+        )
+        attempts.append(attempt)
+        self._metrics.attempt(attempt)
+        return attempt
 
     @staticmethod
     def elapsed_ms(started_at: float) -> int:
@@ -263,12 +353,13 @@ class AsyncChatService:
             self._metrics.success(started_at)
             return
         fallbacks: list[ModelBinding] = []
-        attempts = 0
+        attempts: list[RequestAttempt] = []
+        tried = 0
         index = 0
-        while index < len(candidates) and attempts < FallbackPolicy.MAX_ATTEMPTS:
+        while index < len(candidates) and tried < FallbackPolicy.MAX_ATTEMPTS:
             descriptor = candidates[index]
             index += 1
-            attempts += 1
+            tried += 1
             selection = self._catalog.selection_for(descriptor, request)
             self._metrics.fallback(fallbacks, descriptor.id)
             assembler = StreamAssembler(
@@ -278,6 +369,8 @@ class AsyncChatService:
                 fallback=tuple(fallbacks),
             )
             ttft_pending = True
+            attempt_started = time.monotonic()
+            attempt_ttft: int | None = None
             try:
                 call = ProviderCall(
                     request=request,
@@ -291,6 +384,7 @@ class AsyncChatService:
                             self._metrics.ttft(started_at)
 
                             ttft_ms = self.elapsed_ms(started_at)
+                            attempt_ttft = self.elapsed_ms(attempt_started)
                             ttft_pending = False
                         yield event
                     if isinstance(delta, ProviderFinished):
@@ -300,6 +394,14 @@ class AsyncChatService:
                                 ttft_ms if ttft_ms is not None else self.elapsed_ms(started_at)
                             ),
                         )
+                        self.record_attempt(
+                            attempts,
+                            descriptor,
+                            attempt_started,
+                            outcome="served",
+                            produced_output=True,
+                            ttft_ms=attempt_ttft,
+                        )
                         await self.settle(
                             claim,
                             request,
@@ -307,12 +409,14 @@ class AsyncChatService:
                             principal,
                             assembler,
                             started_at,
+                            attempts=tuple(attempts),
                         )
                         for event in final_events:
                             if ttft_pending:
                                 self._metrics.ttft(started_at)
 
                                 ttft_ms = self.elapsed_ms(started_at)
+                                attempt_ttft = self.elapsed_ms(attempt_started)
                                 ttft_pending = False
                             yield event
                         self._metrics.success(started_at)
@@ -321,23 +425,57 @@ class AsyncChatService:
                     latency_ms=self.elapsed_ms(started_at),
                     ttft_ms=(ttft_ms if ttft_ms is not None else self.elapsed_ms(started_at)),
                 )
-                await self.settle(claim, request, selection, principal, assembler, started_at)
+                self.record_attempt(
+                    attempts,
+                    descriptor,
+                    attempt_started,
+                    outcome="served",
+                    produced_output=True,
+                    ttft_ms=attempt_ttft,
+                )
+                await self.settle(
+                    claim,
+                    request,
+                    selection,
+                    principal,
+                    assembler,
+                    started_at,
+                    attempts=tuple(attempts),
+                )
                 for event in final_events:
                     if ttft_pending:
                         self._metrics.ttft(started_at)
 
                         ttft_ms = self.elapsed_ms(started_at)
+                        attempt_ttft = self.elapsed_ms(attempt_started)
                         ttft_pending = False
                     yield event
                 self._metrics.success(started_at)
                 return
             except asyncio.CancelledError:
+                self.record_attempt(
+                    attempts,
+                    descriptor,
+                    attempt_started,
+                    outcome="failed",
+                    error_code="cancelled",
+                    produced_output=assembler.has_started,
+                    ttft_ms=attempt_ttft,
+                )
                 self._metrics.error("cancelled", started_at)
                 # The caller went away: settle what was already produced. The
                 # settlement is shielded because this task is being cancelled.
                 try:
                     await asyncio.shield(
-                        self.fail(claim, request, selection, principal, assembler, started_at)
+                        self.fail(
+                            claim,
+                            request,
+                            selection,
+                            principal,
+                            assembler,
+                            started_at,
+                            attempts=tuple(attempts),
+                        )
                     )
                 except asyncio.CancelledError:
                     pass
@@ -348,11 +486,20 @@ class AsyncChatService:
                 raise
             except BaseException as exc:
                 error = FallbackPolicy.normalized(exc, deadline, request)
+                self.record_attempt(
+                    attempts,
+                    descriptor,
+                    attempt_started,
+                    outcome="failed",
+                    error_code=error.code if error is not None else "",
+                    produced_output=assembler.has_started,
+                    ttft_ms=attempt_ttft,
+                )
                 if error is None:
                     await self._accounting.release(claim)
                     raise
                 next_index: int | None = None
-                if not assembler.has_started and attempts < FallbackPolicy.MAX_ATTEMPTS:
+                if not assembler.has_started and tried < FallbackPolicy.MAX_ATTEMPTS:
                     next_index = FallbackPolicy.next_candidate(
                         error,
                         request,
@@ -365,12 +512,28 @@ class AsyncChatService:
                     index = next_index
                     continue
                 if not assembler.has_started:
-                    await self._accounting.release(claim)
+                    await self._accounting.fail_before_output(
+                        claim,
+                        request,
+                        selection,
+                        principal,
+                        error=error,
+                        started_at=started_at,
+                        attempts=tuple(attempts),
+                    )
                     self._metrics.error(error.code, started_at)
                     if error is exc:
                         raise
                     raise error from exc
-                await self.fail(claim, request, selection, principal, assembler, started_at)
+                await self.fail(
+                    claim,
+                    request,
+                    selection,
+                    principal,
+                    assembler,
+                    started_at,
+                    attempts=tuple(attempts),
+                )
                 self._metrics.error(error.code, started_at)
                 yield ErrorEvent(error=ErrorBody.from_error(error))
                 return
@@ -383,6 +546,8 @@ class AsyncChatService:
         principal: PrincipalKey | None,
         assembler: StreamAssembler,
         started_at: float,
+        *,
+        attempts: tuple[RequestAttempt, ...] = (),
     ) -> None:
         """Record a finished stream before its terminal events are yielded."""
         response = assembler.response
@@ -395,6 +560,7 @@ class AsyncChatService:
             principal,
             response,
             started_at=started_at,
+            attempts=attempts,
         )
 
     async def fail(
@@ -405,6 +571,8 @@ class AsyncChatService:
         principal: PrincipalKey | None,
         assembler: StreamAssembler,
         started_at: float,
+        *,
+        attempts: tuple[RequestAttempt, ...] = (),
     ) -> None:
         """Settle the tokens already produced when a stream fails after output."""
         usage = assembler.partial_usage()
@@ -418,4 +586,5 @@ class AsyncChatService:
             cost=cost,
             finish_reason="error",
             started_at=started_at,
+            attempts=attempts,
         )

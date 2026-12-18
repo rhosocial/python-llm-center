@@ -36,6 +36,7 @@ from rhosocial.agentplane.shell.web.base import Page, environment, render_page
 from ..app.actions import ReadContentAction
 from ..app.config import LlmCenterConfig
 from ..contracts.admin import UsageQuery
+from ..contracts.attempts import ProviderHealthQuery
 from ..contracts.content import ContentReadInput
 from ..contracts.errors import InvalidRequest, NotEntitled
 from ..contracts.models import ChatRequest, ChatResponse, Message, TextPart
@@ -691,6 +692,10 @@ class WebRoutes:
         repository = self.require_usage()
         query = UsageBucketQuery.from_protocol_data(self.query_values(request, self.USAGE_FILTERS))
         series = await repository.usage_series(query, now=self._clock.now())
+        health = await repository.provider_health(
+            ProviderHealthQuery(since=query.since, until=query.until),
+            now=self._clock.now(),
+        )
         return self.render(
             request,
             "admin_usage.html",
@@ -698,6 +703,7 @@ class WebRoutes:
             series=series,
             filters=query,
             charts=UsageCharts.of(series),
+            provider_health=health,
         )
 
     async def admin_providers(self, request: Request) -> Response:

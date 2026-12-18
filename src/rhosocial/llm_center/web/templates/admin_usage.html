@@ -184,4 +184,38 @@
 {% else %}
 <p class="muted">{{ _("No usage in this window.") }}</p>
 {% endif %}
+
+<section class="card">
+  <h2>{{ _("Provider health") }}</h2>
+  {% if provider_health %}
+  <table class="data">
+    <thead>
+      <tr>
+        <th>{{ _("Provider") }}</th>
+        <th>{{ _("Protocol") }}</th>
+        <th>{{ _("Attempts") }}</th>
+        <th>{{ _("Failures") }}</th>
+        <th>{{ _("Failure rate") }}</th>
+        <th>{{ _("Average latency") }}</th>
+        <th>{{ _("p95 latency") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for entry in provider_health %}
+      <tr>
+        <td>{{ entry.provider }}</td>
+        <td>{{ entry.protocol }}</td>
+        <td>{{ entry.attempts }}</td>
+        <td>{{ entry.failures }}</td>
+        <td>{{ entry.failure_percent }}%</td>
+        <td>{{ entry.average_latency_ms }} ms</td>
+        <td>{{ entry.p95_latency_ms }} ms</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">{{ _("No attempts in this window.") }}</p>
+  {% endif %}
+</section>
 {% endblock %}

@@ -16,6 +16,9 @@ import time
 from pydantic import BaseModel, ConfigDict
 from rhosocial.agentplane.errors import StateConflict
 
+from ..contracts.attempts import RequestAttempt
+from ..contracts.cost import CostCalculator
+from ..contracts.errors import LlmCenterError
 from ..contracts.models import (
     ChatRequest,
     ChatResponse,
@@ -184,6 +187,7 @@ class AsyncRequestAccounting(RequestAccounting):
         response: ChatResponse,
         *,
         started_at: float,
+        attempts: tuple[RequestAttempt, ...] = (),
     ) -> int | None:
         """Settle usage, retain content, then complete the claim.
 
@@ -191,6 +195,7 @@ class AsyncRequestAccounting(RequestAccounting):
         the caller sees ``service_unavailable`` (fail-closed). Content retention
         is auxiliary and is the one exception -- its failure is logged so a
         served response is not lost, and the key simply stays non-replayable.
+        The attempt facts are written in the same transaction as the request row.
         """
         if claim.reservation.active:
             await self._quota.settle(claim.reservation, response.usage, response.cost)
@@ -207,6 +212,7 @@ class AsyncRequestAccounting(RequestAccounting):
                 cost=response.cost,
                 latency_ms=self.latency_ms(started_at),
                 trace_id=response.trace_id,
+                attempts=attempts,
             )
             await self.retain(request_id, request, principal, response=response)
         if claim.claim_id is not None:
@@ -268,11 +274,13 @@ class AsyncRequestAccounting(RequestAccounting):
         cost: Cost,
         finish_reason: str,
         started_at: float,
+        attempts: tuple[RequestAttempt, ...] = (),
     ) -> None:
         """Settle a partial stream after output began; best effort by design.
 
         The original stream error is the caller's answer, so an accounting
-        failure here is logged rather than replacing it.
+        failure here is logged rather than replacing it. The attempt facts are
+        written with the request row.
         """
         try:
             if claim.reservation.active:
@@ -288,6 +296,7 @@ class AsyncRequestAccounting(RequestAccounting):
                     usage=usage,
                     cost=cost,
                     latency_ms=self.latency_ms(started_at),
+                    attempts=attempts,
                 )
                 await self.retain(request_id, request, principal)
             await self.abandon(claim.claim_id)
@@ -297,6 +306,55 @@ class AsyncRequestAccounting(RequestAccounting):
                 principal.subject if principal is not None else "anonymous",
                 exc_info=True,
             )
+
+    async def fail_before_output(
+        self,
+        claim: RequestClaim,
+        request: ChatRequest,
+        selection: ModelSelection,
+        principal: PrincipalKey | None,
+        *,
+        error: LlmCenterError,
+        started_at: float,
+        attempts: tuple[RequestAttempt, ...] = (),
+    ) -> None:
+        """Persist a terminal pre-output failure as a failed request row.
+
+        Nothing reached the caller, so the usage is the honest zero with
+        ``source="estimated"`` (no provider count exists) and the cost is zero
+        against the price version captured at selection. The row exists so the
+        failure rate and provider health have a denominator; the attempt facts
+        are written with it. The quota reservation is then released (nothing
+        measurable was consumed) and the idempotency claim abandoned so the
+        caller may retry the key. Best effort by design: the provider error is
+        the caller's answer, and a storage failure is logged instead of
+        replacing it.
+        """
+        usage = Usage(input_tokens=0, output_tokens=0, source="estimated")
+        cost = CostCalculator.compute(usage, selection.descriptor.price)
+        try:
+            if principal is not None:
+                request_id = await self._usage.record_request(
+                    request,
+                    selection,
+                    principal,
+                    None,
+                    status="failed",
+                    finish_reason=error.code,
+                    usage=usage,
+                    cost=cost,
+                    latency_ms=self.latency_ms(started_at),
+                    attempts=attempts,
+                )
+                await self.retain(request_id, request, principal)
+        except Exception:  # noqa: BLE001 - never mask the provider error
+            logger.warning(
+                "failed to record a pre-output failure for principal %s",
+                principal.subject if principal is not None else "anonymous",
+                exc_info=True,
+            )
+        finally:
+            await self.release(claim)
 
 
 class EmbeddingsClaim(BaseModel):

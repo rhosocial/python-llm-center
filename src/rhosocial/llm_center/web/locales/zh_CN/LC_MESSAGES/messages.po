@@ -462,3 +462,21 @@ msgstr "此链接无效、已过期、已撤销或已使用。"
 msgid "Ask the person who issued the link for a new one."
 msgstr "请向签发链接的人索取新链接。"
 
+
+msgid "Provider health"
+msgstr "提供商健康度"
+
+msgid "Attempts"
+msgstr "尝试次数"
+
+msgid "Failures"
+msgstr "失败次数"
+
+msgid "Failure rate"
+msgstr "失败率"
+
+msgid "p95 latency"
+msgstr "p95 延迟"
+
+msgid "No attempts in this window."
+msgstr "此时间窗口内没有尝试记录。"
