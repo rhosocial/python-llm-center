@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from .errors import InvalidRequest
 from .models import (
     ChatRequest,
+    JsonSchemaFormat,
     ModelBinding,
     ModelCatalogResponse,
     ModelDescriptor,
@@ -92,15 +93,67 @@ class ModelCatalog:
                 f"model {descriptor.id} does not accept text input",
                 details={"field": "messages", "model": descriptor.id},
             )
+        for parameter in self.requested_sampling(request):
+            if parameter not in descriptor.capabilities.sampling:
+                raise InvalidRequest(
+                    f"model {descriptor.id} does not support {parameter}",
+                    details={
+                        "field": parameter,
+                        "model": descriptor.id,
+                        "capability": "sampling",
+                    },
+                )
+        structured = self.requested_structured_output(request)
+        if structured is not None and structured not in descriptor.capabilities.structured_output:
+            raise InvalidRequest(
+                f"model {descriptor.id} does not support {structured} output",
+                details={
+                    "field": "response_format",
+                    "model": descriptor.id,
+                    "capability": "structured_output",
+                },
+            )
+
+    @staticmethod
+    def requested_sampling(request: ChatRequest) -> tuple[str, ...]:
+        """Sampling parameters the request actually asks for."""
+        names: list[str] = []
+        if request.temperature is not None:
+            names.append("temperature")
+        if request.top_p is not None:
+            names.append("top_p")
+        if request.seed is not None:
+            names.append("seed")
+        if request.stop:
+            names.append("stop")
+        return tuple(names)
+
+    @staticmethod
+    def requested_structured_output(request: ChatRequest) -> str | None:
+        """The structured-output shape requested, if any."""
+        if isinstance(request.response_format, JsonSchemaFormat):
+            return "json_schema"
+        if request.response_format == "json_object":
+            return "json_object"
+        return None
 
     def choose_candidate(self, request: ChatRequest, needs_tool: bool) -> ModelDescriptor:
         """Pick the first catalog entry whose declared capabilities suffice."""
+        sampling = self.requested_sampling(request)
+        structured = self.requested_structured_output(request)
         for descriptor in self.models:
             if needs_tool and not descriptor.capabilities.tool_calling:
                 continue
             if request.max_output_tokens > descriptor.capabilities.max_output_tokens:
                 continue
             if "text" not in descriptor.capabilities.modalities:
+                continue
+            if any(name not in descriptor.capabilities.sampling for name in sampling):
+                continue
+            if (
+                structured is not None
+                and structured not in descriptor.capabilities.structured_output
+            ):
                 continue
             return descriptor
         raise InvalidRequest(
@@ -109,5 +162,7 @@ class ModelCatalog:
                 "needs": list(request.needs),
                 "tool_calling": needs_tool,
                 "max_output_tokens": request.max_output_tokens,
+                "sampling": list(sampling),
+                "structured_output": structured,
             },
         )

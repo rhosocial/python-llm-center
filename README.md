@@ -127,6 +127,9 @@ App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.models:read`,
   (`auto | none | required | {name}`), `max_output_tokens`, `stream`, `deadline_ms`
   (end-to-end budget), optional `model` pin, `needs` (`tool_calling`), and
   `idempotency_key`.
+- Capability-gated P1 parameters: `temperature`, `top_p`, `seed`, `stop` and
+  `response_format` (`text | json_object | json_schema`). A model descriptor declares what it
+  accepts; anything it does not accept is refused with `invalid_request`, never dropped.
 - Unknown fields are rejected. Non-empty `extensions` are explicitly rejected in this
   slice instead of being ignored. Non-text content parts are rejected.
 - Responses include the normalized assistant message, `finish_reason`, `usage`
@@ -235,8 +238,9 @@ Semantics:
 `LLM_CENTER_KEYCLOAK_ISSUER`, `LLM_CENTER_KEYCLOAK_AUDIENCE`,
 `LLM_CENTER_KEYCLOAK_JWKS_URI`, `LLM_CENTER_PUBLIC_BASE_URL`,
 `LLM_CENTER_QUOTA_WINDOW_KIND` (`minute` | `hour` | `day`),
-`LLM_CENTER_QUOTA_WINDOW_TOKENS` (0 disables quota enforcement), and the
-`LLM_CENTER_CONTENT_*` variables above.
+`LLM_CENTER_QUOTA_WINDOW_TOKENS` (0 disables quota enforcement),
+`LLM_CENTER_SAMPLING` and `LLM_CENTER_STRUCTURED_OUTPUT` (comma-separated capability
+declarations for the configured model), and the `LLM_CENTER_CONTENT_*` variables above.
 
 The database CLI reads `LLM_CENTER_DB_HOST`, `LLM_CENTER_DB_PORT`,
 `LLM_CENTER_DB_USERNAME`, `LLM_CENTER_DB_PASSWORD`, `LLM_CENTER_DB_NAME`,

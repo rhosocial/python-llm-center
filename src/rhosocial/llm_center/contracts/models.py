@@ -114,6 +114,26 @@ class NamedToolChoice(BaseModel):
 
 ToolChoice: TypeAlias = Literal["auto", "none", "required"] | NamedToolChoice
 
+#: Sampling parameters a model may declare support for (P1).
+SamplingParameter: TypeAlias = Literal["temperature", "top_p", "seed", "stop"]
+#: Structured-output shapes a model may declare support for (P1).
+StructuredOutputKind: TypeAlias = Literal["json_object", "json_schema"]
+
+
+class JsonSchemaFormat(BaseModel):
+    """A named JSON Schema the model output must follow."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    type: Literal["json_schema"] = "json_schema"
+    name: str = Field(pattern=TOOL_NAME_PATTERN)
+    json_schema: dict[str, Any]
+    description: str = Field(default="", max_length=1000)
+    strict: bool = True
+
+
+ResponseFormat: TypeAlias = Literal["text", "json_object"] | JsonSchemaFormat
+
 
 class ChatRequest(ContractInput):
     """The provider-neutral P0 chat request."""
@@ -126,6 +146,11 @@ class ChatRequest(ContractInput):
     tools: tuple[ToolDefinition, ...] = ()
     tool_choice: ToolChoice = "auto"
     max_output_tokens: int = Field(default=1024, ge=1, le=1_000_000)
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    top_p: float | None = Field(default=None, gt=0.0, le=1.0)
+    seed: int | None = Field(default=None, ge=0)
+    stop: tuple[str, ...] = ()
+    response_format: ResponseFormat = "text"
     stream: bool = False
     deadline_ms: int = Field(default=30_000, ge=1, le=3_600_000)
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
@@ -143,6 +168,12 @@ class ChatRequest(ContractInput):
                 raise ValueError("named tool_choice must refer to a declared tool")
         elif self.tool_choice == "required" and not self.tools:
             raise ValueError("tool_choice='required' requires tools")
+        if len(self.stop) > 4:
+            raise ValueError("at most 4 stop sequences are accepted")
+        if any(not item or len(item) > 256 for item in self.stop):
+            raise ValueError("stop sequences must be 1..256 characters")
+        if len(set(self.stop)) != len(self.stop):
+            raise ValueError("stop sequences must be unique")
         if self.extensions:
             keys = ", ".join(sorted(self.extensions))
             raise ValueError(f"extensions are not supported in this build: {keys}")
@@ -165,11 +196,19 @@ class ModelCapabilities(BaseModel):
     context_window: int = Field(default=8192, ge=1)
     max_output_tokens: int = Field(default=4096, ge=1)
     modalities: tuple[Literal["text"], ...] = ("text",)
+    #: Sampling parameters this model accepts; anything else is refused.
+    sampling: tuple[SamplingParameter, ...] = ()
+    #: Structured-output shapes this model accepts.
+    structured_output: tuple[StructuredOutputKind, ...] = ()
 
     @model_validator(mode="after")
     def validate_modalities(self) -> ModelCapabilities:
         if not self.modalities:
             raise ValueError("modalities must include at least text")
+        if len(set(self.sampling)) != len(self.sampling):
+            raise ValueError("sampling must not contain duplicates")
+        if len(set(self.structured_output)) != len(self.structured_output):
+            raise ValueError("structured_output must not contain duplicates")
         return self
 
 

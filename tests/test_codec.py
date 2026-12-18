@@ -325,3 +325,45 @@ def test_upstream_http_error_mapping() -> None:
         OpenAICodec.raise_for_upstream(504, {}, "")
     with pytest.raises(UpstreamUnavailable):
         OpenAICodec.raise_for_upstream(503, {}, "")
+
+
+def test_build_payload_sampling_and_json_object() -> None:
+    call = make_call(
+        temperature=0.3,
+        top_p=0.8,
+        seed=11,
+        stop=["END", "STOP"],
+        response_format="json_object",
+    )
+    payload = OpenAICodec.build_payload(call, stream=False, stream_usage=False)
+    assert payload["temperature"] == 0.3
+    assert payload["top_p"] == 0.8
+    assert payload["seed"] == 11
+    assert payload["stop"] == ["END", "STOP"]
+    assert payload["response_format"] == {"type": "json_object"}
+
+    plain = OpenAICodec.build_payload(make_call(), stream=False, stream_usage=False)
+    for key in ("temperature", "top_p", "seed", "stop", "response_format"):
+        assert key not in plain
+
+
+def test_build_payload_json_schema() -> None:
+    call = make_call(
+        response_format={
+            "type": "json_schema",
+            "name": "answer",
+            "json_schema": {"type": "object", "properties": {"a": {"type": "string"}}},
+            "description": "the answer",
+            "strict": True,
+        }
+    )
+    payload = OpenAICodec.build_payload(call, stream=False, stream_usage=False)
+    assert payload["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "answer",
+            "schema": {"type": "object", "properties": {"a": {"type": "string"}}},
+            "strict": True,
+            "description": "the answer",
+        },
+    }

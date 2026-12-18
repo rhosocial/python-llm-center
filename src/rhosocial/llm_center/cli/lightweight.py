@@ -115,6 +115,14 @@ class LightweightCli:
             default=1024,
             help="maximum output tokens",
         )
+        parser.add_argument("--temperature", type=float, default=None)
+        parser.add_argument("--top-p", type=float, default=None)
+        parser.add_argument("--seed", type=int, default=None)
+        parser.add_argument(
+            "--response-format",
+            choices=("text", "json_object"),
+            default="text",
+        )
         parser.add_argument(
             "prompt",
             nargs="*",
@@ -167,15 +175,22 @@ class LightweightCli:
         args: argparse.Namespace,
         history: list[dict[str, object]],
     ) -> ChatRequest:
-        return ChatRequest.from_protocol_data(
-            {
-                "model": config.model_id,
-                "messages": list(history),
-                "stream": bool(args.stream),
-                "deadline_ms": args.deadline_ms,
-                "max_output_tokens": args.max_output_tokens,
-            }
-        )
+        data: dict[str, object] = {
+            "model": config.model_id,
+            "messages": list(history),
+            "stream": bool(args.stream),
+            "deadline_ms": args.deadline_ms,
+            "max_output_tokens": args.max_output_tokens,
+        }
+        if args.temperature is not None:
+            data["temperature"] = args.temperature
+        if args.top_p is not None:
+            data["top_p"] = args.top_p
+        if args.seed is not None:
+            data["seed"] = args.seed
+        if args.response_format != "text":
+            data["response_format"] = args.response_format
+        return ChatRequest.from_protocol_data(data)
 
     def user_message(self, text: str) -> dict[str, object]:
         return {"role": "user", "content": [{"type": "text", "text": text}]}
