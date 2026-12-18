@@ -370,7 +370,8 @@ never prompts, responses or credentials.
 
 ### Configuration variables
 
-`LLM_CENTER_NAME`, `LLM_CENTER_PROVIDER_NAME`, `LLM_CENTER_PROVIDER_PROTOCOL`
+`LLM_CENTER_NAME`, `LLM_CENTER_APP_NAME`, `LLM_CENTER_APP_URL`,
+`LLM_CENTER_PROVIDER_NAME`, `LLM_CENTER_PROVIDER_PROTOCOL`
 (`openai_chat` | `openai_responses` | `anthropic_messages`), `LLM_CENTER_PROVIDER_BASE_URL`,
 `LLM_CENTER_PROVIDER_API_KEY` (kept as `SecretStr`), `LLM_CENTER_ANTHROPIC_VERSION`,
 `LLM_CENTER_MODEL_ID`,

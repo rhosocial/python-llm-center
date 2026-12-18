@@ -42,6 +42,9 @@ class ProviderConnection(BaseModel):
     timeout_seconds: float = Field(default=60.0, gt=0)
     stream_usage: bool = True
     anthropic_version: str = Field(default="2023-06-01", min_length=1, max_length=32)
+    #: Optional app attribution, forwarded by OpenAI-compatible protocols.
+    app_name: str = Field(default="", max_length=200)
+    app_url: str = Field(default="", max_length=500)
 
     @field_validator("base_url")
     @classmethod
@@ -94,6 +97,8 @@ class ProviderRegistry:
             provider_name=connection.provider_name,
             timeout_seconds=connection.timeout_seconds,
             stream_usage=connection.stream_usage,
+            app_name=connection.app_name,
+            app_url=connection.app_url,
         )
 
     @classmethod

@@ -42,10 +42,7 @@ class AsyncOpenAIResponsesProvider:
         return f"{self._settings.base_url}/responses"
 
     def request_headers(self) -> dict[str, str]:
-        secret = self._settings.api_key.get_secret_value()
-        if not secret:
-            return {}
-        return {"Authorization": f"Bearer {secret}"}
+        return self._settings.request_headers()
 
     async def ensure_success(
         self,

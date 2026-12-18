@@ -40,10 +40,7 @@ class OpenAIResponsesProvider:
         return f"{self._settings.base_url}/responses"
 
     def request_headers(self) -> dict[str, str]:
-        secret = self._settings.api_key.get_secret_value()
-        if not secret:
-            return {}
-        return {"Authorization": f"Bearer {secret}"}
+        return self._settings.request_headers()
 
     def ensure_success(self, response: httpx.Response, *, read_body: bool = False) -> None:
         if 200 <= response.status_code < 300:

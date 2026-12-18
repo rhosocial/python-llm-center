@@ -40,6 +40,9 @@ class LlmCenterConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str = Field(default="LLM Center", min_length=1, max_length=200)
+    #: App attribution sent to OpenAI-compatible providers (OpenRouter shows it).
+    app_name: str = Field(default="", max_length=200)
+    app_url: str = Field(default="", max_length=500)
     provider_name: str = Field(default="openai-compatible", min_length=1, max_length=64)
     provider_protocol: ProviderProtocolName = "openai_chat"
     base_url: str = Field(default="https://api.openai.com/v1", min_length=8)
@@ -105,6 +108,19 @@ class LlmCenterConfig(BaseModel):
             raise ValueError("public_base_url must start with http:// or https://")
         return normalized
 
+    @field_validator("app_name")
+    @classmethod
+    def normalize_app_name(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("app_url")
+    @classmethod
+    def validate_app_url(cls, value: str) -> str:
+        normalized = value.strip().rstrip("/")
+        if normalized and not normalized.startswith(("http://", "https://")):
+            raise ValueError("app_url must start with http:// or https://")
+        return normalized
+
     @staticmethod
     def csv(value: str) -> tuple[str, ...]:
         """Split a comma-separated declaration, dropping blanks."""
@@ -116,6 +132,8 @@ class LlmCenterConfig(BaseModel):
         source = os.environ if env is None else env
         raw: dict[str, object] = {
             "name": source.get("LLM_CENTER_NAME", "LLM Center"),
+            "app_name": source.get("LLM_CENTER_APP_NAME", ""),
+            "app_url": source.get("LLM_CENTER_APP_URL", ""),
             "provider_name": source.get("LLM_CENTER_PROVIDER_NAME", "openai-compatible"),
             "provider_protocol": source.get("LLM_CENTER_PROVIDER_PROTOCOL", "openai_chat"),
             "base_url": source.get("LLM_CENTER_PROVIDER_BASE_URL", "https://api.openai.com/v1"),
@@ -165,6 +183,8 @@ class LlmCenterConfig(BaseModel):
             base_url=self.base_url,
             api_key=self.api_key,
             provider_name=self.provider_name,
+            app_name=self.app_name or self.name,
+            app_url=self.app_url or self.public_base_url or "",
         )
 
     def provider_connection(self) -> ProviderConnection:
@@ -174,6 +194,8 @@ class LlmCenterConfig(BaseModel):
             api_key=self.api_key,
             provider_name=self.provider_name,
             anthropic_version=self.anthropic_version,
+            app_name=self.app_name or self.name,
+            app_url=self.app_url or self.public_base_url or "",
         )
 
     def provider_settings(self) -> ProviderSettings:

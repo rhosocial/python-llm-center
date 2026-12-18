@@ -35,7 +35,7 @@ class OpenAICompatibleEmbeddingsProvider:
         return f"{self._settings.base_url}/embeddings"
 
     def request_headers(self) -> dict[str, str]:
-        return self._settings.authorization_headers()
+        return self._settings.request_headers()
 
     def ensure_success(self, response: httpx.Response) -> None:
         if 200 <= response.status_code < 300:
