@@ -11,6 +11,7 @@ class Scopes:
     APP_ID = "llm"
     CHAT_INVOKE = "llm.chat:invoke"
     MODELS_READ = "llm.models:read"
+    PROVIDERS_READ = "llm.providers:read"
     PROVIDERS_ADMIN = "llm.providers:admin"
     MODELS_ADMIN = "llm.models:admin"
     USAGE_READ = "llm.usage:read"
@@ -20,6 +21,7 @@ class Scopes:
     ALL = (
         CHAT_INVOKE,
         MODELS_READ,
+        PROVIDERS_READ,
         PROVIDERS_ADMIN,
         MODELS_ADMIN,
         USAGE_READ,

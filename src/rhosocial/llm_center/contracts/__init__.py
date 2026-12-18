@@ -55,6 +55,14 @@ from .models import (
     UsageSource,
 )
 from .principal import PrincipalKey, PrincipalType
+from .providers import (
+    KnownProvider,
+    KnownProviderCatalog,
+    KnownProviderCatalogResponse,
+    KnownProviderListInput,
+    ProviderProtocol,
+    ProviderProtocols,
+)
 from .scopes import Scopes
 from .tokens import TokenEstimator
 
@@ -74,6 +82,10 @@ __all__ = [
     "ErrorEvent",
     "FinishReason",
     "InvalidRequest",
+    "KnownProvider",
+    "KnownProviderCatalog",
+    "KnownProviderCatalogResponse",
+    "KnownProviderListInput",
     "LlmCenterError",
     "Message",
     "ModelBinding",
@@ -88,6 +100,8 @@ __all__ = [
     "NotEntitled",
     "PrincipalKey",
     "PrincipalType",
+    "ProviderProtocol",
+    "ProviderProtocols",
     "QuotaExceeded",
     "ResponseCompletedEvent",
     "ResponseStartedEvent",

@@ -2,16 +2,23 @@
 
 """Versioned schema migrations for the ``llm`` operational state.
 
-Each migration is one immutable step: the tables it declares, the indexes that
-belong to them and the raw SQL it adds afterwards. The history table is the
-only source of truth about what has been applied, so a migration must stay
-append-only once deployed -- edit a new migration, never an applied one. (The
-current v1 predates its first deployment, so it may still be amended.)
+Each migration is one immutable step: the tables it declares, the columns it
+adds to already-created tables, the indexes that belong to them and the raw SQL
+it adds afterwards. The history table is the only source of truth about what
+has been applied, so a migration must stay append-only once deployed -- edit a
+new migration, never an applied one. (The current v1 predates its first
+deployment, so it may still be amended.)
+
+Column additions are guarded by the backend introspector: a fresh database
+creates its tables from the *current* model (which already declares the new
+columns) and then runs every migration, so the same ``ALTER TABLE`` would fail
+as a duplicate. The existence check makes the step a no-op on the fresh path
+and a plain ``ALTER TABLE ... ADD COLUMN`` on an upgraded one.
 
 DDL in PostgreSQL is transactional; SQLite commits DDL eagerly, so a failed
 migration there can leave a partially created step. Re-running is safe because
-table creation is guarded by an existence check and index creation uses
-``IF NOT EXISTS``.
+table creation is guarded by an existence check, column addition by the
+introspection check and index creation uses ``IF NOT EXISTS``.
 """
 
 from __future__ import annotations
@@ -20,18 +27,25 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from .records import AsyncSchemaMigrationRecord
+from .records import AsyncProviderAccountRecord, AsyncSchemaMigrationRecord
 from .schema import Index, LlmSchema
 
 
 @dataclass(frozen=True)
 class Migration:
-    """One append-only schema step."""
+    """One append-only schema step.
+
+    ``columns`` entries are ``(table, column, SQL definition)`` triples: the
+    definition is the exact DDL fragment after ``ADD COLUMN`` and must be
+    portable across SQLite and PostgreSQL (for example
+    ``VARCHAR(64) NOT NULL DEFAULT ''``).
+    """
 
     version: int
     name: str
     tables: tuple[Any, ...] = ()
     indexes: tuple[Index, ...] = field(default_factory=tuple)
+    columns: tuple[tuple[str, str, str], ...] = field(default_factory=tuple)
     statements: tuple[str, ...] = field(default_factory=tuple)
 
 
@@ -50,6 +64,22 @@ class LlmMigrator:
             name="governed content retention",
             tables=LlmSchema.CONTENT_MODELS,
             indexes=LlmSchema.CONTENT_INDEXES,
+        ),
+        Migration(
+            version=3,
+            name="provider protocol and display name",
+            columns=(
+                (
+                    AsyncProviderAccountRecord.table_name(),
+                    "protocol",
+                    "VARCHAR(64) NOT NULL DEFAULT 'openai_chat'",
+                ),
+                (
+                    AsyncProviderAccountRecord.table_name(),
+                    "display_name",
+                    "VARCHAR(200) NOT NULL DEFAULT ''",
+                ),
+            ),
         ),
     )
 
@@ -102,7 +132,7 @@ class LlmMigrator:
         return tuple(applied_now)
 
     async def apply(self, migration: Migration) -> None:
-        """Create the step's tables (if absent), then its indexes and statements."""
+        """Create the step's tables (if absent), then its columns, indexes and statements."""
         for model in migration.tables:
             exists = await self._backend.introspector.table_exists(
                 model.table_name(), schema=self._schema
@@ -110,7 +140,31 @@ class LlmMigrator:
             if not exists:
                 await model.create_table(backend=self._backend)
         self._backend.introspector.clear_cache()
+        if await self.add_columns(migration.columns):
+            # New columns may be indexed below; refresh the cached snapshot.
+            self._backend.introspector.clear_cache()
         if migration.indexes:
             await LlmSchema.create_indexes(self._backend, migration.indexes)
         for statement in migration.statements:
             await self._backend.execute(statement)
+
+    async def add_columns(self, columns: tuple[tuple[str, str, str], ...]) -> bool:
+        """Add each column the table does not already have; return whether any DDL ran.
+
+        A fresh database already has the columns because its tables were created
+        from the current model, so every entry is skipped there. An existing
+        database from an earlier version gets one ``ALTER TABLE`` per missing
+        column.
+        """
+        known: dict[str, set[str]] = {}
+        added = False
+        for table, column, definition in columns:
+            if table not in known:
+                infos = await self._backend.introspector.list_columns(table, schema=self._schema)
+                known[table] = {info.name for info in infos}
+            if column in known[table]:
+                continue
+            await self._backend.execute(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {definition}')
+            known[table].add(column)
+            added = True
+        return added
