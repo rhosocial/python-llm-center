@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import base64
 import time
 from decimal import Decimal
 
@@ -25,8 +26,11 @@ from rhosocial.llm_center.contracts import (
     CostCalculator,
     DeadlineExceeded,
     ErrorBody,
+    FileSource,
+    ImagePart,
     InvalidRequest,
     JsonSchemaFormat,
+    MediaLimits,
     ModelCapabilities,
     ModelCatalog,
     ModelDescriptor,
@@ -54,6 +58,9 @@ def make_descriptor(
     output_price: str = "2",
     sampling: tuple[str, ...] = (),
     structured_output: tuple[str, ...] = (),
+    modalities: tuple[str, ...] = ("text",),
+    image_sources: tuple[str, ...] = (),
+    image_detail: bool = False,
 ) -> ModelDescriptor:
     return ModelDescriptor(
         id=model_id,
@@ -66,6 +73,9 @@ def make_descriptor(
             max_output_tokens=max_output_tokens,
             sampling=sampling,  # type: ignore[arg-type]
             structured_output=structured_output,  # type: ignore[arg-type]
+            modalities=modalities,  # type: ignore[arg-type]
+            image_sources=image_sources,  # type: ignore[arg-type]
+            image_detail=image_detail,
         ),
         price=ModelPrice(
             version="v1",
@@ -496,3 +506,307 @@ def test_catalog_gates_sampling_and_structured_output() -> None:
         catalog.select(
             ChatRequest.from_protocol_data(user_request(model="rich", temperature=0.1, top_p=0.5))
         )
+
+
+TINY_PNG_BASE64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhf"
+    "DwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
+
+
+def image_part(
+    source: dict[str, object] | None = None,
+    detail: str = "auto",
+    **extra: object,
+) -> dict[str, object]:
+    part: dict[str, object] = {
+        "type": "image",
+        "source": source or {"type": "url", "url": "https://example.com/cat.png"},
+        "detail": detail,
+    }
+    part.update(extra)
+    return part
+
+
+def image_request(
+    source: dict[str, object] | None = None,
+    detail: str = "auto",
+    **overrides: object,
+) -> dict[str, object]:
+    data: dict[str, object] = {
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "what is this?"},
+                    image_part(source, detail),
+                ],
+            }
+        ]
+    }
+    data.update(overrides)
+    return data
+
+
+def test_image_parts_parse_url_and_base64() -> None:
+    request = ChatRequest.from_protocol_data(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "look"},
+                        {
+                            "type": "image",
+                            "source": {"type": "url", "url": "https://example.com/cat.png"},
+                        },
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": "image/png",
+                                "data": TINY_PNG_BASE64,
+                            },
+                            "detail": "high",
+                        },
+                    ],
+                }
+            ]
+        }
+    )
+    parts = request.messages[0].content
+    assert [part.type for part in parts] == ["text", "image", "image"]
+    assert isinstance(parts[1], ImagePart)
+    assert parts[1].source.type == "url"
+    assert isinstance(parts[2], ImagePart)
+    assert parts[2].detail == "high"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.com/cat.png",
+        "data:image/png;base64,AAAA",
+        "ftp://example.com/cat.png",
+        "file:///tmp/cat.png",
+        "https://user:secret@example.com/cat.png",
+        "https://",
+        "https://example.com/white space.png",
+    ],
+)
+def test_image_url_source_requires_clean_https(url: str) -> None:
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(image_request(source={"type": "url", "url": url}))
+
+
+@pytest.mark.parametrize("data", ["not base64!", "aGVsbG8", "====", ""])
+def test_image_base64_source_is_strict(data: str) -> None:
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(
+            image_request(source={"type": "base64", "media_type": "image/png", "data": data})
+        )
+
+
+def test_image_mime_allowlist_and_signature() -> None:
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(
+            image_request(
+                source={"type": "base64", "media_type": "image/bmp", "data": TINY_PNG_BASE64}
+            )
+        )
+    jpeg_header = base64.b64encode(b"\xff\xd8\xff\xe0" + b"\x00" * 16).decode()
+    with pytest.raises(InvalidRequest) as caught:
+        ChatRequest.from_protocol_data(
+            image_request(source={"type": "base64", "media_type": "image/png", "data": jpeg_header})
+        )
+    assert "signature" in caught.value.details["errors"][0]["msg"]
+
+
+def test_image_size_ceiling(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ImagePart, "MAX_BYTES", 8)
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(
+            image_request(
+                source={"type": "base64", "media_type": "image/png", "data": TINY_PNG_BASE64}
+            )
+        )
+
+
+def test_request_media_byte_ceiling(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(MediaLimits, "REQUEST_MEDIA_MAX_BYTES", 8)
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(
+            image_request(
+                source={"type": "base64", "media_type": "image/png", "data": TINY_PNG_BASE64}
+            )
+        )
+
+
+def test_media_part_counts() -> None:
+    image = image_part()
+    too_many_in_message = {
+        "messages": [
+            {
+                "role": "user",
+                "content": [image] * (MediaLimits.MESSAGE_MEDIA_MAX_PARTS + 1),
+            }
+        ]
+    }
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(too_many_in_message)
+    per_message = MediaLimits.REQUEST_MEDIA_MAX_PARTS // MediaLimits.MESSAGE_MEDIA_MAX_PARTS + 1
+    too_many_in_request = {
+        "messages": [
+            {"role": "user", "content": [image] * MediaLimits.MESSAGE_MEDIA_MAX_PARTS}
+            for _ in range(per_message)
+        ]
+    }
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(too_many_in_request)
+
+
+def test_media_parts_only_in_user_messages() -> None:
+    image = image_part()
+    for message in (
+        {"role": "system", "content": [image]},
+        {"role": "assistant", "content": [image]},
+        {"role": "tool", "tool_call_id": "c1", "content": [image]},
+    ):
+        with pytest.raises(InvalidRequest):
+            ChatRequest.from_protocol_data({"messages": [message]})
+
+
+@pytest.mark.parametrize("part_type", ["audio", "video", "document"])
+def test_audio_video_document_parts_are_rejected(part_type: str) -> None:
+    with pytest.raises(InvalidRequest) as caught:
+        ChatRequest.from_protocol_data(
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": part_type,
+                                "source": {"type": "url", "url": "https://example.com/media"},
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
+    assert "not supported in this slice" in str(caught.value.details)
+
+
+def test_file_source_is_modeled_but_rejected() -> None:
+    assert FileSource(file_id="file-123").file_id == "file-123"
+    with pytest.raises(InvalidRequest) as caught:
+        ChatRequest.from_protocol_data(
+            image_request(source={"type": "file", "file_id": "file-123"})
+        )
+    assert "file sources" in str(caught.value.details)
+
+
+def test_image_part_unknown_fields_are_rejected() -> None:
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(image_request(extra_field="x"))
+    with pytest.raises(InvalidRequest):
+        ChatRequest.from_protocol_data(
+            image_request(
+                source={
+                    "type": "url",
+                    "url": "https://example.com/cat.png",
+                    "media_type": "image/png",
+                }
+            )
+        )
+
+
+def test_catalog_gates_image_input_and_sources() -> None:
+    text_only = ModelCatalog((make_descriptor("plain"),))
+    request = ChatRequest.from_protocol_data(image_request())
+    with pytest.raises(InvalidRequest) as caught:
+        text_only.select(request)
+    assert caught.value.details["capability"] == "input.image"
+    assert caught.value.details["field"] == "messages[0].content[1]"
+    assert caught.value.details["model"] == "plain"
+
+    with pytest.raises(InvalidRequest) as pinned:
+        text_only.select(ChatRequest.from_protocol_data(image_request(model="plain")))
+    assert pinned.value.details["capability"] == "input.image"
+
+    vision = ModelCatalog(
+        (make_descriptor("vision", modalities=("text", "image"), image_sources=("url",)),)
+    )
+    assert vision.select(request).descriptor.id == "vision"
+
+    base64_request = ChatRequest.from_protocol_data(
+        image_request(source={"type": "base64", "media_type": "image/png", "data": TINY_PNG_BASE64})
+    )
+    with pytest.raises(InvalidRequest) as source_error:
+        vision.select(base64_request)
+    assert source_error.value.details["capability"] == "input.image"
+    assert source_error.value.details["source"] == "base64"
+
+    detail_request = ChatRequest.from_protocol_data(image_request(detail="high"))
+    with pytest.raises(InvalidRequest) as detail_error:
+        vision.select(detail_request)
+    assert detail_error.value.details["capability"] == "image_detail"
+
+
+def test_model_capabilities_image_rules() -> None:
+    with pytest.raises(ValueError):
+        ModelCapabilities(modalities=("text", "image"))
+    with pytest.raises(ValueError):
+        ModelCapabilities(modalities=("text",), image_sources=("url",))
+    with pytest.raises(ValueError):
+        ModelCapabilities(modalities=("text",), image_detail=True)
+    with pytest.raises(ValueError):
+        ModelCapabilities(modalities=("text", "text"))
+    valid = ModelCapabilities(
+        modalities=("text", "image"),
+        image_sources=("url", "base64"),
+        image_detail=True,
+    )
+    assert valid.modalities == ("text", "image")
+
+
+def test_config_declares_image_capabilities() -> None:
+    from rhosocial.llm_center.app.config import LlmCenterConfig
+
+    config = LlmCenterConfig.from_env(
+        {
+            "LLM_CENTER_MODALITIES": "text,image",
+            "LLM_CENTER_IMAGE_SOURCES": "url,base64",
+            "LLM_CENTER_IMAGE_DETAIL": "true",
+        }
+    )
+    capabilities = config.model_descriptor().capabilities
+    assert capabilities.modalities == ("text", "image")
+    assert capabilities.image_sources == ("url", "base64")
+    assert capabilities.image_detail is True
+    assert LlmCenterConfig.from_env({}).model_descriptor().capabilities.modalities == ("text",)
+
+
+def test_token_estimator_counts_image_parts() -> None:
+    text = {"type": "text", "text": "same words here"}
+    plain = ChatRequest.from_protocol_data({"messages": [{"role": "user", "content": [text]}]})
+    with_image = ChatRequest.from_protocol_data(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        text,
+                        {
+                            "type": "image",
+                            "source": {"type": "url", "url": "https://example.com/cat.png"},
+                        },
+                    ],
+                }
+            ]
+        }
+    )
+    assert (
+        TokenEstimator.estimate_input(with_image)
+        == TokenEstimator.estimate_input(plain) + TokenEstimator.IMAGE_INPUT_TOKENS
+    )

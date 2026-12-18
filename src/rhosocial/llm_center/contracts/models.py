@@ -2,22 +2,26 @@
 
 """Provider-neutral chat contract, catalog descriptors and stream events.
 
-Only P0 capabilities are represented: text content parts, tool definitions and
-tool calls, explicit needs, and an explicit extensions escape hatch. Unknown
-fields are rejected; unsupported extensions and non-text content parts fail
-validation instead of being ignored.
+Only P0 capabilities are represented: text and image input content parts, tool
+definitions and tool calls, explicit needs, and an explicit extensions escape
+hatch. Unknown fields are rejected; unsupported extensions, file sources and
+audio/video/document parts fail validation instead of being ignored.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import math
 from decimal import Decimal
-from typing import Annotated, Any, Literal, TypeAlias
+from typing import Annotated, Any, ClassVar, Literal, TypeAlias
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .errors import ErrorBody
 from .inputs import ContractInput
+from .media import MediaLimits, MediaSniffer
 
 TOOL_NAME_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 
@@ -35,12 +39,169 @@ Need: TypeAlias = Literal["tool_calling"]
 
 
 class TextPart(BaseModel):
-    """One text content part. P0 content is text only."""
+    """One text content part."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     type: Literal["text"] = "text"
     text: str
+
+
+#: Input modalities a descriptor may declare. Later slices extend this literal.
+InputModality: TypeAlias = Literal["text", "image"]
+#: How a media payload reaches the provider.
+SourceKind: TypeAlias = Literal["url", "base64", "file"]
+
+#: MIME types accepted per media modality (the source carries the declaration).
+IMAGE_MEDIA_TYPES = frozenset({"image/jpeg", "image/png", "image/gif", "image/webp"})
+AUDIO_MEDIA_TYPES = frozenset({"audio/wav", "audio/mpeg", "audio/ogg", "audio/flac", "audio/mp4"})
+VIDEO_MEDIA_TYPES = frozenset({"video/mp4", "video/webm", "video/quicktime"})
+DOCUMENT_MEDIA_TYPES = frozenset({"application/pdf", "text/plain", "text/markdown"})
+
+
+class UrlSource(BaseModel):
+    """A remote media URL: absolute https, host required, no userinfo.
+
+    ``data:`` URIs are not URLs here: inline bytes are always expressed as a
+    :class:`Base64Source`, so one concept has exactly one representation.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    type: Literal["url"] = "url"
+    url: str = Field(min_length=8, max_length=2048)
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value: str) -> str:
+        if any(character.isspace() for character in value):
+            raise ValueError("url must not contain whitespace")
+        try:
+            parts = urlsplit(value)
+        except ValueError as exc:
+            raise ValueError("url is not a valid absolute URL") from exc
+        if parts.scheme != "https":
+            raise ValueError("url sources support only https URLs")
+        if not parts.hostname:
+            raise ValueError("url must name a host")
+        if parts.username is not None or parts.password is not None:
+            raise ValueError("url must not carry userinfo")
+        return value
+
+
+class Base64Source(BaseModel):
+    """Inline bytes plus their declared MIME type, in strict standard base64."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    type: Literal["base64"] = "base64"
+    media_type: str = Field(min_length=1, max_length=100)
+    data: str = Field(min_length=1)
+
+    @field_validator("data")
+    @classmethod
+    def validate_data(cls, value: str) -> str:
+        try:
+            base64.b64decode(value, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("data must be strict base64") from exc
+        return value
+
+    def decoded(self) -> bytes:
+        """The payload bytes (already validated as strict base64)."""
+        return base64.b64decode(self.data, validate=True)
+
+
+class FileSource(BaseModel):
+    """A provider file reference. Modeled, but refused in this slice."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    type: Literal["file"] = "file"
+    file_id: str = Field(min_length=1, max_length=200)
+    media_type: str | None = Field(default=None, max_length=100)
+    filename: str | None = Field(default=None, max_length=255)
+
+
+MediaSource: TypeAlias = Annotated[
+    UrlSource | Base64Source | FileSource, Field(discriminator="type")
+]
+
+
+class MediaPart(BaseModel):
+    """Common rules of one media content part.
+
+    The declared MIME type must be in the part's allowlist, the payload must be
+    strict base64 within the per-part ceiling, and its header signature must
+    match the declaration. File sources are modeled but refused until a slice
+    supports them.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    MEDIA_TYPES: ClassVar[frozenset[str]] = frozenset()
+    MAX_BYTES: ClassVar[int] = 0
+
+    source: MediaSource
+
+    @model_validator(mode="after")
+    def validate_source(self) -> MediaPart:
+        source = self.source
+        if isinstance(source, FileSource):
+            raise ValueError("file sources are not implemented in this slice")
+        if isinstance(source, Base64Source):
+            if source.media_type not in self.MEDIA_TYPES:
+                raise ValueError(f"unsupported media_type {source.media_type!r} for this part")
+            payload = source.decoded()
+            if len(payload) > self.MAX_BYTES:
+                raise ValueError(f"media payload exceeds the {self.MAX_BYTES}-byte ceiling")
+            MediaSniffer.validate(source.media_type, payload)
+        return self
+
+
+class ImagePart(MediaPart):
+    """One image content part: an https URL or inline base64 bytes."""
+
+    type: Literal["image"] = "image"
+    detail: Literal["auto", "low", "high"] = "auto"
+
+    MEDIA_TYPES: ClassVar[frozenset[str]] = IMAGE_MEDIA_TYPES
+    MAX_BYTES: ClassVar[int] = MediaLimits.IMAGE_MAX_BYTES
+
+
+class AudioPart(MediaPart):
+    """One audio content part. Modeled, but refused in this slice."""
+
+    type: Literal["audio"] = "audio"
+
+    MEDIA_TYPES: ClassVar[frozenset[str]] = AUDIO_MEDIA_TYPES
+    MAX_BYTES: ClassVar[int] = MediaLimits.AUDIO_MAX_BYTES
+
+
+class VideoPart(MediaPart):
+    """One video content part. Modeled, but refused in this slice."""
+
+    type: Literal["video"] = "video"
+
+    MEDIA_TYPES: ClassVar[frozenset[str]] = VIDEO_MEDIA_TYPES
+    MAX_BYTES: ClassVar[int] = MediaLimits.VIDEO_MAX_BYTES
+
+
+class DocumentPart(MediaPart):
+    """One document content part. Modeled, but refused in this slice."""
+
+    type: Literal["document"] = "document"
+    filename: str | None = Field(default=None, max_length=255)
+    title: str | None = Field(default=None, max_length=255)
+
+    MEDIA_TYPES: ClassVar[frozenset[str]] = DOCUMENT_MEDIA_TYPES
+    MAX_BYTES: ClassVar[int] = MediaLimits.DOCUMENT_MAX_BYTES
+
+
+InputPart: TypeAlias = Annotated[
+    TextPart | ImagePart | AudioPart | VideoPart | DocumentPart,
+    Field(discriminator="type"),
+]
 
 
 class ToolCall(BaseModel):
@@ -54,17 +215,29 @@ class ToolCall(BaseModel):
 
 
 class Message(BaseModel):
-    """One input message with role-specific field rules."""
+    """One input message with role-specific field rules.
+
+    Only user messages may carry media; system, assistant and tool content is
+    text. Audio, video and document parts are modeled but refused in this
+    slice, and so are file sources (see the part classes).
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     role: Role
-    content: tuple[TextPart, ...] = ()
+    content: tuple[InputPart, ...] = ()
     tool_calls: tuple[ToolCall, ...] = ()
     tool_call_id: str | None = None
 
     @model_validator(mode="after")
     def validate_role_fields(self) -> Message:
+        part_types = {part.type for part in self.content}
+        unsupported = part_types & {"audio", "video", "document"}
+        if unsupported:
+            kinds = ", ".join(sorted(unsupported))
+            raise ValueError(f"{kinds} content parts are not supported in this slice")
+        if self.role != "user" and "image" in part_types:
+            raise ValueError(f"{self.role} message accepts text content only")
         if self.role in {"system", "user"}:
             if self.tool_calls or self.tool_call_id is not None:
                 raise ValueError(f"{self.role} message cannot carry tool fields")
@@ -188,6 +361,32 @@ class ChatRequest(ContractInput):
             raise ValueError(f"extensions are not supported in this build: {keys}")
         return self
 
+    @model_validator(mode="after")
+    def validate_media_limits(self) -> ChatRequest:
+        total_parts = 0
+        total_bytes = 0
+        for index, message in enumerate(self.messages):
+            media = [part for part in message.content if isinstance(part, MediaPart)]
+            if len(media) > MediaLimits.MESSAGE_MEDIA_MAX_PARTS:
+                raise ValueError(
+                    f"messages[{index}] carries more than "
+                    f"{MediaLimits.MESSAGE_MEDIA_MAX_PARTS} media parts"
+                )
+            total_parts += len(media)
+            for part in media:
+                if isinstance(part.source, Base64Source):
+                    total_bytes += len(part.source.decoded())
+        if total_parts > MediaLimits.REQUEST_MEDIA_MAX_PARTS:
+            raise ValueError(
+                f"at most {MediaLimits.REQUEST_MEDIA_MAX_PARTS} media parts are accepted"
+            )
+        if total_bytes > MediaLimits.REQUEST_MEDIA_MAX_BYTES:
+            raise ValueError(
+                "media payloads exceed the "
+                f"{MediaLimits.REQUEST_MEDIA_MAX_BYTES}-byte request ceiling"
+            )
+        return self
+
     @field_validator("tools")
     @classmethod
     def validate_tool_count(cls, value: tuple[ToolDefinition, ...]) -> tuple[ToolDefinition, ...]:
@@ -204,7 +403,13 @@ class ModelCapabilities(BaseModel):
     tool_calling: bool = False
     context_window: int = Field(default=8192, ge=1)
     max_output_tokens: int = Field(default=4096, ge=1)
-    modalities: tuple[Literal["text"], ...] = ("text",)
+    #: Input modalities. The name predates media support and means input; the
+    #: chat family in this slice always requires "text".
+    modalities: tuple[InputModality, ...] = ("text",)
+    #: Source kinds accepted for image parts; empty means no image input.
+    image_sources: tuple[SourceKind, ...] = ()
+    #: Whether a non-default image ``detail`` hint is forwarded.
+    image_detail: bool = False
     #: Whether this model version serves the embeddings operation.
     embeddings: bool = False
     #: Whether this model version serves the rerank operation.
@@ -217,7 +422,17 @@ class ModelCapabilities(BaseModel):
     @model_validator(mode="after")
     def validate_modalities(self) -> ModelCapabilities:
         if not self.modalities:
-            raise ValueError("modalities must include at least text")
+            raise ValueError("modalities must declare at least one input modality")
+        if len(set(self.modalities)) != len(self.modalities):
+            raise ValueError("modalities must not contain duplicates")
+        if len(set(self.image_sources)) != len(self.image_sources):
+            raise ValueError("image_sources must not contain duplicates")
+        if "image" in self.modalities and not self.image_sources:
+            raise ValueError("the image modality requires image_sources")
+        if self.image_sources and "image" not in self.modalities:
+            raise ValueError("image_sources require the image modality")
+        if self.image_detail and "image" not in self.modalities:
+            raise ValueError("image_detail requires the image modality")
         if len(set(self.sampling)) != len(self.sampling):
             raise ValueError("sampling must not contain duplicates")
         if len(set(self.structured_output)) != len(self.structured_output):

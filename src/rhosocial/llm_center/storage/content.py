@@ -31,6 +31,7 @@ from ..contracts.models import (
     AssistantMessage,
     ChatRequest,
     ChatResponse,
+    InputPart,
     Message,
     TextPart,
     ToolCall,
@@ -235,9 +236,20 @@ class ContentRedactor:
         return value
 
     def message(self, message: Message) -> Message:
+        """Redact text parts; media parts are kept verbatim for the encrypted store.
+
+        Media redaction and media-specific retention are a later slice; in this
+        one a media payload simply counts against the existing size ceiling.
+        """
+        parts: list[InputPart] = []
+        for part in message.content:
+            if isinstance(part, TextPart):
+                parts.append(TextPart(text=self.text(part.text)))
+            else:
+                parts.append(part)
         return message.model_copy(
             update={
-                "content": tuple(TextPart(text=self.text(part.text)) for part in message.content),
+                "content": tuple(parts),
                 "tool_calls": tuple(self.tool_call(call) for call in message.tool_calls),
             }
         )

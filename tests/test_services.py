@@ -666,3 +666,70 @@ async def test_metrics_count_fallbacks_and_ttft() -> None:
     assert metrics.counter(MetricName.FALLBACKS, {"from": "m0", "to": "m1"}) == 1
     assert len(metrics.observations(MetricName.TTFT)) == 1
     assert metrics.counter(MetricName.SUCCESSES) == 1
+
+
+def test_sync_service_accepts_image_input_for_capable_model() -> None:
+    descriptor = ModelDescriptor(
+        id="vision",
+        provider="test-provider",
+        upstream_model="upstream-vision",
+        revision="1",
+        capabilities=ModelCapabilities(
+            modalities=("text", "image"),
+            image_sources=("url", "base64"),
+        ),
+        price=ModelPrice(
+            version="v1",
+            currency="USD",
+            input_per_million=Decimal("1"),
+            output_per_million=Decimal("2"),
+        ),
+    )
+    provider = SyncFakeProvider(reply=completed_reply())
+    service = ChatService(ModelCatalog((descriptor,)), provider)
+    request = ChatRequest.from_protocol_data(
+        {
+            "model": "vision",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "what is this?"},
+                        {
+                            "type": "image",
+                            "source": {"type": "url", "url": "https://example.com/cat.png"},
+                        },
+                    ],
+                }
+            ],
+        }
+    )
+    response = service.complete(request)
+    assert response.binding.model == "vision"
+    assert response.message.content[0].text == "hello"
+    assert provider.calls[0].request.messages[0].content[1].type == "image"
+
+
+def test_sync_service_refuses_image_input_for_text_only_model() -> None:
+    provider = SyncFakeProvider(reply=completed_reply())
+    service = ChatService(make_catalog(), provider)
+    request = ChatRequest.from_protocol_data(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "what is this?"},
+                        {
+                            "type": "image",
+                            "source": {"type": "url", "url": "https://example.com/cat.png"},
+                        },
+                    ],
+                }
+            ]
+        }
+    )
+    with pytest.raises(InvalidRequest) as caught:
+        service.complete(request)
+    assert caught.value.details["capability"] == "input.image"
+    assert provider.calls == []

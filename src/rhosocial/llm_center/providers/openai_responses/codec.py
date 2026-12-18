@@ -26,11 +26,15 @@ from ...contracts.errors import (
 from ...contracts.inputs import ContractInput
 from ...contracts.models import (
     AssistantMessage,
+    Base64Source,
     ChatRequest,
     FinishReason,
+    ImagePart,
+    InputPart,
     TextPart,
     ToolCall,
     ToolDefinition,
+    UrlSource,
     Usage,
 )
 from ..base import (
@@ -80,24 +84,31 @@ class ResponsesCodec(WireCodec):
     def build_input(cls, request: ChatRequest) -> list[dict[str, Any]]:
         """Flatten the conversation into Responses input items."""
         items: list[dict[str, Any]] = []
-        for message in request.messages:
-            text = "".join(part.text for part in message.content)
+        for index, message in enumerate(request.messages):
+            field = f"messages[{index}]"
             if message.role == "tool":
                 if message.tool_call_id is None:
                     raise InvalidRequest(
                         "tool message requires tool_call_id",
                         details={"field": "messages.tool_call_id"},
                     )
+                output = cls.text_content(message.content, provider="openai_responses", field=field)
                 items.append(
                     {
                         "type": "function_call_output",
                         "call_id": message.tool_call_id,
-                        "output": text,
+                        "output": output,
                     }
                 )
                 continue
-            if text:
-                items.append({"role": message.role, "content": text})
+            if message.role == "user":
+                content = cls.build_user_content(message.content, field)
+                if content:
+                    items.append({"role": "user", "content": content})
+            else:
+                text = cls.text_content(message.content, provider="openai_responses", field=field)
+                if text:
+                    items.append({"role": message.role, "content": text})
             for call in message.tool_calls:
                 items.append(
                     {
@@ -108,6 +119,38 @@ class ResponsesCodec(WireCodec):
                     }
                 )
         return items
+
+    @classmethod
+    def build_user_content(
+        cls,
+        parts: tuple[InputPart, ...],
+        field: str,
+    ) -> str | list[dict[str, Any]]:
+        """A plain string for text-only turns; input blocks once media appears."""
+        if not cls.has_media(parts):
+            return cls.text_content(parts, provider="openai_responses", field=field)
+        blocks: list[dict[str, Any]] = []
+        for part in parts:
+            if isinstance(part, TextPart):
+                if part.text:
+                    blocks.append({"type": "input_text", "text": part.text})
+            elif isinstance(part, ImagePart):
+                blocks.append(cls.image_block(part, field=field))
+            else:
+                cls.reject_part(part, provider="openai_responses", field=field)
+        return blocks
+
+    @classmethod
+    def image_block(cls, part: ImagePart, *, field: str) -> dict[str, Any]:
+        """The Responses ``input_image`` item for one image part."""
+        source = part.source
+        if isinstance(source, UrlSource):
+            url = source.url
+        elif isinstance(source, Base64Source):
+            url = cls.data_uri(source)
+        else:
+            cls.reject_part(part, provider="openai_responses", field=field)
+        return {"type": "input_image", "image_url": url, "detail": part.detail}
 
     @classmethod
     def build_tool(cls, tool: ToolDefinition) -> dict[str, Any]:
