@@ -430,3 +430,35 @@ msgstr "价格版本"
 msgid "Your requests, newest first. Content is never shown here."
 msgstr "您的请求，最新在前。此处从不显示内容。"
 
+msgid "Delegated access"
+msgstr "委托访问"
+
+msgid ""
+"This read-only page was opened with a one-time delegated link. It shows one "
+"principal's usage and never any request content."
+msgstr "此只读页面通过一次性委托链接打开。它显示一个主体的用量，从不显示任何请求内容。"
+
+msgid "Issuer"
+msgstr "签发者"
+
+msgid "Subject"
+msgstr "主体标识"
+
+msgid "Type"
+msgstr "类型"
+
+msgid "Usage summary"
+msgstr "用量汇总"
+
+msgid "Recent requests"
+msgstr "最近请求"
+
+msgid "Delegated link unavailable"
+msgstr "委托链接不可用"
+
+msgid "This link is invalid, expired, revoked or already used."
+msgstr "此链接无效、已过期、已撤销或已使用。"
+
+msgid "Ask the person who issued the link for a new one."
+msgstr "请向签发链接的人索取新链接。"
+

@@ -8,8 +8,8 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - App identity: `app_id="llm"`, permissions `llm.chat:invoke`, `llm.embeddings:invoke`,
   `llm.models:read`, `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`,
   `llm.usage:read`, `llm.quota:admin`, `llm.content:read`, `llm.content:admin`,
-  `llm.evals:admin`, `llm.evals:read`, `llm.metrics:read`; Keycloak client/audience
-  default `llm-center`.
+  `llm.evals:admin`, `llm.evals:read`, `llm.metrics:read`, `llm.delegated:create`;
+  Keycloak client/audience default `llm-center`.
 - CLI entry points: `python -m rhosocial.llm_center` and console script
   `llm-center-demo` (both map to `cli/__main__.py:main`).
 - Knowledge base: `.claude/rules/`, `.claude/commands/`, `.claude/skills/`,
@@ -28,7 +28,10 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   CSRF-checked, and retained-content reads need step-up and reuse `ReadContentAction`.
   The request log pages show metadata only (the caller's own principal unless
   `llm.usage:read`), and `/admin/usage` aggregates the same rows into UTC buckets with
-  server-rendered SVG charts.
+  server-rendered SVG charts. `/delegated/{token}` is the login-free read-only page of a
+  delegated link: it consumes one use and renders that principal's usage, using our own
+  route (agentplane's delegated pages model an approve/deny/execute flow, not a one-shot
+  read).
 - Sync/async tracks never import each other: `ChatService` lives in `services/chat.py`,
   `AsyncChatService` in `services/async_.py`; each protocol package keeps its codec shared
   and its clients separate (`providers/openai/{codec,sync,async_}.py`,
@@ -146,6 +149,10 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   is HttpOnly, `SameSite=Lax`, `Secure` under an https public base URL, and carries no
   access token, provider secret or content. The ID token is verified locally and then
   dropped; no token is forwarded to any service.
+- Delegated access tokens are high-entropy, short-lived and stored only as SHA-256; a
+  listing, error, log or template never carries one. Delegated scopes exclude every
+  `llm.content:*` scope and `llm.delegated:create`, and every redemption is audited in
+  `llm_delegated_uses` without the token.
 
 ## Code style (project-specific summary; full rules in `.claude/rules/`)
 
@@ -186,9 +193,13 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   `providers.get`, `providers.known`, `providers.disable`, `providers.delete`,
   `providers.keys.list/add/activate/retire`, `models.upsert`, `prices.upsert`,
   `usage.summary`, `quota.policies.list/upsert/disable`, `evals.record`,
-  `evals.summary`, `content.read`) guarded by `llm.providers:read`,
-  `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`, `llm.quota:admin`,
-  `llm.evals:admin`, `llm.evals:read`, `llm.content:read` (plus `llm.content:admin` for cross-principal  reads). Without storage the actions answer 503; never let them pass.
+  `evals.summary`, `content.read`, `delegated.create/list/revoke`, `delegated.usage`)
+  guarded by `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`,
+  `llm.usage:read`, `llm.quota:admin`, `llm.evals:admin`, `llm.evals:read`,
+  `llm.content:read` (plus `llm.content:admin` for cross-principal reads) and
+  `llm.delegated:create`; `delegated.usage` is deliberately anonymous
+  (`credential="none"`, no scopes) because its body token is the credential. Without
+  storage the actions answer 503; never let them pass.
 - Schema changes go through `LlmMigrator` and `llm-center-db migrate`; never ad-hoc DDL in a
   request path. `provision()` is only for tests/bootstrap.
 - Content retention is governed and off by default (`LLM_CENTER_CONTENT_RETENTION=off`;

@@ -62,6 +62,16 @@ from ..contracts.admin import (
 )
 from ..contracts.catalog import ModelCatalog
 from ..contracts.content import ContentReadInput, ContentView
+from ..contracts.delegation import (
+    DelegatedLinkCreated,
+    DelegatedLinkCreateInput,
+    DelegatedLinkList,
+    DelegatedLinkQuery,
+    DelegatedLinkRevokeInput,
+    DelegatedLinkView,
+    DelegatedTokenInput,
+    DelegatedUsageView,
+)
 from ..contracts.errors import InvalidRequest, UpstreamUnavailable
 from ..contracts.evaluation import (
     EvalScoreInput,
@@ -85,6 +95,7 @@ from ..providers.openai.embeddings_async_ import AsyncOpenAICompatibleEmbeddings
 from ..providers.registry import ProviderRegistry
 from ..services.accounting import AsyncEmbeddingsAccounting, AsyncRequestAccounting
 from ..services.async_ import AsyncChatService
+from ..services.delegation import AsyncDelegatedAccessService
 from ..services.embeddings_async import AsyncEmbeddingsService
 from ..services.limits import InMemoryRateLimiter
 from ..services.metrics import InMemoryMetrics, MetricsPort, NullMetrics
@@ -93,6 +104,7 @@ from ..storage.module import LlmStorageModule
 from ..storage.quota import AsyncQuotaPolicyRepository, QuotaPolicyResolver
 from ..storage.repositories import (
     AsyncCatalogRepository,
+    AsyncDelegatedLinkRepository,
     AsyncEvalScoreRepository,
     AsyncIdempotencyRepository,
     AsyncProviderKeyRepository,
@@ -103,6 +115,8 @@ from .actions import (
     ActivateProviderKeyAction,
     AddProviderKeyAction,
     ChatCompleteAction,
+    CreateDelegatedLinkAction,
+    DelegatedUsageAction,
     DeleteProviderAccountAction,
     DisableProviderAccountAction,
     DisableQuotaPolicyAction,
@@ -110,6 +124,7 @@ from .actions import (
     EvalRecordAction,
     EvalSummaryAction,
     GetProviderAccountAction,
+    ListDelegatedLinksAction,
     ListKnownProvidersAction,
     ListModelsAction,
     ListModelsInput,
@@ -118,6 +133,7 @@ from .actions import (
     ListQuotaPoliciesAction,
     ReadContentAction,
     RetireProviderKeyAction,
+    RevokeDelegatedLinkAction,
     UpsertModelAction,
     UpsertPriceAction,
     UpsertProviderAccountAction,
@@ -147,6 +163,7 @@ class LlmCenterApp:
         rate_limit: RateLimit | None = None,
         catalog_repository: AsyncCatalogRepository | None = None,
         usage_repository: AsyncUsageRepository | None = None,
+        delegation: AsyncDelegatedAccessService | None = None,
         web_identity: Any = None,
     ) -> None:
         self._config = config
@@ -162,6 +179,7 @@ class LlmCenterApp:
         self._rate_limit = rate_limit
         self._catalog_repository = catalog_repository
         self._usage_repository = usage_repository
+        self._delegation = delegation
         self._web_identity = web_identity
         self._manifest = LlmCenterManifest.build(config)
 
@@ -208,6 +226,10 @@ class LlmCenterApp:
     @property
     def usage_repository(self) -> AsyncUsageRepository | None:
         return self._usage_repository
+
+    @property
+    def delegation(self) -> AsyncDelegatedAccessService | None:
+        return self._delegation
 
     @property
     def manifest(self) -> Any:
@@ -316,6 +338,10 @@ class LlmCenterApp:
         usage_repository = AsyncUsageRepository(storage) if storage is not None else None
         key_repository = AsyncProviderKeyRepository(storage) if storage is not None else None
         eval_repository = AsyncEvalScoreRepository(storage) if storage is not None else None
+        delegated_repository = (
+            AsyncDelegatedLinkRepository(storage) if storage is not None else None
+        )
+        delegated_service = AsyncDelegatedAccessService(delegated_repository, usage_repository)
         upsert_provider = UpsertProviderAccountAction(catalog=catalog_repository)
         list_providers = ListProviderAccountsAction(catalog=catalog_repository)
         get_provider = GetProviderAccountAction(catalog=catalog_repository)
@@ -335,6 +361,13 @@ class LlmCenterApp:
         eval_record = EvalRecordAction(evals=eval_repository)
         eval_summary = EvalSummaryAction(evals=eval_repository)
         read_content = ReadContentAction(content)
+        create_delegated = CreateDelegatedLinkAction(
+            delegated_service,
+            web_base_url=settings.public_base_url,
+        )
+        list_delegated = ListDelegatedLinksAction(delegated_service)
+        revoke_delegated = RevokeDelegatedLinkAction(delegated_service)
+        delegated_usage = DelegatedUsageAction(delegated_service)
         application = AsyncApplication(
             title=settings.name,
             settings=None,
@@ -366,6 +399,10 @@ class LlmCenterApp:
                 AsyncMountedAction(spec=cls.eval_record_spec(eval_record), surface="api"),
                 AsyncMountedAction(spec=cls.eval_summary_spec(eval_summary), surface="api"),
                 AsyncMountedAction(spec=cls.content_spec(read_content), surface="api"),
+                AsyncMountedAction(spec=cls.delegated_create_spec(create_delegated), surface="api"),
+                AsyncMountedAction(spec=cls.delegated_list_spec(list_delegated), surface="api"),
+                AsyncMountedAction(spec=cls.delegated_revoke_spec(revoke_delegated), surface="api"),
+                AsyncMountedAction(spec=cls.delegated_usage_spec(delegated_usage), surface="api"),
             ),
             surfaces={
                 "api": arest_surface(
@@ -393,6 +430,7 @@ class LlmCenterApp:
             rate_limit=rate_limit,
             catalog_repository=catalog_repository,
             usage_repository=usage_repository,
+            delegation=delegated_service,
             web_identity=web_identity,
         )
 
@@ -731,6 +769,89 @@ class LlmCenterApp:
         )
 
     @classmethod
+    def delegated_create_spec(cls, action: CreateDelegatedLinkAction) -> ActionSpec:
+        return ActionSpec(
+            id="delegated.create",
+            action=action,
+            track="async",
+            summary="Issue one short-lived, scope-limited delegated access link",
+            input=DelegatedLinkCreateInput,
+            output=DelegatedLinkCreated,
+            scopes=frozenset({Scopes.DELEGATED_CREATE}),
+            effect="write",
+            idempotent=False,
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(path="/v1/admin/delegated-links", method="POST"),
+        )
+
+    @classmethod
+    def delegated_list_spec(cls, action: ListDelegatedLinksAction) -> ActionSpec:
+        return ActionSpec(
+            id="delegated.list",
+            action=action,
+            track="async",
+            summary="List issued delegated links (metadata only, never a token)",
+            input=DelegatedLinkQuery,
+            output=DelegatedLinkList,
+            scopes=frozenset({Scopes.DELEGATED_CREATE}),
+            effect="read",
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(path="/v1/admin/delegated-links", method="GET"),
+        )
+
+    @classmethod
+    def delegated_revoke_spec(cls, action: RevokeDelegatedLinkAction) -> ActionSpec:
+        return ActionSpec(
+            id="delegated.revoke",
+            action=action,
+            track="async",
+            summary="Revoke one delegated link by id",
+            input=DelegatedLinkRevokeInput,
+            output=DelegatedLinkView,
+            scopes=frozenset({Scopes.DELEGATED_CREATE}),
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(path="/v1/admin/delegated-links/{link_id}/revoke", method="POST"),
+        )
+
+    @classmethod
+    def delegated_usage_spec(cls, action: DelegatedUsageAction) -> ActionSpec:
+        """The token is the credential (like a password-reset link), not a bearer.
+
+        ``credential="none"`` with no scopes is deliberate: the delegated token
+        in the request body is the whole authority, so no end-user credential is
+        asked for and none is forwarded anywhere. Every refusal is audited by
+        the repository, and a spent token never works twice.
+        """
+        return ActionSpec(
+            id="delegated.usage",
+            action=action,
+            track="async",
+            summary="Show one principal's usage with a delegated access token",
+            input=DelegatedTokenInput,
+            output=DelegatedUsageView,
+            scopes=frozenset(),
+            credential="none",
+            effect="read",
+            idempotent=False,
+            surfaces=frozenset({"rest", "mcp"}),
+            rest=RestBinding(path="/v1/delegated/usage", method="POST"),
+            mcp=McpBinding(
+                tool="llm_delegated_usage",
+                title="Read delegated LLM usage",
+                description=(
+                    "Show one principal's usage summary and recent request metadata "
+                    "using a one-time delegated access token. The token is a delegated "
+                    "credential, not an end-user credential: pass it in the arguments, "
+                    "it carries only the scopes it was issued for, and this call spends it."
+                ),
+                read_only_hint=True,
+                idempotent_hint=False,
+            ),
+        )
+
+    @classmethod
     def models_spec(cls, action: ListModelsAction) -> ActionSpec:
         return ActionSpec(
             id="models.list",
@@ -937,6 +1058,7 @@ class LlmCenterApp:
             content=self._content,
             catalog=self._catalog_repository,
             usage=self._usage_repository,
+            delegation=self._delegation,
         )
         routes.mount(app)
 

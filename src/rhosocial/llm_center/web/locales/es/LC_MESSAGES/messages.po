@@ -439,3 +439,35 @@ msgstr "Versión de precio"
 msgid "Your requests, newest first. Content is never shown here."
 msgstr "Tus solicitudes, las más recientes primero. El contenido nunca se muestra aquí."
 
+msgid "Delegated access"
+msgstr "Acceso delegado"
+
+msgid ""
+"This read-only page was opened with a one-time delegated link. It shows one "
+"principal's usage and never any request content."
+msgstr "Esta página de solo lectura se abrió con un enlace delegado de un solo uso. Muestra el uso de un principal y nunca el contenido de ninguna solicitud."
+
+msgid "Issuer"
+msgstr "Emisor"
+
+msgid "Subject"
+msgstr "Sujeto"
+
+msgid "Type"
+msgstr "Tipo"
+
+msgid "Usage summary"
+msgstr "Resumen de uso"
+
+msgid "Recent requests"
+msgstr "Solicitudes recientes"
+
+msgid "Delegated link unavailable"
+msgstr "Enlace delegado no disponible"
+
+msgid "This link is invalid, expired, revoked or already used."
+msgstr "Este enlace no es válido, ha expirado, ha sido revocado o ya se usó."
+
+msgid "Ask the person who issued the link for a new one."
+msgstr "Pide un enlace nuevo a quien lo emitió."
+

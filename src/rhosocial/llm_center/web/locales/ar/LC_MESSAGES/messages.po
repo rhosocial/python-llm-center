@@ -438,3 +438,35 @@ msgstr "إصدار السعر"
 msgid "Your requests, newest first. Content is never shown here."
 msgstr "طلباتك، الأحدث أولًا. لا يُعرض المحتوى هنا أبدًا."
 
+msgid "Delegated access"
+msgstr "الوصول المفوَّض"
+
+msgid ""
+"This read-only page was opened with a one-time delegated link. It shows one "
+"principal's usage and never any request content."
+msgstr "فُتحت هذه الصفحة للقراءة فقط برابط تفويض لمرة واحدة. تعرض استخدام أصل واحد ولا تعرض محتوى أي طلب أبدًا."
+
+msgid "Issuer"
+msgstr "الجهة المُصدِرة"
+
+msgid "Subject"
+msgstr "المعرّف الفرعي"
+
+msgid "Type"
+msgstr "النوع"
+
+msgid "Usage summary"
+msgstr "ملخص الاستخدام"
+
+msgid "Recent requests"
+msgstr "الطلبات الأخيرة"
+
+msgid "Delegated link unavailable"
+msgstr "رابط التفويض غير متاح"
+
+msgid "This link is invalid, expired, revoked or already used."
+msgstr "هذا الرابط غير صالح أو منتهٍ أو ملغى أو مستخدَم بالفعل."
+
+msgid "Ask the person who issued the link for a new one."
+msgstr "اطلب رابطًا جديدًا من الشخص الذي أصدره."
+

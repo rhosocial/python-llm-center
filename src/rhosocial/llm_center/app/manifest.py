@@ -12,6 +12,7 @@ from rhosocial.agentplane.registry import (
 )
 
 from .. import __version__
+from ..contracts.delegation import DelegatedScopePolicy
 from ..contracts.scopes import Scopes
 from .config import LlmCenterConfig
 
@@ -111,6 +112,10 @@ class LlmCenterManifest:
                     name=Scopes.EVALS_READ,
                     label={"en": "Read evaluation summaries"},
                 ),
+                PermissionDescriptor(
+                    name=Scopes.DELEGATED_CREATE,
+                    label={"en": "Issue, list and revoke delegated access links"},
+                ),
             ),
             capabilities={
                 "surfaces": ["rest", "mcp", "cli"] + (["web"] if config.web_enabled else []),
@@ -156,5 +161,12 @@ class LlmCenterManifest:
                     ],
                 },
                 "evaluation_scores": {"storage": "llm_eval_scores"},
+                "delegated_access": {
+                    "token": "one-time",
+                    "stored": "sha256",
+                    "channels": ["web", "rest", "mcp"],
+                    "scopes": sorted(DelegatedScopePolicy.ALLOWED),
+                    "content_scopes": False,
+                },
             },
         )

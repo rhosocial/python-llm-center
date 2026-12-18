@@ -466,6 +466,7 @@ def test_manifest_and_probes() -> None:
         "llm.metrics:read",
         "llm.evals:admin",
         "llm.evals:read",
+        "llm.delegated:create",
     }
     assert payload["capabilities"]["embeddings"]["wire"] == "openai-compatible"
     assert payload["capabilities"]["rerank"]["wire"] is None
@@ -496,6 +497,7 @@ async def test_mcp_tools_and_invocation() -> None:
         "llm_usage_summary",
         "llm_evals_record",
         "llm_evals_summary",
+        "llm_delegated_usage",
     }
     chat_tool = tools["llm_chat"]
     assert chat_tool.annotations is not None
