@@ -631,9 +631,11 @@ class ModelCatalogResponse(BaseModel):
 class EmbeddingsRequest(ContractInput):
     """The provider-neutral embeddings request.
 
-    ``input`` is a batch of non-empty texts. ``dimensions`` is an optional
-    output-shortening hint that OpenAI-compatible endpoints implement with the
-    ``dimensions`` payload field; it is forwarded, never silently dropped.
+    ``input`` is a batch of non-empty texts. ``dimensions`` and ``input_type``
+    are optional hints that OpenAI-compatible endpoints implement with the
+    same-named payload fields; they are forwarded, never silently dropped.
+    ``input_type`` is required by some asymmetric embedding models
+    (``query`` for a search query, ``passage`` for indexed text).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -641,6 +643,7 @@ class EmbeddingsRequest(ContractInput):
     model: str | None = Field(default=None, min_length=1, max_length=200)
     input: tuple[str, ...] = Field(min_length=1, max_length=2048)
     dimensions: int | None = Field(default=None, ge=1, le=65536)
+    input_type: Literal["query", "passage"] | None = None
     deadline_ms: int = Field(default=30_000, ge=1, le=3_600_000)
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
     extensions: dict[str, Any] = Field(default_factory=dict)

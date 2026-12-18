@@ -32,6 +32,8 @@ class OpenAIEmbeddingsCodec:
         }
         if call.request.dimensions is not None:
             payload["dimensions"] = call.request.dimensions
+        if call.request.input_type is not None:
+            payload["input_type"] = call.request.input_type
         return payload
 
     @classmethod
