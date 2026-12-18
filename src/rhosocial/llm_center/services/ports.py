@@ -48,6 +48,32 @@ class AsyncQuotaPort(Protocol):
 
 
 @runtime_checkable
+class AsyncQuotaPolicyPort(Protocol):
+    """Decide the effective quota policy of one principal."""
+
+    async def resolve(self, principal: PrincipalKey) -> QuotaPolicy: ...
+
+
+class StaticQuotaPolicyResolver:
+    """One configured policy for every principal (no-database deployment).
+
+    This is the default resolver: without storage there is nothing more
+    specific to consult, and the configured policy is exactly what the
+    documented "global default" level means.
+    """
+
+    def __init__(self, policy: QuotaPolicy) -> None:
+        self._policy = policy
+
+    @property
+    def policy(self) -> QuotaPolicy:
+        return self._policy
+
+    async def resolve(self, principal: PrincipalKey) -> QuotaPolicy:
+        return self._policy
+
+
+@runtime_checkable
 class AsyncUsagePort(Protocol):
     """Persist one request's metadata and accounting outcome (never content)."""
 

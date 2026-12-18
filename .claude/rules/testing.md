@@ -3,7 +3,7 @@
 - Local tests are targeted and bounded: each command must finish within 180 seconds.
   Never call real provider endpoints or real Keycloak; use fake providers and
   `httpx.MockTransport`.
-- Current suite is fast (well under a minute): `pytest tests -q`. Use file/node ids for
+- The suite is fast (well under a minute): `pytest tests -q`. Use file/node ids for
   focused iterations, e.g. `pytest tests/test_app.py -q`.
 - Test layers:
   - `tests/test_contracts.py`: request/response model validation, explicit rejection of
@@ -37,6 +37,12 @@
     accounting for complete, successful stream and partial failed stream, quota
     reserve/settle/release and rollover, cancellation settlement, migration history and
     the `llm-center-db` CLI on SQLite, usage summaries and admin actions/scopes.
+  - `tests/test_byok_quota.py`: key-version lifecycle and the single-active rotation
+    invariant, no reference/secret in any key output, revoked keys are terminal, quota
+    policy precedence at every level (exact > subject > client > issuer > default),
+    priority tie-break for legacy wildcard duplicates, per-principal/client enforcement
+    with 429 `Retry-After`, the accounting path using the resolved policy, and admin
+    action scope checks (REST-only key/quota specs, 503 without storage).
   - `tests/test_content.py`: keyring parsing/secrecy, AES-GCM round trip and AAD binding,
     key rotation, KMS eager fetch, redaction of text and tool arguments, content store/load
     with principal scoping, retention modes and size limit, expiry/purge/audit,

@@ -37,8 +37,8 @@ cli/        (standalone lightweight CLI; sync track only)
 ## Domain boundaries
 
 - `app_id="llm"`; scopes `llm.chat:invoke`, `llm.models:read`, `llm.providers:admin`,
-  `llm.models:admin`, `llm.usage:read`, `llm.content:read`, `llm.content:admin`,
-  `llm.metrics:read`.
+  `llm.models:admin`, `llm.usage:read`, `llm.quota:admin`, `llm.content:read`,
+  `llm.content:admin`, `llm.metrics:read`.
 - Auth: Keycloak-issued short-lived JWTs verified locally via JWKS
   (`AsyncKeycloakResolver`). Without issuer config, an empty in-memory directory rejects
   every token.
@@ -58,9 +58,13 @@ cli/        (standalone lightweight CLI; sync track only)
   `AsyncBackendPool`; `provision()`/`drop()` are deployment or test steps, never request
   paths; `inspect_schema()` runs once at startup and feeds readiness.
 - Tables: `llm_provider_accounts` (key reference/fingerprint/version only),
-  `llm_model_versions`, `llm_price_versions`, `llm_requests`, `llm_usage_ledger`,
-  `llm_idempotency_keys`. Never store plaintext credentials, prompt/response content or
-  user profile data.
+  `llm_provider_key_versions`, `llm_model_versions`, `llm_price_versions`, `llm_requests`,
+  `llm_usage_ledger`, `llm_quota_windows`, `llm_quota_policies`, `llm_idempotency_keys`.
+  Never store plaintext credentials, prompt/response content or user profile data.
+- Key versions are the BYOK rotation unit: at most one `active` per account, enforced by
+  the repository (retire the previous one in the same transaction); the account row keeps
+  mirroring the active version. Listings expose fingerprint/label/status, never the
+  reference.
 - Repositories own one unit of work: pooled connection, transaction for multi-row writes,
   dialect-aware `FOR UPDATE`. Backend failures map to `service_unavailable` (fail-closed);
   domain errors keep `invalid_request` / `conflict`.
@@ -71,11 +75,16 @@ cli/        (standalone lightweight CLI; sync track only)
 - Quota windows are fixed UTC windows per principal: reserve (429 + `Retry-After` when
   over limit, 503 fail-closed when storage is down), settle real usage, release on
   failure. Counter rows are locked with `FOR UPDATE` on PostgreSQL.
+- The quota policy is resolved per request before reserving: exact
+  `(issuer, subject, client_id)` > subject `(issuer, subject, *)` > client
+  `(issuer, *, client_id)` > issuer-wide `(issuer, *, *)` > configured default. Equal
+  specificity breaks by `priority`, then newest row; inactive rows never match.
 - Schema changes run through `LlmMigrator`; the `llm-center-db` CLI is the deployment entry
   (`migrate --create-schema`, `inspect`, `drop`). No ad-hoc DDL in request paths.
-- Administration is ActionSpec surfaces (`providers.upsert`, `models.upsert`,
-  `prices.upsert`, `usage.summary`) with explicit admin/read scopes; without storage they
-  answer 503 rather than silently succeeding.
+- Administration is ActionSpec surfaces (`providers.upsert`, `providers.keys.*`,
+  `models.upsert`, `prices.upsert`, `usage.summary`, `quota.policies.*`) with explicit
+  admin/read scopes; without storage they answer 503 rather than silently succeeding. The
+  key-version and quota-policy actions are REST-only.
 - The storage seam is async-only (async dispatch + async pool; the CLI has no DB). Do not
   add a sync twin for symmetry.
 

@@ -11,13 +11,16 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .inputs import ContractInput
 from .models import ModelDescriptor, ModelPrice
 from .providers import KnownProviderCatalog, ProviderProtocol, ProviderProtocols
+from .quota import QuotaPolicyScope, WindowKind
+
+ProviderKeyStatus = Literal["active", "retired", "revoked"]
 
 
 class ProviderAccountInput(ContractInput):
@@ -101,6 +104,146 @@ class ProviderAccountDeleteView(BaseModel):
 
     account_id: int
     deleted: bool = True
+
+
+class ProviderKeyListInput(ContractInput):
+    """List the key versions of one provider account."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: int = Field(ge=1)
+
+
+class ProviderKeyAddInput(ContractInput):
+    """Add one key version (a reference, never the key) to an account.
+
+    ``activate`` makes the new version the account's active one in the same
+    transaction, retiring the previous active version: that is the rotation
+    operation. With ``activate=False`` the version is staged as ``retired``
+    until it is activated explicitly.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: int = Field(ge=1)
+    key_reference: str = Field(min_length=1, max_length=500)
+    key_fingerprint: str = Field(min_length=1, max_length=64)
+    key_version: str = Field(min_length=1, max_length=64)
+    weight: int = Field(default=100, ge=0)
+    activate: bool = True
+
+
+class ProviderKeyStatusInput(ContractInput):
+    """Name one key version of an account for a status change."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: int = Field(ge=1)
+    key_version: str = Field(min_length=1, max_length=64)
+
+
+class ProviderKeyVersionView(BaseModel):
+    """One stored key version -- the reference and the secret never appear."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: int
+    account_id: int
+    key_version: str
+    key_fingerprint: str
+    status: ProviderKeyStatus
+    weight: int
+    created_at: datetime | None = None
+
+
+class ProviderKeyVersionList(BaseModel):
+    """Every key version of one account, without references or secrets."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    account_id: int
+    keys: tuple[ProviderKeyVersionView, ...] = ()
+
+
+class QuotaPolicyQuery(ContractInput):
+    """Filters of the quota-policy listing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    issuer: str | None = Field(default=None, max_length=200)
+    include_inactive: bool = False
+
+
+class QuotaPolicyUpsertInput(ContractInput):
+    """Create or update the one policy of a scope tuple."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    issuer: str = Field(min_length=1, max_length=200)
+    subject: str | None = Field(default=None, max_length=200)
+    client_id: str | None = Field(default=None, max_length=200)
+    window_kind: WindowKind = "minute"
+    limit_tokens: int = Field(ge=0)
+    priority: int = 0
+    is_active: bool = True
+
+    @field_validator("subject", "client_id")
+    @classmethod
+    def empty_is_wildcard(cls, value: str | None) -> str | None:
+        return value or None
+
+    def scope(self) -> QuotaPolicyScope:
+        return QuotaPolicyScope(
+            issuer=self.issuer,
+            subject=self.subject,
+            client_id=self.client_id,
+        )
+
+
+class QuotaPolicyDisableInput(ContractInput):
+    """Deactivate the policy of one scope tuple."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    issuer: str = Field(min_length=1, max_length=200)
+    subject: str | None = Field(default=None, max_length=200)
+    client_id: str | None = Field(default=None, max_length=200)
+
+    @field_validator("subject", "client_id")
+    @classmethod
+    def empty_is_wildcard(cls, value: str | None) -> str | None:
+        return value or None
+
+    def scope(self) -> QuotaPolicyScope:
+        return QuotaPolicyScope(
+            issuer=self.issuer,
+            subject=self.subject,
+            client_id=self.client_id,
+        )
+
+
+class QuotaPolicyView(BaseModel):
+    """One stored policy row."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: int
+    issuer: str
+    subject: str | None = None
+    client_id: str | None = None
+    window_kind: WindowKind
+    limit_tokens: int
+    priority: int
+    is_active: bool
+    created_at: datetime | None = None
+
+
+class QuotaPolicyList(BaseModel):
+    """Policy rows matching one listing query."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    policies: tuple[QuotaPolicyView, ...] = ()
 
 
 class ModelUpsertInput(ContractInput):
