@@ -24,6 +24,7 @@ from rhosocial.activerecord.backend.expression.types import (
     DateTimeType,
     DecimalType,
     JsonType,
+    TextType,
     VarCharType,
 )
 from rhosocial.activerecord.base import (
