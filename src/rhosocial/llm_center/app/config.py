@@ -94,6 +94,18 @@ class LlmCenterConfig(BaseModel):
     keycloak_audience: str = Field(default="llm-center", min_length=1, max_length=200)
     keycloak_jwks_uri: str | None = None
     public_base_url: str | None = None
+    #: Mount the server-rendered Web surface (developer portal + admin console).
+    web_enabled: bool = False
+    #: HMAC key of the signed Web session cookie; required when Web is enabled.
+    web_session_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    web_session_max_age_seconds: int = Field(default=28_800, ge=300, le=86_400)
+    #: Freshness window of ``auth_time`` for step-up pages (content reads).
+    web_step_up_seconds: int = Field(default=300, ge=0, le=3_600)
+    #: OIDC client of the Web surface (Keycloak).
+    web_client_id: str = Field(default="llm-center-web", min_length=1, max_length=200)
+    web_client_secret: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    #: Redirect URI registered at the issuer; defaults to ``<public_base_url>/callback``.
+    web_redirect_uri: str | None = None
     #: Mount ``GET /metrics``; off by default so nothing is exposed implicitly.
     metrics_enabled: bool = False
     #: When false the metrics route requires the ``llm.metrics:read`` scope.
@@ -193,6 +205,15 @@ class LlmCenterConfig(BaseModel):
             "keycloak_audience": source.get("LLM_CENTER_KEYCLOAK_AUDIENCE", "llm-center"),
             "keycloak_jwks_uri": source.get("LLM_CENTER_KEYCLOAK_JWKS_URI") or None,
             "public_base_url": source.get("LLM_CENTER_PUBLIC_BASE_URL") or None,
+            "web_enabled": source.get("LLM_CENTER_WEB_ENABLED", "false"),
+            "web_session_key": source.get("LLM_CENTER_WEB_SESSION_KEY", ""),
+            "web_session_max_age_seconds": source.get(
+                "LLM_CENTER_WEB_SESSION_MAX_AGE_SECONDS", "28800"
+            ),
+            "web_step_up_seconds": source.get("LLM_CENTER_WEB_STEP_UP_SECONDS", "300"),
+            "web_client_id": source.get("LLM_CENTER_WEB_CLIENT_ID", "llm-center-web"),
+            "web_client_secret": source.get("LLM_CENTER_WEB_CLIENT_SECRET", ""),
+            "web_redirect_uri": source.get("LLM_CENTER_WEB_REDIRECT_URI") or None,
             "metrics_enabled": source.get("LLM_CENTER_METRICS_ENABLED", "false"),
             "metrics_public": source.get("LLM_CENTER_METRICS_PUBLIC", "false"),
             "rate_limit": source.get("LLM_CENTER_RATE_LIMIT", ""),
@@ -285,3 +306,11 @@ class LlmCenterConfig(BaseModel):
         if not self.rate_limit:
             return None
         return RateLimit.parse(self.rate_limit)
+
+    def web_redirect_uri_value(self) -> str | None:
+        """The OIDC redirect URI: explicit, or ``<public_base_url>/callback``."""
+        if self.web_redirect_uri:
+            return self.web_redirect_uri
+        if self.public_base_url:
+            return f"{self.public_base_url}/callback"
+        return None

@@ -1,0 +1,290 @@
+# Arabic translations for python-llm-center.
+# Copyright (C) 2026 ORGANIZATION
+# This file is distributed under the same license as the python-llm-center
+# project.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: python-llm-center 1.0.0.dev1\n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-18 16:32+0800\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language: ar\n"
+"Language-Team: ar <LL@li.org>\n"
+"Plural-Forms: nplurals=6; plural=(n == 0 ? 0 : n == 1 ? 1 : n == 2 ? 2 : "
+"n % 100 >= 3 && n % 100 <= 10 ? 3 : n % 100 >= 11 && n % 100 <= 99 ? 4 : "
+"5);\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.19.0\n"
+
+msgid "Admin"
+msgstr "الإدارة"
+
+msgid "Administration"
+msgstr "الإدارة"
+
+msgid "The console shows only the sections your scopes allow."
+msgstr "تعرض وحدة التحكم الأقسام التي تسمح بها نطاقاتك فقط."
+
+msgid "No administration section is available for this account."
+msgstr "لا يوجد قسم إدارة متاح لهذا الحساب."
+
+msgid "Read retained content"
+msgstr "قراءة المحتوى المحتفظ به"
+
+msgid "Retained content needs a fresh sign-in (step-up)."
+msgstr "يتطلب المحتوى المحتفظ به تسجيل دخول حديث (step-up)."
+
+msgid "Request id"
+msgstr "معرّف الطلب"
+
+msgid "Open"
+msgstr "فتح"
+
+msgid "Retained content"
+msgstr "المحتوى المحتفظ به"
+
+msgid "Request"
+msgstr "الطلب"
+
+msgid "Owner"
+msgstr "المالك"
+
+msgid "Expires"
+msgstr "ينتهي"
+
+msgid "Response"
+msgstr "الاستجابة"
+
+msgid "Finish reason"
+msgstr "سبب الانتهاء"
+
+msgid "Provider accounts"
+msgstr "حسابات المزوّد"
+
+msgid ""
+"Key references are never shown here: only the provider, endpoint, "
+"fingerprint and version."
+msgstr ""
+"لا تُعرض مراجع المفاتيح هنا أبدًا: يُعرض المزوّد ونقطة النهاية والبصمة "
+"والإصدار فقط."
+
+msgid "Id"
+msgstr "المعرّف"
+
+msgid "Provider"
+msgstr "المزوّد"
+
+msgid "Protocol"
+msgstr "البروتوكول"
+
+msgid "Name"
+msgstr "الاسم"
+
+msgid "Region"
+msgstr "المنطقة"
+
+msgid "Base URL"
+msgstr "عنوان URL الأساسي"
+
+msgid "Key fingerprint"
+msgstr "بصمة المفتاح"
+
+msgid "Key version"
+msgstr "إصدار المفتاح"
+
+msgid "Active"
+msgstr "نشط"
+
+msgid "Yes"
+msgstr "نعم"
+
+msgid "No"
+msgstr "لا"
+
+msgid "Showing"
+msgstr "يُعرض"
+
+msgid "No provider account is registered."
+msgstr "لا يوجد حساب مزوّد مسجّل."
+
+msgid "Main navigation"
+msgstr "التنقل الرئيسي"
+
+msgid "Home"
+msgstr "الرئيسية"
+
+msgid "Models"
+msgstr "النماذج"
+
+msgid "Playground"
+msgstr "ساحة التجربة"
+
+msgid "Docs"
+msgstr "الوثائق"
+
+msgid "Language"
+msgstr "اللغة"
+
+msgid "Apply"
+msgstr "تطبيق"
+
+msgid "Sign out"
+msgstr "تسجيل الخروج"
+
+msgid "Sign in"
+msgstr "تسجيل الدخول"
+
+msgid "Connecting an application"
+msgstr "ربط تطبيق"
+
+msgid ""
+"The center speaks REST (including SSE streaming) and MCP. Authenticate "
+"with a Keycloak bearer token that carries the scope of the operation you "
+"call."
+msgstr ""
+"يتحدث المركز عبر REST (بما في ذلك بث SSE) و MCP. صادق باستخدام رمز حامل "
+"من Keycloak يحمل نطاق العملية التي تستدعيها."
+
+msgid "Configured by the deployment."
+msgstr "يُحدَّد حسب النشر."
+
+msgid "Endpoints"
+msgstr "نقاط النهاية"
+
+msgid "Endpoint"
+msgstr "نقطة النهاية"
+
+msgid "Scope"
+msgstr "النطاق"
+
+msgid "MCP tools: the same scopes"
+msgstr "أدوات MCP: النطاقات نفسها"
+
+msgid "Example"
+msgstr "مثال"
+
+msgid "Back to the portal"
+msgstr "العودة إلى البوابة"
+
+msgid "Developer portal"
+msgstr "بوابة المطوّر"
+
+msgid "Signed in as"
+msgstr "مسجّل الدخول باسم"
+
+msgid "Your usage"
+msgstr "استخدامك"
+
+msgid "Requests"
+msgstr "الطلبات"
+
+msgid "Succeeded"
+msgstr "ناجحة"
+
+msgid "Failed"
+msgstr "فاشلة"
+
+msgid "Input tokens"
+msgstr "رموز الإدخال"
+
+msgid "Output tokens"
+msgstr "رموز الإخراج"
+
+msgid "Cost"
+msgstr "التكلفة"
+
+msgid "Average latency"
+msgstr "متوسط الكمون"
+
+msgid "No usage data is available for this account."
+msgstr "لا تتوفر بيانات استخدام لهذا الحساب."
+
+msgid "Quick links"
+msgstr "روابط سريعة"
+
+msgid "Browse the model catalog"
+msgstr "تصفح كتالوج النماذج"
+
+msgid "Try a model in the playground"
+msgstr "جرّب نموذجًا في ساحة التجربة"
+
+msgid "Connect an application"
+msgstr "اربط تطبيقًا"
+
+msgid "Model catalog"
+msgstr "كتالوج النماذج"
+
+msgid "Model"
+msgstr "النموذج"
+
+msgid "Upstream model"
+msgstr "النموذج المصدر"
+
+msgid "Context window"
+msgstr "نافذة السياق"
+
+msgid "Max output"
+msgstr "الحد الأقصى للإخراج"
+
+msgid "Input price"
+msgstr "سعر الإدخال"
+
+msgid "Output price"
+msgstr "سعر الإخراج"
+
+msgid "The catalog is empty."
+msgstr "الكتالوج فارغ."
+
+msgid "Chat playground"
+msgstr "ساحة تجربة المحادثة"
+
+msgid ""
+"Send one message through the same chat service the REST surface uses. "
+"Nothing is stored unless content retention is enabled."
+msgstr ""
+"أرسل رسالة واحدة عبر خدمة المحادثة نفسها التي يستخدمها واجهة REST. لا "
+"يُحفظ أي شيء ما لم يكن الاحتفاظ بالمحتوى مفعّلًا."
+
+msgid "Default model"
+msgstr "النموذج الافتراضي"
+
+msgid "Message"
+msgstr "الرسالة"
+
+msgid "Send"
+msgstr "إرسال"
+
+msgid "The request failed"
+msgstr "فشل الطلب"
+
+msgid "Latency"
+msgstr "الكمون"
+
+#, python-format
+msgid "This page requires the scope: %(scope)s."
+msgstr "تتطلب هذه الصفحة النطاق: %(scope)s."
+
+msgid "Step-up authentication is required for this page."
+msgstr "تتطلب هذه الصفحة مصادقة معززة (step-up)."
+
+msgid "Sign in again"
+msgstr "تسجيل الدخول مرة أخرى"
+
+msgid "The form token is missing or does not match this session."
+msgstr "رمز النموذج مفقود أو لا يطابق هذه الجلسة."
+
+msgid "The identity provider could not complete the login."
+msgstr "تعذّر على مزوّد الهوية إكمال تسجيل الدخول."
+
+msgid "The Web identity provider is not configured."
+msgstr "لم يتم تكوين مزوّد هوية الويب."
+
+msgid "The login could not be completed. Start again."
+msgstr "تعذّر إكمال تسجيل الدخول. ابدأ من جديد."
+

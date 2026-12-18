@@ -20,6 +20,12 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - Four layers, one direction: `app` → `services` → `contracts` / `providers`.
   `cli` uses the sync track (`ChatService` plus the registry's sync client, `openai_chat`
   by default). No module in `contracts` / `providers` / `services` may import `app` or `cli`.
+- `web/` is the optional Web adapter (developer portal + administration console) over the
+  same services and repositories: server-rendered Jinja pages mounted on the FastAPI app
+  when `LLM_CENTER_WEB_ENABLED` is set. It never calls the center's own REST surface over
+  HTTP, and it changes nothing for REST/MCP when disabled. Its login is an OIDC code flow
+  against Keycloak, its session is one HMAC-signed HttpOnly cookie, every POST is
+  CSRF-checked, and retained-content reads need step-up and reuse `ReadContentAction`.
 - Sync/async tracks never import each other: `ChatService` lives in `services/chat.py`,
   `AsyncChatService` in `services/async_.py`; each protocol package keeps its codec shared
   and its clients separate (`providers/openai/{codec,sync,async_}.py`,
@@ -133,6 +139,10 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   principal or an `llm.content:admin` caller may read it, every read is audited, and the
   lightweight CLI never touches it. Usernames, emails, roles and groups are never stored --
   only the opaque principal key `(issuer, subject, type)` plus `client_id` audit metadata.
+- The Web session key (`LLM_CENTER_WEB_SESSION_KEY`) is a `SecretStr`. The session cookie
+  is HttpOnly, `SameSite=Lax`, `Secure` under an https public base URL, and carries no
+  access token, provider secret or content. The ID token is verified locally and then
+  dropped; no token is forwarded to any service.
 
 ## Code style (project-specific summary; full rules in `.claude/rules/`)
 

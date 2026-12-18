@@ -41,6 +41,8 @@ class LlmCenterManifest:
                 "live": f"{base}/livez",
                 "ready": f"{base}/readyz",
             }
+            if config.web_enabled:
+                entry_points["web"] = f"{base}/"
         return AppManifest(
             app_id=Scopes.APP_ID,
             name=config.name,
@@ -111,7 +113,7 @@ class LlmCenterManifest:
                 ),
             ),
             capabilities={
-                "surfaces": ["rest", "mcp", "cli"],
+                "surfaces": ["rest", "mcp", "cli"] + (["web"] if config.web_enabled else []),
                 "streaming": {"rest": "sse"},
                 "quota": {
                     "window_kind": config.quota_window_kind,

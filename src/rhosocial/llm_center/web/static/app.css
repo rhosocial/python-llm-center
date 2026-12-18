@@ -1,0 +1,169 @@
+/* src/rhosocial/llm_center/web/static/app.css
+   Minimal styles for the developer portal and admin console.
+   Layout uses logical properties so Arabic (dir="rtl") mirrors cleanly. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #f7f7f8;
+  --surface: #ffffff;
+  --text: #1c1c1f;
+  --muted: #61616b;
+  --line: #dcdce2;
+  --accent: #2b5bd7;
+  --danger: #b3261e;
+  --radius: 10px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16161a;
+    --surface: #1f1f25;
+    --text: #e8e8ec;
+    --muted: #a5a5b0;
+    --line: #34343d;
+    --accent: #8aa8ff;
+    --danger: #ff8a80;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+}
+
+a { color: var(--accent); }
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+pre { overflow: auto; padding: 0.75rem; background: var(--bg); border-radius: var(--radius); }
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  align-items: center;
+  padding: 0.75rem 1.25rem;
+  background: var(--surface);
+  border-block-end: 1px solid var(--line);
+}
+
+.brand { font-weight: 700; color: var(--text); text-decoration: none; }
+.nav { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.nav a { color: var(--muted); text-decoration: none; }
+.nav a.active, .nav a:hover { color: var(--text); }
+
+.topbar-tools {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+.language { display: flex; gap: 0.35rem; align-items: center; }
+.inline { display: inline; }
+
+.page { max-width: 72rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }
+.footer { padding: 1rem 1.25rem; color: var(--muted); text-align: center; }
+
+h1 { font-size: 1.6rem; margin-block: 0.5rem 1rem; }
+h2 { font-size: 1.15rem; margin-block: 0 0.75rem; }
+h3 { font-size: 1rem; margin-block: 0 0.35rem; text-transform: uppercase; color: var(--muted); }
+
+.hero { margin-block-end: 1rem; }
+.muted { color: var(--muted); }
+.small { font-size: 0.85rem; }
+
+.badge {
+  display: inline-block;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1rem 1.25rem;
+  margin-block-end: 1rem;
+}
+
+.card.error { border-color: var(--danger); }
+.card.error code { color: var(--danger); }
+
+table.data { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+table.data th, table.data td {
+  text-align: start;
+  padding: 0.45rem 0.5rem;
+  border-block-end: 1px solid var(--line);
+  vertical-align: top;
+}
+table.data thead th { color: var(--muted); font-weight: 600; }
+
+.links { margin: 0; padding-inline-start: 1.2rem; }
+
+.form { display: flex; flex-direction: column; gap: 0.5rem; max-width: 44rem; }
+.form select, .form textarea, .language select {
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.45rem 0.55rem;
+}
+.form textarea { resize: vertical; }
+
+button, .button {
+  font: inherit;
+  cursor: pointer;
+  display: inline-block;
+  padding: 0.4rem 0.9rem;
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  text-decoration: none;
+}
+.link-button {
+  border: none;
+  background: none;
+  color: var(--accent);
+  padding: 0.15rem 0.25rem;
+}
+
+.tiles { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 1rem 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--text);
+  text-decoration: none;
+}
+.tile:hover { border-color: var(--accent); }
+
+.answer p { white-space: pre-wrap; }
+.message { margin-block-end: 0.75rem; }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+html[dir="rtl"] .nav,
+html[dir="rtl"] .topbar-tools { flex-direction: row; }
+html[dir="rtl"] .links { padding-inline-start: 1.2rem; }
