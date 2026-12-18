@@ -194,8 +194,9 @@ and the agentplane CLI.
 - Unknown fields are rejected. Non-empty `extensions` are explicitly rejected in this
   slice instead of being ignored. Non-text content parts are rejected.
 - Responses include the normalized assistant message, `finish_reason`, `usage`
-  (`source: provider | estimated`), `cost` (Decimal string, captured price version),
-  `binding`, `fallback` and `trace_id`.
+  (`source: provider | estimated`; cached, reasoning and cache-write counts when the
+  provider reports them), `cost` (Decimal string, captured price version), `binding`,
+  `fallback`, `trace_id`, and the measured `latency_ms` / `ttft_ms`.
 - `fallback` lists the attempted bindings that did not serve, in attempt order (at most two).
   It is empty when the first attempt succeeded.
 - Stream events: `response_started`, `text_delta`, `tool_call_started`,
@@ -272,7 +273,7 @@ models on SQLite.
 | `llm_provider_key_versions` | per-account key versions: reference, fingerprint, status, weight |
 | `llm_model_versions` | catalog model versions, capability snapshot, price version |
 | `llm_price_versions` | immutable captured prices (`numeric`, never float) |
-| `llm_requests` | request metadata: trace id, principal key/client, binding, usage, cost, latency |
+| `llm_requests` | request metadata: trace id, principal key/client, binding, usage, cost, latency, TTFT |
 | `llm_usage_ledger` | append-only accounting entries tied to request and idempotency key |
 | `llm_quota_windows` | fixed-window counters: limit, reserved and used tokens |
 | `llm_quota_policies` | per-scope limits: issuer, subject/client wildcards, window, priority |

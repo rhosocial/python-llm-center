@@ -646,6 +646,7 @@ class AsyncUsageRepository(AsyncRepository):
         cost: Cost,
         latency_ms: int,
         trace_id: str = "",
+        ttft_ms: int | None = None,
     ) -> int:
         """Append the request row and its ledger entry in one transaction."""
         binding = selection.binding
@@ -665,10 +666,13 @@ class AsyncUsageRepository(AsyncRepository):
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,
             cached_tokens=usage.cached_tokens,
+            reasoning_tokens=usage.reasoning_tokens,
+            cache_write_tokens=usage.cache_write_tokens,
             usage_source=usage.source,
             cost_amount=cost.amount,
             cost_currency=cost.currency,
             latency_ms=latency_ms,
+            ttft_ms=ttft_ms,
         )
         ledger = AsyncUsageLedgerRecord(
             principal_issuer=principal.issuer,
@@ -785,14 +789,24 @@ class AsyncUsageRepository(AsyncRepository):
                 rows = await builder.all()
         except Exception as exc:  # noqa: BLE001
             raise self.unavailable("usage storage unavailable", exc) from exc
+        latency_total = sum(row.latency_ms for row in rows)
         return UsageSummary(
             requests=len(rows),
             succeeded=sum(1 for row in rows if row.status == "succeeded"),
             failed=sum(1 for row in rows if row.status == "failed"),
             input_tokens=sum(row.input_tokens for row in rows),
             output_tokens=sum(row.output_tokens for row in rows),
+            cached_tokens=sum(row.cached_tokens for row in rows),
+            reasoning_tokens=sum(row.reasoning_tokens for row in rows),
+            cache_write_tokens=sum(row.cache_write_tokens for row in rows),
             cost_total=sum((row.cost_amount for row in rows), Decimal("0")),
             cost_currency=rows[0].cost_currency if rows else "USD",
+            latency_ms_total=latency_total,
+            average_latency_ms=(
+                (Decimal(latency_total) / Decimal(len(rows))).quantize(Decimal("0.1"))
+                if rows
+                else Decimal("0")
+            ),
         )
 
 

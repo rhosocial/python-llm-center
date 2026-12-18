@@ -89,7 +89,7 @@ class ChatService:
         started_at = time.monotonic()
         self._metrics.request()
         try:
-            response = self.routed_complete(request, trace_id)
+            response = self.routed_complete(request, trace_id, started_at)
         except LlmCenterError as exc:
             self._metrics.error(exc.code, started_at)
             raise
@@ -97,7 +97,9 @@ class ChatService:
         self._metrics.success(started_at)
         return response
 
-    def routed_complete(self, request: ChatRequest, trace_id: str) -> ChatResponse:
+    def routed_complete(
+        self, request: ChatRequest, trace_id: str, started_at: float
+    ) -> ChatResponse:
         """Up to three attempts across the eligible catalog candidates."""
         candidates = self._catalog.candidates(request)
         deadline = Deadline.start(request.deadline_ms)
@@ -124,6 +126,8 @@ class ChatService:
                     reply,
                     trace_id,
                     fallback=tuple(fallbacks),
+                    latency_ms=self.elapsed_ms(started_at),
+                    ttft_ms=self.elapsed_ms(started_at),
                 )
             except BaseException as exc:
                 error = FallbackPolicy.normalized(exc, deadline, request)
@@ -146,6 +150,11 @@ class ChatService:
                 index = next_index
         raise UpstreamUnavailable("no eligible model remained for the request")
 
+    @staticmethod
+    def elapsed_ms(started_at: float) -> int:
+        """Whole milliseconds since a monotonic start, never negative."""
+        return max(0, int((time.monotonic() - started_at) * 1000))
+
     def build_response(
         self,
         request: ChatRequest,
@@ -153,6 +162,8 @@ class ChatService:
         reply: ProviderReply,
         trace_id: str,
         fallback: tuple[ModelBinding, ...] = (),
+        latency_ms: int = 0,
+        ttft_ms: int | None = None,
     ) -> ChatResponse:
         if reply.finish_reason == "content_filter":
             raise ContentFiltered("provider blocked the response by content policy")
@@ -170,6 +181,8 @@ class ChatService:
             binding=selection.binding,
             fallback=fallback,
             trace_id=trace_id,
+            latency_ms=latency_ms,
+            ttft_ms=ttft_ms,
         )
 
     def stream(self, request: ChatRequest, *, trace_id: str = "") -> Iterator[StreamEvent]:
@@ -191,6 +204,7 @@ class ChatService:
         trace_id: str,
     ) -> Iterator[StreamEvent]:
         started_at = time.monotonic()
+        ttft_ms: int | None = None
         self._metrics.request()
         fallbacks: list[ModelBinding] = []
         attempts = 0
@@ -219,19 +233,33 @@ class ChatService:
                     for event in assembler.consume(delta):
                         if ttft_pending:
                             self._metrics.ttft(started_at)
+
+                            ttft_ms = self.elapsed_ms(started_at)
                             ttft_pending = False
                         yield event
                     if isinstance(delta, ProviderFinished):
-                        for event in assembler.finish():
+                        for event in assembler.finish(
+                            latency_ms=self.elapsed_ms(started_at),
+                            ttft_ms=(
+                                ttft_ms if ttft_ms is not None else self.elapsed_ms(started_at)
+                            ),
+                        ):
                             if ttft_pending:
                                 self._metrics.ttft(started_at)
+
+                                ttft_ms = self.elapsed_ms(started_at)
                                 ttft_pending = False
                             yield event
                         self._metrics.success(started_at)
                         return
-                for event in assembler.finish():
+                for event in assembler.finish(
+                    latency_ms=self.elapsed_ms(started_at),
+                    ttft_ms=(ttft_ms if ttft_ms is not None else self.elapsed_ms(started_at)),
+                ):
                     if ttft_pending:
                         self._metrics.ttft(started_at)
+
+                        ttft_ms = self.elapsed_ms(started_at)
                         ttft_pending = False
                     yield event
                 self._metrics.success(started_at)

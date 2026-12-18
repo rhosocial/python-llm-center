@@ -63,6 +63,15 @@ class WireCodec:
             raise UpstreamUnavailable("provider tool call arguments must be a JSON object")
         return parsed
 
+    @staticmethod
+    def token_count(raw: object, label: str) -> int:
+        """A non-negative provider token count, or ``upstream_unavailable``."""
+        if raw is None:
+            return 0
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+            raise UpstreamUnavailable(f"provider usage has invalid {label} token count")
+        return raw
+
     @classmethod
     def parse_usage(cls, raw: object) -> Usage | None:
         """Read OpenAI-shaped token counts; ``None`` when the provider sent none."""
@@ -83,23 +92,28 @@ class WireCodec:
             or output_tokens < 0
         ):
             raise UpstreamUnavailable("provider usage has invalid token counts")
-        cached_tokens = 0
         details = raw.get("prompt_tokens_details")
         if details is None:
             details = raw.get("input_tokens_details")
+        cached_tokens = 0
+        cache_write_tokens = 0
         if isinstance(details, Mapping):
-            cached_raw = details.get("cached_tokens", 0)
-            if cached_raw is None:
-                cached_raw = 0
-            if isinstance(cached_raw, bool) or not isinstance(cached_raw, int) or cached_raw < 0:
-                raise UpstreamUnavailable("provider usage has invalid cached token count")
-            cached_tokens = cached_raw
+            cached_tokens = cls.token_count(details.get("cached_tokens"), "cached")
+            cache_write_tokens = cls.token_count(details.get("cache_write_tokens"), "cache write")
+        output_details = raw.get("completion_tokens_details")
+        if output_details is None:
+            output_details = raw.get("output_tokens_details")
+        reasoning_tokens = 0
+        if isinstance(output_details, Mapping):
+            reasoning_tokens = cls.token_count(output_details.get("reasoning_tokens"), "reasoning")
         if cached_tokens > input_tokens:
             raise UpstreamUnavailable("provider usage cached_tokens exceeds input_tokens")
         return Usage(
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             cached_tokens=cached_tokens,
+            reasoning_tokens=reasoning_tokens,
+            cache_write_tokens=cache_write_tokens,
             source="provider",
         )
 
