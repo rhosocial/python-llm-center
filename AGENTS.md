@@ -16,11 +16,16 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 ## Architecture boundaries
 
 - Four layers, one direction: `app` → `services` → `contracts` / `providers`.
-  `cli` uses the sync track (`ChatService` + `OpenAICompatibleProvider`). No module in
-  `contracts` / `providers` / `services` may import `app` or `cli`.
+  `cli` uses the sync track (`ChatService` plus the registry's sync client, `openai_chat`
+  by default). No module in `contracts` / `providers` / `services` may import `app` or `cli`.
 - Sync/async tracks never import each other: `ChatService` lives in `services/chat.py`,
-  `AsyncChatService` in `services/async_.py`; providers in `providers/openai/sync.py` and
-  `providers/openai/async_.py`. Shared wire translation lives in `providers/openai/codec.py`.
+  `AsyncChatService` in `services/async_.py`; each protocol package keeps its codec shared
+  and its clients separate (`providers/openai/{codec,sync,async_}.py`,
+  `providers/openai_responses/`, `providers/anthropic/`). Shared wire translation lives in
+  `providers/wire.py` and the protocol-neutral `codec.py` modules.
+- `providers/registry.py` maps stable protocol names (`openai_chat` default,
+  `openai_responses`, `anthropic_messages`) to settings and client factories. A new wire
+  protocol plugs in there and is only added from a confirmed public specification.
 - Protocol adapters are thin: agentplane `ActionSpec`s (`app/application.py`) parse typed
   inputs through `ContractInput.from_protocol_data` and call the async service. Validation
   stays in Pydantic models, never in shells/controllers.

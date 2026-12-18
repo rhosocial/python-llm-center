@@ -23,8 +23,9 @@ top of the same storage; the default deployment keeps no content.
 src/rhosocial/llm_center/
 ├── contracts/          provider-neutral request/response/stream models, errors, catalog,
 │                       cost (Decimal), tokens, deadline, quota, content policy, principal
-├── providers/          provider boundary; openai/ holds the shared codec/SSE decoder and
-│                       sync + async httpx clients
+├── providers/          provider boundary; openai/ (chat completions), openai_responses/,
+│                       anthropic/ codecs and sync + async httpx clients, and registry.py
+│                       for the stable protocol names (openai_chat is the default)
 ├── services/           ChatService / AsyncChatService: selection, deadline, usage fallback,
 │                       cost, stream assembly, accounting ports
 ├── app/                agentplane AsyncApplication, manifest, config, REST/SSE/MCP/CLI mounting
@@ -76,6 +77,34 @@ python -m rhosocial.llm_center
 Console script: `llm-center-demo`. Interactive commands: `/help`, `/clear`, `/exit`, `/quit`.
 Use `--api-key-env NAME` to read the key from a differently named environment variable;
 keys are never passed as command-line values and are never printed.
+
+## Provider protocols
+
+Three wire protocols sit behind the same normalized `ProviderCall` / `ProviderReply` /
+`ProviderDelta` types and the same error vocabulary:
+
+| Stable name | Wire protocol | Endpoint |
+|---|---|---|
+| `openai_chat` (default) | OpenAI-compatible chat completions | `POST {base_url}/chat/completions` |
+| `openai_responses` | OpenAI Responses API | `POST {base_url}/responses` |
+| `anthropic_messages` | Anthropic Messages API | `POST {base_url}/messages` |
+
+Select one with `LLM_CENTER_PROVIDER_PROTOCOL`; `openai_chat` is the default, so existing
+deployments and the lightweight CLI are unchanged. `anthropic_messages` sends `x-api-key`
+and `anthropic-version` (configurable with `LLM_CENTER_ANTHROPIC_VERSION`) instead of a
+bearer token.
+
+Each protocol has a pure codec (payload building, reply parsing, SSE stream decoding,
+error mapping) plus independent sync and async httpx clients. `providers/registry.py`
+maps the stable names to settings and client factories; the factories load only the
+requested track. Non-streaming and streaming calls both support text, tool calls, usage
+and error normalization (rate limit with `Retry-After`, context length, content filter,
+invalid request, timeout, unavailable, malformed replies).
+
+A future protocol plugs in at the registry: add a codec package under
+`providers/<protocol>/`, extend the protocol name type, and register the name with its
+settings/client branches. Protocols are only added from a confirmed public specification;
+nothing is inferred or invented.
 
 ## Agentplane application
 
@@ -225,8 +254,10 @@ Semantics:
 
 ### Configuration variables
 
-`LLM_CENTER_NAME`, `LLM_CENTER_PROVIDER_NAME`, `LLM_CENTER_PROVIDER_BASE_URL`,
-`LLM_CENTER_PROVIDER_API_KEY` (kept as `SecretStr`), `LLM_CENTER_MODEL_ID`,
+`LLM_CENTER_NAME`, `LLM_CENTER_PROVIDER_NAME`, `LLM_CENTER_PROVIDER_PROTOCOL`
+(`openai_chat` | `openai_responses` | `anthropic_messages`), `LLM_CENTER_PROVIDER_BASE_URL`,
+`LLM_CENTER_PROVIDER_API_KEY` (kept as `SecretStr`), `LLM_CENTER_ANTHROPIC_VERSION`,
+`LLM_CENTER_MODEL_ID`,
 `LLM_CENTER_UPSTREAM_MODEL`, `LLM_CENTER_MODEL_REVISION`,
 `LLM_CENTER_MODEL_DISPLAY_NAME`, `LLM_CENTER_CONTEXT_WINDOW`,
 `LLM_CENTER_MODEL_MAX_OUTPUT_TOKENS`, `LLM_CENTER_TOOL_CALLING`,

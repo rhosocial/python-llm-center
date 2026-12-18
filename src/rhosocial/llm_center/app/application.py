@@ -56,7 +56,7 @@ from ..contracts.models import (
 from ..contracts.principal import PrincipalKey
 from ..contracts.scopes import Scopes
 from ..providers.base import AsyncChatProvider
-from ..providers.openai.async_ import AsyncOpenAICompatibleProvider
+from ..providers.registry import ProviderRegistry
 from ..services.accounting import AsyncRequestAccounting
 from ..services.async_ import AsyncChatService
 from ..storage.content import AsyncContentRepository, ContentCipher, EnvContentKeyProvider
@@ -168,7 +168,10 @@ class LlmCenterApp:
         chat_provider: AsyncChatProvider = (
             provider
             if provider is not None
-            else AsyncOpenAICompatibleProvider(settings.openai_settings())
+            else ProviderRegistry.async_provider(
+                settings.provider_protocol,
+                settings.provider_settings(),
+            )
         )
         content: AsyncContentRepository | None = None
         content_policy = settings.content_policy()

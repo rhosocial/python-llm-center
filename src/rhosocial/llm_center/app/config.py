@@ -19,6 +19,12 @@ from ..contracts.models import (
 )
 from ..contracts.quota import QuotaPolicy, WindowKind
 from ..providers.openai.settings import OpenAICompatibleSettings
+from ..providers.registry import (
+    ProviderConnection,
+    ProviderProtocolName,
+    ProviderRegistry,
+    ProviderSettings,
+)
 
 
 class LlmCenterConfig(BaseModel):
@@ -33,8 +39,10 @@ class LlmCenterConfig(BaseModel):
 
     name: str = Field(default="LLM Center", min_length=1, max_length=200)
     provider_name: str = Field(default="openai-compatible", min_length=1, max_length=64)
+    provider_protocol: ProviderProtocolName = "openai_chat"
     base_url: str = Field(default="https://api.openai.com/v1", min_length=8)
     api_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    anthropic_version: str = Field(default="2023-06-01", min_length=1, max_length=32)
     model_id: str = Field(default="default", min_length=1, max_length=200)
     upstream_model: str = Field(default="gpt-4o-mini", min_length=1, max_length=200)
     revision: str = Field(default="1", min_length=1, max_length=64)
@@ -90,8 +98,10 @@ class LlmCenterConfig(BaseModel):
         raw: dict[str, object] = {
             "name": source.get("LLM_CENTER_NAME", "LLM Center"),
             "provider_name": source.get("LLM_CENTER_PROVIDER_NAME", "openai-compatible"),
+            "provider_protocol": source.get("LLM_CENTER_PROVIDER_PROTOCOL", "openai_chat"),
             "base_url": source.get("LLM_CENTER_PROVIDER_BASE_URL", "https://api.openai.com/v1"),
             "api_key": source.get("LLM_CENTER_PROVIDER_API_KEY", ""),
+            "anthropic_version": source.get("LLM_CENTER_ANTHROPIC_VERSION", "2023-06-01"),
             "model_id": source.get("LLM_CENTER_MODEL_ID", "default"),
             "upstream_model": source.get("LLM_CENTER_UPSTREAM_MODEL", "gpt-4o-mini"),
             "revision": source.get("LLM_CENTER_MODEL_REVISION", "1"),
@@ -130,6 +140,22 @@ class LlmCenterConfig(BaseModel):
             base_url=self.base_url,
             api_key=self.api_key,
             provider_name=self.provider_name,
+        )
+
+    def provider_connection(self) -> ProviderConnection:
+        """Protocol-independent connection data for the provider registry."""
+        return ProviderConnection(
+            base_url=self.base_url,
+            api_key=self.api_key,
+            provider_name=self.provider_name,
+            anthropic_version=self.anthropic_version,
+        )
+
+    def provider_settings(self) -> ProviderSettings:
+        """Settings of the configured provider protocol (``openai_chat`` by default)."""
+        return ProviderRegistry.settings_for(
+            self.provider_protocol,
+            self.provider_connection(),
         )
 
     def model_descriptor(self) -> ModelDescriptor:

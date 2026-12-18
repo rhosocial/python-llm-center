@@ -11,18 +11,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any, NoReturn
+from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
 
-from ...contracts.errors import (
-    ContentFiltered,
-    ContextLengthExceeded,
-    InvalidRequest,
-    UpstreamRateLimited,
-    UpstreamTimeout,
-    UpstreamUnavailable,
-)
+from ...contracts.errors import ContentFiltered, UpstreamUnavailable
 from ...contracts.inputs import ContractInput
 from ...contracts.models import (
     AssistantMessage,
@@ -43,9 +36,10 @@ from ..base import (
     ProviderToolCallFinished,
     ProviderToolCallStarted,
 )
+from ..wire import SSEDecoder, WireCodec
 
 
-class OpenAICodec:
+class OpenAICodec(WireCodec):
     """Provider-neutral data in, OpenAI-compatible chat completions data out."""
 
     #: Content-part types accepted in a normalized assistant reply.
@@ -126,20 +120,6 @@ class OpenAICodec:
         return {"type": "function", "function": {"name": choice.name}}
 
     @classmethod
-    def parse_arguments(cls, raw: str) -> dict[str, Any]:
-        """Parse a provider tool-call argument string as a JSON object."""
-        text = raw.strip()
-        if not text:
-            return {}
-        try:
-            parsed = json.loads(text)
-        except ValueError as exc:
-            raise UpstreamUnavailable("provider tool call arguments are not valid JSON") from exc
-        if not isinstance(parsed, dict):
-            raise UpstreamUnavailable("provider tool call arguments must be a JSON object")
-        return parsed
-
-    @classmethod
     def map_finish_reason(cls, raw: object) -> FinishReason:
         if raw == "stop":
             return "stop"
@@ -152,46 +132,6 @@ class OpenAICodec:
         raise UpstreamUnavailable(
             "provider returned an unsupported finish_reason",
             details={"finish_reason": str(raw)[:64]},
-        )
-
-    @classmethod
-    def parse_usage(cls, raw: object) -> Usage | None:
-        """Read provider-reported token counts; ``None`` when the provider sent none."""
-        if raw is None:
-            return None
-        if not isinstance(raw, Mapping):
-            raise UpstreamUnavailable("provider usage is not an object")
-        input_tokens = raw.get("prompt_tokens", raw.get("input_tokens"))
-        output_tokens = raw.get("completion_tokens", raw.get("output_tokens"))
-        if input_tokens is None and output_tokens is None:
-            return None
-        if (
-            isinstance(input_tokens, bool)
-            or not isinstance(input_tokens, int)
-            or input_tokens < 0
-            or isinstance(output_tokens, bool)
-            or not isinstance(output_tokens, int)
-            or output_tokens < 0
-        ):
-            raise UpstreamUnavailable("provider usage has invalid token counts")
-        cached_tokens = 0
-        details = raw.get("prompt_tokens_details")
-        if details is None:
-            details = raw.get("input_tokens_details")
-        if isinstance(details, Mapping):
-            cached_raw = details.get("cached_tokens", 0)
-            if cached_raw is None:
-                cached_raw = 0
-            if isinstance(cached_raw, bool) or not isinstance(cached_raw, int) or cached_raw < 0:
-                raise UpstreamUnavailable("provider usage has invalid cached token count")
-            cached_tokens = cached_raw
-        if cached_tokens > input_tokens:
-            raise UpstreamUnavailable("provider usage cached_tokens exceeds input_tokens")
-        return Usage(
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            cached_tokens=cached_tokens,
-            source="provider",
         )
 
     @classmethod
@@ -279,118 +219,23 @@ class OpenAICodec:
                 ) from exc
         return calls
 
-    @classmethod
-    def parse_retry_after(cls, raw: object) -> float | None:
-        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-            value = float(raw)
-            return value if value >= 0 else None
-        if not isinstance(raw, str):
-            return None
-        try:
-            value = float(raw.strip())
-        except ValueError:
-            return None
-        return value if value >= 0 else None
 
-    @classmethod
-    def raise_for_upstream(
-        cls,
-        status: int,
-        headers: Mapping[str, str],
-        body: str,
-    ) -> NoReturn:
-        """Turn an HTTP failure from the upstream into a normalized error."""
-        upstream_code = ""
-        upstream_message = ""
-        try:
-            parsed = json.loads(body) if body else None
-        except ValueError:
-            parsed = None
-        if isinstance(parsed, Mapping):
-            error = parsed.get("error")
-            if isinstance(error, Mapping):
-                raw_code = error.get("code") or error.get("type")
-                if raw_code is not None:
-                    upstream_code = str(raw_code)[:80]
-                raw_message = error.get("message")
-                if isinstance(raw_message, str):
-                    upstream_message = raw_message[:300]
-            elif isinstance(error, str):
-                upstream_message = error[:300]
-        details: dict[str, Any] = {"upstream_status": status}
-        if upstream_code:
-            details["upstream_code"] = upstream_code
-        if upstream_message:
-            details["upstream_message"] = upstream_message
-        message = f"provider returned HTTP {status}"
-        if upstream_code:
-            message += f" ({upstream_code})"
-        lowered = f"{upstream_code} {upstream_message}".lower()
-        if status == 429:
-            retry_after = cls.parse_retry_after(headers.get("retry-after"))
-            raise UpstreamRateLimited(message, details=details, retry_after=retry_after)
-        if status in (408, 504):
-            raise UpstreamTimeout(message, details=details)
-        if status == 400:
-            if any(
-                token in lowered
-                for token in (
-                    "context_length",
-                    "context length",
-                    "maximum context",
-                    "context window",
-                    "too many tokens",
-                )
-            ):
-                raise ContextLengthExceeded(message, details=details)
-            if any(
-                token in lowered
-                for token in ("content_filter", "content filter", "content policy", "safety")
-            ):
-                raise ContentFiltered(message, details=details)
-            raise InvalidRequest(message, details=details)
-        raise UpstreamUnavailable(message, details=details)
-
-
-class OpenAIStreamDecoder:
+class OpenAIStreamDecoder(SSEDecoder):
     """Accumulate chat-completions stream chunks into normalized deltas."""
 
     def __init__(self) -> None:
+        super().__init__()
         self._tool_calls: dict[int, dict[str, Any]] = {}
         self._finish_reason: FinishReason | None = None
         self._usage: Usage | None = None
         self._finished = False
-        self._done = False
 
     @property
     def finished(self) -> bool:
         return self._finished
 
-    @property
-    def done(self) -> bool:
-        """Whether the provider sent the SSE ``[DONE]`` sentinel."""
-        return self._done
-
-    def feed_sse_line(self, line: str) -> list[ProviderDelta]:
-        """Consume one SSE line; ``[DONE]`` marks the stream complete."""
-        if self._finished or self._done:
-            return []
-        stripped = line.strip()
-        if not stripped or stripped.startswith(":") or not stripped.startswith("data:"):
-            return []
-        data_text = stripped[5:].strip()
-        if not data_text:
-            return []
-        if data_text == "[DONE]":
-            self._done = True
-            return []
-        try:
-            chunk = json.loads(data_text)
-        except ValueError as exc:
-            raise UpstreamUnavailable("provider stream sent malformed JSON") from exc
-        if not isinstance(chunk, Mapping):
-            raise UpstreamUnavailable("provider stream chunk is not a JSON object")
-        return self.feed(chunk)
+    def accepts_input(self) -> bool:
+        return not (self._finished or self.done)
 
     def feed(self, chunk: Mapping[str, Any]) -> list[ProviderDelta]:
         if self._finished:

@@ -36,7 +36,7 @@ from ..contracts.models import (
     UsageEvent,
 )
 from ..providers.base import ChatProvider
-from ..providers.openai.sync import OpenAICompatibleProvider
+from ..providers.registry import ProviderRegistry
 from ..services.chat import ChatService
 
 
@@ -137,7 +137,10 @@ class LightweightCli:
         if self._provider is not None:
             provider = self._provider
         else:
-            provider = OpenAICompatibleProvider(config.openai_settings())
+            provider = ProviderRegistry.sync_provider(
+                config.provider_protocol,
+                config.provider_settings(),
+            )
         return ChatService(config.catalog(), provider)
 
     def main(self, argv: Sequence[str] | None = None) -> int:
