@@ -66,6 +66,14 @@
     listing, and the step-up content read (fresh vs stale `auth_time`) with its audit row
     plus principal scoping. Keycloak itself is exercised only over `httpx.MockTransport`
     with a locally generated RSA key -- never a real issuer.
+  - `tests/test_delegation.py`: delegated-link contracts (scope allowlist refusal of
+    every `llm.content:*` scope, TTL/use bounds, token minimum length, no token fields on
+    the views), storage (only the SHA-256 hash stored, one-time redemption, expiry,
+    revocation, `max_uses`, unknown-token audit, metadata-only listing), the REST
+    create/list/revoke scope matrix with the one-time token answer, unauthenticated
+    delegated usage over REST and MCP (spent, expired, unknown, missing usage scope, no
+    storage), and the one-time Web page (valid render, consumed second view, 410
+    terminal page, `Referrer-Policy: no-referrer`, no token leak).
 - `tests/test_postgres_operational_state_round_trip` (in `tests/test_postgres_integration.py`)
   is opt-in: it runs the real migrations and repositories against a scratch schema on a
   real PostgreSQL server when `LLM_CENTER_TEST_POSTGRES_HOST` is set, and is skipped

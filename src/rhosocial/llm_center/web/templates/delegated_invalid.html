@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Delegated link unavailable") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<section class="card error" role="alert">
+  <h1>{{ _("Delegated link unavailable") }}</h1>
+  <p>{{ message }}</p>
+  <p class="muted">{{ _("Ask the person who issued the link for a new one.") }}</p>
+</section>
+{% endblock %}

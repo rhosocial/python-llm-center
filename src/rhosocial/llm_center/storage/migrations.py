@@ -115,6 +115,12 @@ class LlmMigrator:
                 ),
             ),
         ),
+        Migration(
+            version=7,
+            name="delegated access links and use audit",
+            tables=LlmSchema.DELEGATION_MODELS,
+            indexes=LlmSchema.DELEGATION_INDEXES,
+        ),
     )
 
     def __init__(self, backend: Any, *, schema: str | None = LlmSchema.SCHEMA) -> None:

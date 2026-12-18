@@ -65,6 +65,13 @@ cli/        (standalone lightweight CLI; sync track only)
   `AsyncUsageRepository` for the caller's own principal, and a caller with
   `llm.usage:read` may filter across principals. Content is never rendered there; the
   step-up content link appears only with `llm.content:read`.
+- `/delegated/{token}` is the one page that needs no session: a delegated link is the
+  credential, one use is consumed per open, and it renders that principal's usage
+  summary and recent request metadata through `AsyncDelegatedAccessService` (the same
+  service REST and MCP use). It sends `Referrer-Policy: no-referrer`, never echoes the
+  token, and renders one 410 terminal page for unknown, expired, revoked and exhausted
+  links. It is our own route: agentplane's delegated pages model approve/deny/execute
+  with subject binding and CSRF, which a one-shot read does not have.
 - `/admin/usage` (scope `llm.usage:read`) aggregates the request rows into bounded UTC
   hour/day buckets (7 days by default, 90 at most) with totals, per-model/per-status
   tables and server-rendered SVG charts -- no JavaScript and no dialect date functions
@@ -97,7 +104,7 @@ cli/        (standalone lightweight CLI; sync track only)
 - `app_id="llm"`; scopes `llm.chat:invoke`, `llm.embeddings:invoke`, `llm.models:read`,
   `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`,
   `llm.quota:admin`, `llm.content:read`, `llm.content:admin`, `llm.evals:admin`,
-  `llm.evals:read`, `llm.metrics:read`.
+  `llm.evals:read`, `llm.metrics:read`, `llm.delegated:create`.
 - Auth: Keycloak-issued short-lived JWTs verified locally via JWKS
   (`AsyncKeycloakResolver`). Without issuer config, an empty in-memory directory rejects
   every token.
@@ -120,7 +127,8 @@ cli/        (standalone lightweight CLI; sync track only)
   `llm_provider_accounts`, `llm_provider_key_versions`, `llm_model_versions`,
   `llm_price_versions`, `llm_requests`, `llm_usage_ledger`, `llm_quota_windows`,
   `llm_quota_policies`, `llm_idempotency_keys`, `llm_eval_scores`,
-  `llm_content_records`, `llm_content_audit`, `llm_schema_migrations`. Never store
+  `llm_content_records`, `llm_content_audit`, `llm_delegated_links`,
+  `llm_delegated_uses`, `llm_schema_migrations`. Never store
   plaintext credentials, prompt/response content or user profile data.
 - Key versions are the BYOK rotation unit: at most one `active` per account, enforced by
   the repository (retire the previous one in the same transaction); the account row keeps
@@ -144,9 +152,12 @@ cli/        (standalone lightweight CLI; sync track only)
   (`migrate --create-schema`, `inspect`, `drop`). No ad-hoc DDL in request paths.
 - Administration is ActionSpec surfaces (`providers.upsert`, `providers.keys.*`,
   `providers.list/get/known/disable/delete`, `models.upsert`, `prices.upsert`,
-  `usage.summary`, `quota.policies.*`, `evals.record`, `evals.summary`) with explicit
-  admin/read scopes; without storage they answer 503 rather than silently succeeding. The
-  key-version, quota-policy and eval actions are REST-only.
+  `usage.summary`, `quota.policies.*`, `evals.record`, `evals.summary`,
+  `delegated.create/list/revoke`) with explicit admin/read scopes; without storage they
+  answer 503 rather than silently succeeding. The key-version, quota-policy, eval and
+  delegated-management actions are REST-only. `delegated.usage` is the deliberate
+  exception: anonymous (`credential="none"`, no scopes), mounted on REST and MCP, because
+  the delegated token in the request body/arguments is its whole authority.
 - The storage seam is async-only (async dispatch + async pool; the CLI has no DB). Do not
   add a sync twin for symmetry.
 

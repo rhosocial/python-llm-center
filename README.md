@@ -26,6 +26,8 @@ strict base64) when the model descriptor declares image input; file sources and
 audio/video/document parts are refused. An optional server-rendered Web surface (Jinja,
 behind `LLM_CENTER_WEB_ENABLED`) adds a developer portal and an administration console
 with OIDC login, CSRF-checked forms, step-up content reads and six-language catalogs.
+One-time delegated access links let a user read their own usage on Web, REST or MCP
+without an account in the center; the token is stored only as its SHA-256 hash.
 
 ## Layout
 
@@ -195,16 +197,22 @@ bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer,
 | REST admin | `POST /v1/admin/eval-scores` | scope `llm.evals:admin`; record one Decimal score |
 | REST admin | `GET /v1/admin/eval-scores` | scope `llm.evals:read`; per-metric/source summary |
 | REST admin | `GET /v1/admin/content/{request_id}` | scope `llm.content:read`; own content, `llm.content:admin` crosses principals |
+| REST admin | `POST /v1/admin/delegated-links` | scope `llm.delegated:create`; returns the one-time token and Web URL |
+| REST admin | `GET /v1/admin/delegated-links` | scope `llm.delegated:create`; metadata only, never a token |
+| REST admin | `POST /v1/admin/delegated-links/{link_id}/revoke` | scope `llm.delegated:create`; idempotent |
+| REST | `POST /v1/delegated/usage` | no bearer: the delegated token in the body is the credential |
+| MCP | `llm_delegated_usage` | same token-in-arguments semantics; one-time delegated credential |
 | MCP admin | `llm_providers_upsert`, `llm_providers_list`, `llm_providers_get`, `llm_providers_known`, `llm_models_upsert`, `llm_prices_upsert`, `llm_usage_summary`, `llm_evals_record`, `llm_evals_summary` | same actions over MCP |
 | Manifest | `GET /.well-known/agent-app.json` | `app_id="llm"`, permissions, capabilities |
 | Probes | `/livez`, `/readyz` | mounted by the agentplane REST surface |
 | Web | `/`, `/models`, `/docs`, `/playground`, `/requests`, `/requests/{request_id}` | optional (`LLM_CENTER_WEB_ENABLED`); signed session cookie from OIDC login; the request log is metadata only |
+| Web | `/delegated/{token}` | one-time, login-free read-only usage page; consumes one use, `Referrer-Policy: no-referrer` |
 | Web admin | `/admin`, `/admin/usage`, `/admin/providers`, `/admin/content/{request_id}` | admin scopes; usage aggregation needs `llm.usage:read`; content read needs step-up and is audited |
 
 App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.embeddings:invoke`,
 `llm.models:read`, `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`,
 `llm.usage:read`, `llm.quota:admin`, `llm.content:read`, `llm.content:admin`,
-`llm.evals:admin`, `llm.evals:read`, `llm.metrics:read`.
+`llm.evals:admin`, `llm.evals:read`, `llm.metrics:read`, `llm.delegated:create`.
 
 REST conventions: list endpoints paginate with bounded `limit`/`offset` and return `total`;
 `Idempotency-Key` may replace the body `idempotency_key` (a mismatch is 422); SSE emits
@@ -258,6 +266,14 @@ REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session k
   `/api/docs` (`/api/redoc`, `/api/openapi.json`) so the portal owns `/docs`.
 - **Security**: Jinja autoescaping for every page, a Content-Security-Policy header,
   `Cache-Control: no-store`, no secrets or content in logs.
+- **Delegated page**: `/delegated/{token}` is the login-free, read-only page of a
+  delegated link. It consumes one use, renders that principal's usage summary and recent
+  request metadata, sends `Referrer-Policy: no-referrer` (the token is in the path, so the
+  page neither offers the language switcher nor a login link carrying it), and answers the
+  same 410 terminal page for unknown, expired, revoked and exhausted links so it is not an
+  existence oracle. It is our own route, not agentplane's delegated confirmation pages:
+  those model an approve/deny/execute lifecycle with subject binding and CSRF, while this
+  page is a one-shot read whose only transition is "consume a use".
 
 ### Chat contract (P0)
 
@@ -376,6 +392,8 @@ models on SQLite.
 | `llm_content_records` | optional encrypted request/response content with TTL |
 | `llm_content_audit` | content reads and purges (never content) |
 | `llm_eval_scores` | evaluation metric name, Decimal score, source and request id |
+| `llm_delegated_links` | delegated links: SHA-256 token hash, principal key, scopes, purpose, state, uses, expiry |
+| `llm_delegated_uses` | append-only redemption audit: link, channel, outcome, actor key and time (never a token) |
 | `llm_schema_migrations` | applied migration versions (the migrator's history) |
 
 Guarantees and boundaries:
@@ -447,6 +465,38 @@ Semantics:
 - Purge: `llm-center-db purge-content` drops month partitions older than the TTL and
   deletes remaining expired rows, writing a count-only audit entry.
   `llm-center-db partitions --months-ahead N` pre-creates future months.
+
+## Delegated access
+
+A delegated link is a one-time (or bounded-use), short-lived, scope-limited credential
+issued for one principal: the user opens it on Web, REST or MCP and sees their own usage
+information without an account in the center. It is the console-to-application handoff of
+the surfaces design, not a second login system.
+
+- **Issue**: `POST /v1/admin/delegated-links` (scope `llm.delegated:create`) takes the
+  principal key, a scope subset, a purpose, `ttl_seconds` (60..3600, default 600) and
+  `max_uses` (1..10, default 1). The answer carries the plaintext token and the ready Web
+  URL exactly once. `GET /v1/admin/delegated-links` lists links (metadata only) and
+  `POST /v1/admin/delegated-links/{link_id}/revoke` revokes one.
+- **Token**: `secrets.token_urlsafe(32)` (256 bits), stored only as its SHA-256 hex digest
+  (unique). No listing, error or log ever carries it; acceptance compares the digest in
+  constant time as well as by index lookup.
+- **Scopes**: delegated links may carry only `llm.usage:read` and `llm.models:read`.
+  Every `llm.content:*` scope is refused at creation, and so is `llm.delegated:create`:
+  a delegated credential can neither read retained content nor mint another link.
+- **Redeem**: one transaction checks state, expiry and `used_count < max_uses`, increments
+  the count, marks the link `exhausted` at its last use and appends an audit row. A spent
+  token never works twice.
+- **Surfaces**: `POST /v1/delegated/usage` and MCP `llm_delegated_usage` take the token in
+  the body/arguments -- it is the credential, so the action declares `credential="none"`
+  and no scopes (like a password-reset link), and no end-user token is required or
+  forwarded. The Web page `/delegated/{token}` consumes one use per open.
+- **Errors**: an unknown token is `invalid_request` (422); a known link that is expired,
+  revoked or exhausted is `not_entitled` (403) with `details.reason`. The Web page
+  collapses all four into one 410 page so it is not an existence oracle.
+- **Audit**: every attempt is a row in `llm_delegated_uses` (link or none, channel
+  `web`/`rest`/`mcp`, outcome, actor key when the channel had an identity, time) -- never
+  the token.
 
 ## Operational metrics
 

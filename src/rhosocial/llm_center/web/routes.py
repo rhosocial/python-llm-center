@@ -37,6 +37,7 @@ from ..app.actions import ReadContentAction
 from ..app.config import LlmCenterConfig
 from ..contracts.admin import UsageQuery
 from ..contracts.content import ContentReadInput
+from ..contracts.errors import InvalidRequest, NotEntitled
 from ..contracts.models import ChatRequest, ChatResponse, Message, TextPart
 from ..contracts.observability import (
     RequestLogEntry,
@@ -45,6 +46,7 @@ from ..contracts.observability import (
 )
 from ..contracts.scopes import Scopes
 from ..services.async_ import AsyncChatService
+from ..services.delegation import AsyncDelegatedAccessService
 from ..storage.content import AsyncContentRepository
 from ..storage.repositories import AsyncCatalogRepository, AsyncUsageRepository
 from .charts import UsageCharts
@@ -235,6 +237,7 @@ class WebRoutes:
         content: AsyncContentRepository | None = None,
         catalog: AsyncCatalogRepository | None = None,
         usage: AsyncUsageRepository | None = None,
+        delegation: AsyncDelegatedAccessService | None = None,
         i18n: WebI18n | None = None,
         templates: WebTemplates | None = None,
         clock: Clock | None = None,
@@ -245,6 +248,7 @@ class WebRoutes:
         self._content = content
         self._catalog = catalog
         self._usage = usage
+        self._delegation = delegation
         self._clock = clock or SystemClock()
         self._i18n = i18n or WebI18n.discover()
         self._templates = templates or WebTemplates(self._i18n)
@@ -269,6 +273,7 @@ class WebRoutes:
         )
         routes: tuple[tuple[str, Any, list[str]], ...] = (
             ("/health", self.health, ["GET"]),
+            ("/delegated/{token}", self.delegated, ["GET"]),
             ("/login", self.login, ["GET"]),
             ("/callback", self.callback, ["GET"]),
             ("/logout", self.logout, ["POST"]),
@@ -304,6 +309,61 @@ class WebRoutes:
     async def health(self) -> dict[str, str]:
         """A plain liveness alias; the REST probes stay authoritative."""
         return {"status": "ok"}
+
+    # ---- delegated access --------------------------------------------------
+
+    async def delegated(self, request: Request, token: str) -> Response:
+        """The one-time, read-only usage page opened by a delegated link.
+
+        No login is required or started: the token in the path is the whole
+        credential, and one use is consumed on every successful open, so a
+        second visit renders the terminal page. The token is never passed to
+        the template, an error message or a log line here -- the page only
+        receives the redeemed usage view.
+        """
+        if self._delegation is None:
+            raise ServiceUnavailable("operational storage is not configured")
+        session = self.session(request)
+        try:
+            view = await self._delegation.redeem_usage(
+                token,
+                channel="web",
+                actor=session.principal if session is not None else None,
+            )
+        except (InvalidRequest, NotEntitled) as exc:
+            return self.delegated_invalid(request, exc)
+        response = self.render(
+            request,
+            "delegated_usage.html",
+            delegated_page=True,
+            path="/",
+            view=view,
+        )
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    def delegated_invalid(self, request: Request, exc: AgentplaneError) -> Response:
+        """One terminal page for every unusable link.
+
+        Unknown, expired, revoked and exhausted links answer alike (410, one
+        message) so the page is not an existence oracle; the REST and MCP
+        surfaces keep their documented error distinction for programmatic
+        clients. The exception's own message never carries the token.
+        """
+        response = self.render(
+            request,
+            "delegated_invalid.html",
+            status=410,
+            delegated_page=True,
+            path="/",
+            code=exc.code,
+            message=self.translate(
+                request,
+                "This link is invalid, expired, revoked or already used.",
+            ),
+        )
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     # ---- login flow --------------------------------------------------------
 
@@ -693,6 +753,7 @@ class WebRoutes:
         error: PageError | None = None,
         action_href: str | None = None,
         action_label: str | None = None,
+        path: str | None = None,
         **context: Any,
     ) -> Response:
         """Render one real template with the language of this request."""
@@ -712,7 +773,7 @@ class WebRoutes:
             languages=self._i18n.languages(),
             session=session,
             csrf_token=session.csrf_token if session is not None else "",
-            path=request.url.path,
+            path=path or request.url.path,
             static_prefix=self.STATIC_PREFIX,
             admin_scopes=self.ADMIN_SCOPES,
             error=error,

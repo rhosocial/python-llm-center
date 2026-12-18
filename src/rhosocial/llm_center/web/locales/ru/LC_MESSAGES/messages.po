@@ -438,3 +438,35 @@ msgstr "Версия цены"
 msgid "Your requests, newest first. Content is never shown here."
 msgstr "Ваши запросы, сначала новые. Содержимое здесь никогда не отображается."
 
+msgid "Delegated access"
+msgstr "Делегированный доступ"
+
+msgid ""
+"This read-only page was opened with a one-time delegated link. It shows one "
+"principal's usage and never any request content."
+msgstr "Эта страница только для чтения открыта по одноразовой делегированной ссылке. Она показывает использование одного субъекта и никогда не показывает содержимое запросов."
+
+msgid "Issuer"
+msgstr "Издатель"
+
+msgid "Subject"
+msgstr "Субъект"
+
+msgid "Type"
+msgstr "Тип"
+
+msgid "Usage summary"
+msgstr "Сводка использования"
+
+msgid "Recent requests"
+msgstr "Последние запросы"
+
+msgid "Delegated link unavailable"
+msgstr "Делегированная ссылка недоступна"
+
+msgid "This link is invalid, expired, revoked or already used."
+msgstr "Эта ссылка недействительна, истекла, отозвана или уже использована."
+
+msgid "Ask the person who issued the link for a new one."
+msgstr "Запросите новую ссылку у того, кто её выдал."
+
