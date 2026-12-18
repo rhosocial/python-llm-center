@@ -24,6 +24,7 @@ from rhosocial.activerecord.backend.expression.types import (
     DateTimeType,
     DecimalType,
     JsonType,
+    TextType,
     VarCharType,
 )
 from rhosocial.activerecord.base import (
@@ -554,6 +555,86 @@ class AsyncDelegatedUseRecord(UtcTimestampMixin, AsyncActiveRecord):
     actor_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     actor_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     actor_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"
+    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncSystemSettingRecord(UtcTimestampMixin, AsyncActiveRecord):
+    """One stored deployment setting; a secret value is encrypted text.
+
+    ``key`` is the registry key and the primary key: one row per setting, so a
+    write is an upsert by key. ``value`` is plain text for an ordinary setting
+    and an AES-GCM envelope for a secret one (``is_secret`` records which);
+    the plaintext of a secret never reaches this table.
+    """
+
+    __table_name__ = "llm_system_settings"
+    __primary_key__ = "key"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    key: Annotated[str, UseSqlType(VarCharType(length=100))] = ""
+    value: Annotated[str, UseSqlType(TextType())] = ""
+    is_secret: bool = False
+    updated_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncConfigAuditRecord(UtcTimestampMixin, AsyncActiveRecord):
+    """One configuration event: who changed which setting, never its value.
+
+    Secret values are never written here: a ``set`` of a secret records only
+    that it happened, and the session events record the session id.
+    """
+
+    __table_name__ = "llm_config_audit"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    actor_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    actor_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    action: Annotated[str, UseSqlType(VarCharType(length=32))] = "set"
+    setting_key: Annotated[str, UseSqlType(VarCharType(length=100))] = ""
+    detail: Annotated[str, UseSqlType(TextType())] = ""
+    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncConfigSessionRecord(UtcTimestampMixin, AsyncActiveRecord):
+    """One CLI-started configuration session.
+
+    ``code_secret`` is the encrypted HOTP secret; the plaintext exists only in
+    the CLI process that created the session. ``completed_at`` is set when the
+    operator finishes from the Web page, ``expires_at`` bounds the session
+    regardless. Expiry is derived from the timestamps, not a stored state.
+    """
+
+    __table_name__ = "llm_config_sessions"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
+    code_secret: Annotated[str, UseSqlType(TextType())] = ""
+    ip_allowlist: Annotated[str, UseSqlType(VarCharType(length=500))] = ""
+    expires_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+    completed_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
     created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
 
     @classmethod

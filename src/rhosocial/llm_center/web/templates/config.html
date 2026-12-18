@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Configuration session") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Configuration session") }}</h1>
+
+{% if stage == "code" %}
+<section class="card">
+  <p>{{ _("Enter the code shown by the CLI.") }}</p>
+  <p class="muted small">
+    {{ _("Session") }}: <code>{{ config_session.id }}</code><br>
+    {{ _("Expires at") }}: {{ config_session.expires_at.strftime("%Y-%m-%d %H:%M:%S UTC") }}<br>
+    {{ _("Allowed sources") }}: {{ config_session.ip_allowlist }}
+  </p>
+  {% if error %}
+  <p class="error-text" role="alert">{{ error.message }}</p>
+  {% endif %}
+  <form class="form" method="post" action="/config/verify">
+    <input type="hidden" name="session_id" value="{{ config_session.id }}">
+    <label for="code">{{ _("Code") }}</label>
+    <input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+           autocomplete="one-time-code" required>
+    <div class="actions">
+      <button type="submit">{{ _("Verify") }}</button>
+    </div>
+  </form>
+</section>
+{% elif stage == "settings" %}
+<section class="card">
+  <p class="muted small">
+    {{ _("Session") }}: <code>{{ config_session.id }}</code> ·
+    {{ _("Expires in") }} {{ config_session.remaining_seconds }} {{ _("seconds") }}
+    <span class="badge">{{ config_session.status.value }}</span>
+  </p>
+  {% if notice %}
+  <p class="notice" role="status">{{ notice }}</p>
+  {% endif %}
+  {% if error %}
+  <p class="error-text" role="alert">{{ error.message }}</p>
+  {% endif %}
+</section>
+
+<form class="form" method="post" action="/config/save">
+  <input type="hidden" name="session_id" value="{{ config_session.id }}">
+  <input type="hidden" name="csrf_token" value="{{ config_csrf }}">
+  {% for group in groups %}
+  <fieldset class="card">
+    <legend><strong>{{ group.title }}</strong></legend>
+    {% for field in group.fields %}
+    <div class="field">
+      <label for="{{ field.key }}">{{ field.label }}</label>
+      {% if field.kind.value == "secret" %}
+        <input id="{{ field.key }}" name="{{ field.key }}" type="password"
+               autocomplete="new-password" value="">
+        {% if field.fingerprint %}
+        <p class="hint">{{ _("A secret is stored") }} ({{ _("fingerprint") }}: {{ field.fingerprint }}).
+          {{ _("Leave blank to keep it.") }}</p>
+        {% else %}
+        <p class="hint">{{ _("Leave blank to keep the stored value.") }}</p>
+        {% endif %}
+      {% elif field.kind.value == "boolean" %}
+        <input id="{{ field.key }}" name="{{ field.key }}" type="checkbox" value="true"
+               {% if field.checked %}checked{% endif %}>
+      {% elif field.kind.value == "choice" %}
+        <select id="{{ field.key }}" name="{{ field.key }}">
+          {% for choice in field.choices %}
+          <option value="{{ choice }}" {% if choice == field.value %}selected{% endif %}>{{ choice }}</option>
+          {% endfor %}
+        </select>
+      {% elif field.kind.value == "number" %}
+        <input id="{{ field.key }}" name="{{ field.key }}" type="number" value="{{ field.value }}"
+               {% if field.min_value is not none %}min="{{ field.min_value }}"{% endif %}
+               {% if field.max_value is not none %}max="{{ field.max_value }}"{% endif %}>
+      {% else %}
+        <input id="{{ field.key }}" name="{{ field.key }}" type="text" value="{{ field.value }}">
+      {% endif %}
+    </div>
+    {% endfor %}
+  </fieldset>
+  {% endfor %}
+  <div class="actions">
+    <button type="submit">{{ _("Save") }}</button>
+  </div>
+</form>
+
+<form class="form" method="post" action="/config/finish">
+  <input type="hidden" name="session_id" value="{{ config_session.id }}">
+  <input type="hidden" name="csrf_token" value="{{ config_csrf }}">
+  <div class="actions">
+    <button type="submit" class="link-button">{{ _("Finish session") }}</button>
+  </div>
+</form>
+
+{% if audit %}
+<section class="card">
+  <h2>{{ _("Recent audit") }}</h2>
+  <table class="data">
+    <thead>
+      <tr>
+        <th>{{ _("Action") }}</th>
+        <th>{{ _("Setting") }}</th>
+        <th>{{ _("Detail") }}</th>
+        <th>{{ _("Time") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for entry in audit %}
+      <tr>
+        <td>{{ entry.action.value }}</td>
+        <td>{{ entry.setting_key }}</td>
+        <td>{{ entry.detail }}</td>
+        <td>{{ entry.created_at }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -480,3 +480,117 @@ msgstr "p95 延迟"
 
 msgid "No attempts in this window."
 msgstr "此时间窗口内没有尝试记录。"
+
+msgid "Configuration session"
+msgstr "配置会话"
+
+msgid "Enter the code shown by the CLI."
+msgstr "输入 CLI 显示的代码。"
+
+msgid "Session"
+msgstr "会话"
+
+msgid "Expires at"
+msgstr "过期时间"
+
+msgid "Allowed sources"
+msgstr "允许的来源"
+
+msgid "Code"
+msgstr "代码"
+
+msgid "Verify"
+msgstr "验证"
+
+msgid "Expires in"
+msgstr "剩余时间"
+
+msgid "seconds"
+msgstr "秒"
+
+msgid "A secret is stored"
+msgstr "已存储一个机密值"
+
+msgid "fingerprint"
+msgstr "指纹"
+
+msgid "Leave blank to keep it."
+msgstr "留空则保留该值。"
+
+msgid "Leave blank to keep the stored value."
+msgstr "留空则保留已存储的值。"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Finish session"
+msgstr "结束会话"
+
+msgid "Recent audit"
+msgstr "最近审计"
+
+msgid "Action"
+msgstr "操作"
+
+msgid "Setting"
+msgstr "设置项"
+
+msgid "Detail"
+msgstr "详情"
+
+msgid "Quota"
+msgstr "配额"
+
+msgid "Content retention"
+msgstr "内容留存"
+
+msgid "Metrics"
+msgstr "指标"
+
+msgid "Provider base URL"
+msgstr "提供商基础 URL"
+
+msgid "Provider API key"
+msgstr "提供商 API 密钥"
+
+msgid "Provider protocol"
+msgstr "提供商协议"
+
+msgid "Model id"
+msgstr "模型 ID"
+
+msgid "Quota window"
+msgstr "配额窗口"
+
+msgid "Quota window tokens"
+msgstr "配额窗口令牌数"
+
+msgid "Metrics enabled"
+msgstr "启用指标"
+
+msgid "Saved."
+msgstr "已保存。"
+
+msgid "No configuration session was requested. Run the CLI with --configure."
+msgstr "未请求配置会话。请使用 --configure 运行 CLI。"
+
+msgid "This configuration session was already completed."
+msgstr "此配置会话已完成。"
+
+msgid "This configuration session has expired. Start a new one from the CLI."
+msgstr "此配置会话已过期。请从 CLI 启动新的会话。"
+
+msgid "Configuration is unavailable: operational storage is not configured."
+msgstr "配置不可用：未配置运行存储。"
+
+msgid "Verify the code from the CLI before changing settings."
+msgstr "更改设置前请先验证 CLI 显示的代码。"
+
+msgid "This address is not allowed to open the configuration page."
+msgstr "此地址不允许打开配置页面。"
+
+msgid "The code is not valid. Check the CLI for the current code."
+msgstr "代码无效。请查看 CLI 获取当前代码。"
+
+msgid "Invalid value for: %(key)s"
+msgstr "值无效：%(key)s"

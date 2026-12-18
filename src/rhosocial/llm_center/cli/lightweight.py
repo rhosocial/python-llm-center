@@ -12,12 +12,15 @@ variables; the API key is read only from the named environment variable.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import sys
 from collections.abc import Mapping, Sequence
-from typing import TextIO
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any, TextIO
 
+from pydantic import SecretStr
 from pydantic import ValidationError as PydanticValidationError
 from rhosocial.agentplane.errors import AgentplaneError
 
@@ -38,6 +41,11 @@ from ..contracts.models import (
 from ..providers.base import ChatProvider
 from ..providers.registry import ProviderRegistry
 from ..services.chat import ChatService
+
+if TYPE_CHECKING:
+    from ..contracts.config import ConfigSessionStarted, IpAllowlist
+    from ..storage.config import AsyncConfigSessionRepository
+    from ..storage.module import LlmStorageModule
 
 
 class LightweightCli:
@@ -65,12 +73,18 @@ class LightweightCli:
         out: TextIO | None = None,
         err: TextIO | None = None,
         provider: ChatProvider | None = None,
+        storage: LlmStorageModule | None = None,
+        master_key: SecretStr | None = None,
+        poll_interval: float = 1.0,
     ) -> None:
         self._env: Mapping[str, str] = os.environ if env is None else env
         self._stdin = stdin or sys.stdin
         self._out = out or sys.stdout
         self._err = err or sys.stderr
         self._provider = provider
+        self._storage = storage
+        self._master_key = master_key
+        self._poll_interval = poll_interval
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
@@ -119,6 +133,31 @@ class LightweightCli:
             action="store_true",
             default=False,
             help="check manifest/config consistency and exit",
+        )
+        parser.add_argument(
+            "--configure",
+            action="store_true",
+            default=False,
+            help=(
+                "start a Web configuration session and print its rotating code "
+                "until it is completed, expires or is interrupted"
+            ),
+        )
+        parser.add_argument(
+            "--configure-once",
+            action="store_true",
+            default=False,
+            help="print one configuration code and exit (tests and scripts)",
+        )
+        parser.add_argument(
+            "--allow-ip",
+            action="append",
+            metavar="CIDR",
+            default=None,
+            help=(
+                "IP address or CIDR allowed to open the configuration page "
+                "(repeatable; default: loopback only)"
+            ),
         )
         parser.add_argument("--deadline-ms", type=int, default=30_000, help="end-to-end deadline")
         parser.add_argument(
@@ -177,6 +216,146 @@ class LightweightCli:
         self._out.flush()
         return report.exit_code
 
+    def now(self) -> datetime:
+        """The current UTC moment; the code windows are derived from it."""
+        return datetime.now(timezone.utc)
+
+    async def configure(self, args: argparse.Namespace) -> int:
+        """Create a configuration session and print its rotating code.
+
+        This is the one explicit operator path of the lightweight CLI that
+        touches the center database: it needs storage and a master key. The
+        chat path keeps its no-database boundary untouched.
+        """
+        from ..contracts.config import IpAllowlist
+        from ..storage.config import (
+            AsyncConfigSessionRepository,
+            AsyncSettingsRepository,
+            SettingsCipher,
+        )
+
+        config = LlmCenterConfig.from_env(self._env)
+        master_key = self._master_key or config.master_key
+        try:
+            cipher = SettingsCipher.from_secret(master_key)
+            allowlist = IpAllowlist.parse(args.allow_ip)
+        except ValueError as exc:
+            self._err.write(f"invalid_request: {exc}\n")
+            self._err.flush()
+            return 2
+        if cipher is None:
+            self._err.write(
+                "a master key is required: set LLM_CENTER_MASTER_KEY (32+ characters)\n"
+            )
+            self._err.flush()
+            return 2
+        owns_storage = self._storage is None
+        storage = self._storage if self._storage is not None else await self.open_storage()
+        try:
+            settings = AsyncSettingsRepository(storage, cipher)
+            # Database settings win over the environment for the keys they
+            # carry; the environment stays the fallback.
+            config = config.with_overrides(await settings.read_all())
+            sessions = AsyncConfigSessionRepository(storage, cipher)
+            started = await sessions.create(
+                ip_allowlist=allowlist,
+                ttl_seconds=config.config_session_ttl_seconds,
+                now=self.now(),
+            )
+            self.write_session_intro(config, started, allowlist)
+            if args.configure_once:
+                self.write_code(started.code_secret.get_secret_value())
+                return 0
+            return await self.watch_session(
+                sessions,
+                started.session.id,
+                started.code_secret.get_secret_value(),
+            )
+        except AgentplaneError as exc:
+            self.write_error(exc, as_json=bool(getattr(args, "json", False)))
+            return self.exit_code(exc)
+        finally:
+            if owns_storage:
+                await storage.close()
+
+    async def open_storage(self) -> LlmStorageModule:
+        """The PostgreSQL storage the deployment variables describe."""
+        from ..storage.module import LlmStorageModule
+        from ..storage.settings import PostgresSettings
+
+        settings = PostgresSettings.from_env(self._env)
+
+        def factory() -> Any:
+            from rhosocial.activerecord.backend.impl.postgres.backend import (
+                AsyncPostgresBackend,
+            )
+
+            return AsyncPostgresBackend(connection_config=settings.connection_config())
+
+        return await LlmStorageModule.create(factory, schema=settings.schema_name)
+
+    def configuration_url(self, config: LlmCenterConfig, session_id: str) -> str:
+        """The Web page a browser opens; loopback when no public URL is set."""
+        base = (config.public_base_url or "http://127.0.0.1:8000").rstrip("/")
+        return f"{base}/config?session={session_id}"
+
+    def write_session_intro(
+        self,
+        config: LlmCenterConfig,
+        started: ConfigSessionStarted,
+        allowlist: IpAllowlist,
+    ) -> None:
+        session = started.session
+        self._out.write("Configuration session started.\n")
+        self._out.write(f"Open: {self.configuration_url(config, session.id)}\n")
+        self._out.write(f"Allowed sources: {allowlist.serialize()}\n")
+        self._out.write(f"Expires at: {session.expires_at.isoformat()}\n")
+        self._out.flush()
+
+    def write_code(self, code_secret: str) -> str:
+        """Print the code of the current window and return it."""
+        from ..contracts.config import ConfigSessionCode
+
+        code = ConfigSessionCode.code(code_secret, self.now())
+        self._out.write(f"Code: {code}  (rotates every 30 seconds)\n")
+        self._out.flush()
+        return code
+
+    async def watch_session(
+        self,
+        sessions: AsyncConfigSessionRepository,
+        session_id: str,
+        code_secret: str,
+    ) -> int:
+        """Print each new code until the session completes, expires or is interrupted."""
+        from ..contracts.config import ConfigSessionCode, ConfigSessionStatus
+
+        last_window: int | None = None
+        try:
+            while True:
+                status = await sessions.status(session_id, now=self.now())
+                if status is None:
+                    self._err.write("configuration session not found\n")
+                    self._err.flush()
+                    return 1
+                if status is ConfigSessionStatus.COMPLETED:
+                    self._out.write("Configuration session completed.\n")
+                    self._out.flush()
+                    return 0
+                if status is ConfigSessionStatus.EXPIRED:
+                    self._err.write("configuration session expired\n")
+                    self._err.flush()
+                    return 1
+                window = ConfigSessionCode.window(self.now())
+                if window != last_window:
+                    self.write_code(code_secret)
+                    last_window = window
+                await asyncio.sleep(self._poll_interval)
+        except KeyboardInterrupt:
+            self._err.write("configuration session interrupted\n")
+            self._err.flush()
+            return 130
+
     def service_for(self, config: LlmCenterConfig) -> ChatService:
         provider: ChatProvider
         if self._provider is not None:
@@ -203,6 +382,10 @@ class LightweightCli:
         except LlmCenterError as exc:
             self.write_error(exc, as_json=bool(args.json))
             return self.exit_code(exc)
+        if args.configure or args.configure_once:
+            from .database import DatabaseCli
+
+            return int(DatabaseCli.run_loop(self.configure(args)) or 0)
         if args.manifest or args.doctor:
             return self.diagnose(args, config)
         service = self.service_for(config)

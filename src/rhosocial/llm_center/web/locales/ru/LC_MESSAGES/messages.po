@@ -488,3 +488,117 @@ msgstr "Задержка p95"
 
 msgid "No attempts in this window."
 msgstr "В этом окне нет попыток."
+
+msgid "Configuration session"
+msgstr "Сеанс настройки"
+
+msgid "Enter the code shown by the CLI."
+msgstr "Введите код, показанный в интерфейсе командной строки."
+
+msgid "Session"
+msgstr "Сеанс"
+
+msgid "Expires at"
+msgstr "Истекает"
+
+msgid "Allowed sources"
+msgstr "Разрешённые источники"
+
+msgid "Code"
+msgstr "Код"
+
+msgid "Verify"
+msgstr "Проверить"
+
+msgid "Expires in"
+msgstr "Истекает через"
+
+msgid "seconds"
+msgstr "секунд"
+
+msgid "A secret is stored"
+msgstr "Секрет сохранён"
+
+msgid "fingerprint"
+msgstr "отпечаток"
+
+msgid "Leave blank to keep it."
+msgstr "Оставьте пустым, чтобы сохранить."
+
+msgid "Leave blank to keep the stored value."
+msgstr "Оставьте пустым, чтобы сохранить сохранённое значение."
+
+msgid "Save"
+msgstr "Сохранить"
+
+msgid "Finish session"
+msgstr "Завершить сеанс"
+
+msgid "Recent audit"
+msgstr "Последний аудит"
+
+msgid "Action"
+msgstr "Действие"
+
+msgid "Setting"
+msgstr "Параметр"
+
+msgid "Detail"
+msgstr "Подробности"
+
+msgid "Quota"
+msgstr "Квота"
+
+msgid "Content retention"
+msgstr "Хранение содержимого"
+
+msgid "Metrics"
+msgstr "Метрики"
+
+msgid "Provider base URL"
+msgstr "Базовый URL провайдера"
+
+msgid "Provider API key"
+msgstr "Ключ API провайдера"
+
+msgid "Provider protocol"
+msgstr "Протокол провайдера"
+
+msgid "Model id"
+msgstr "Идентификатор модели"
+
+msgid "Quota window"
+msgstr "Окно квоты"
+
+msgid "Quota window tokens"
+msgstr "Токены окна квоты"
+
+msgid "Metrics enabled"
+msgstr "Метрики включены"
+
+msgid "Saved."
+msgstr "Сохранено."
+
+msgid "No configuration session was requested. Run the CLI with --configure."
+msgstr "Сеанс настройки не запрошен. Запустите CLI с --configure."
+
+msgid "This configuration session was already completed."
+msgstr "Этот сеанс настройки уже завершён."
+
+msgid "This configuration session has expired. Start a new one from the CLI."
+msgstr "Сеанс настройки истёк. Запустите новый из CLI."
+
+msgid "Configuration is unavailable: operational storage is not configured."
+msgstr "Настройка недоступна: операционное хранилище не настроено."
+
+msgid "Verify the code from the CLI before changing settings."
+msgstr "Перед изменением настроек подтвердите код из CLI."
+
+msgid "This address is not allowed to open the configuration page."
+msgstr "Этому адресу не разрешено открывать страницу настройки."
+
+msgid "The code is not valid. Check the CLI for the current code."
+msgstr "Код недействителен. Посмотрите текущий код в CLI."
+
+msgid "Invalid value for: %(key)s"
+msgstr "Недопустимое значение: %(key)s"
