@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Any, TextIO
@@ -25,10 +26,11 @@ from rhosocial.agentplane import (
 from rhosocial.agentplane.errors import (
     AgentplaneError,
     PermissionDenied,
+    RateLimited,
     Unauthenticated,
 )
 from rhosocial.agentplane.security.async_ import AsyncInMemoryUserDirectory
-from rhosocial.agentplane.security.base import Principal
+from rhosocial.agentplane.security.base import Principal, RateLimit
 from rhosocial.agentplane.security.keycloak import AsyncKeycloakResolver, KeycloakConfig
 from rhosocial.agentplane.shell.rest.errors import error_payload, headers_for, status_for
 from rhosocial.agentplane.surfaces.async_ import arest_surface
@@ -84,6 +86,7 @@ from ..providers.registry import ProviderRegistry
 from ..services.accounting import AsyncEmbeddingsAccounting, AsyncRequestAccounting
 from ..services.async_ import AsyncChatService
 from ..services.embeddings_async import AsyncEmbeddingsService
+from ..services.limits import InMemoryRateLimiter
 from ..services.metrics import InMemoryMetrics, MetricsPort, NullMetrics
 from ..storage.content import AsyncContentRepository, ContentCipher, EnvContentKeyProvider
 from ..storage.module import LlmStorageModule
@@ -140,6 +143,8 @@ class LlmCenterApp:
         application: AsyncApplication,
         metrics: MetricsPort,
         content: AsyncContentRepository | None = None,
+        limiter: InMemoryRateLimiter | None = None,
+        rate_limit: RateLimit | None = None,
     ) -> None:
         self._config = config
         self._catalog = catalog
@@ -150,6 +155,8 @@ class LlmCenterApp:
         self._application = application
         self._metrics = metrics
         self._content = content
+        self._limiter = limiter
+        self._rate_limit = rate_limit
         self._manifest = LlmCenterManifest.build(config)
 
     @property
@@ -226,6 +233,8 @@ class LlmCenterApp:
         settings = config or LlmCenterConfig.from_env()
         models = catalog or settings.catalog()
         metrics_port = metrics or (InMemoryMetrics() if settings.metrics_enabled else NullMetrics())
+        rate_limit = settings.rate_limit_spec()
+        limiter = InMemoryRateLimiter() if rate_limit is not None else None
         chat_provider: AsyncChatProvider = (
             provider
             if provider is not None
@@ -344,7 +353,11 @@ class LlmCenterApp:
             ),
             surfaces={
                 "api": arest_surface(
-                    access=AccessConfig(resolver=principal_resolver),
+                    access=AccessConfig(
+                        resolver=principal_resolver,
+                        limiter=limiter,
+                        default_rate=rate_limit,
+                    ),
                     logging=LoggingConfig(),
                     name="api",
                 )
@@ -360,6 +373,8 @@ class LlmCenterApp:
             application=application,
             metrics=metrics_port,
             content=content,
+            limiter=limiter,
+            rate_limit=rate_limit,
         )
 
     @classmethod
@@ -819,7 +834,16 @@ class LlmCenterApp:
 
     def fastapi(self, *, probes: bool = True) -> FastAPI:
         """The REST app: standard actions, probes, manifest, metrics and SSE."""
-        app = FastAPI(title=self._config.name, version=__version__)
+        if self._config.docs_enabled:
+            app = FastAPI(title=self._config.name, version=__version__)
+        else:
+            app = FastAPI(
+                title=self._config.name,
+                version=__version__,
+                docs_url=None,
+                redoc_url=None,
+                openapi_url=None,
+            )
         self._application.mount_rest(app, probes=probes)
         app.add_api_route(
             LlmCenterManifest.PATH,
@@ -897,6 +921,7 @@ class LlmCenterApp:
         """Custom SSE route reusing the same resolver, scope, contract and service."""
         try:
             principal = await self.authenticate_stream(request)
+            await self.enforce_rate_limit(principal)
             raw_body = await request.body()
             try:
                 raw = json.loads(raw_body) if raw_body else None
@@ -904,6 +929,7 @@ class LlmCenterApp:
                 raise InvalidRequest("request body is not valid JSON") from exc
             if not isinstance(raw, dict):
                 raise InvalidRequest("request body must be a JSON object")
+            raw = self.with_idempotency_header(request, raw)
             chat_request = ChatRequest.from_protocol_data(raw)
             events = await self._service.stream(
                 chat_request,
@@ -919,14 +945,77 @@ class LlmCenterApp:
 
         async def event_body() -> AsyncIterator[str]:
             yield self.sse_event(first)
-            async for event in events:
-                yield self.sse_event(event)
+            async for chunk in self.heartbeat(events):
+                yield chunk
 
         return StreamingResponse(
             event_body(),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    async def enforce_rate_limit(self, principal: Principal) -> None:
+        """Apply the configured fixed-window limit to a custom route."""
+        if self._limiter is None or self._rate_limit is None:
+            return
+        if not await self._limiter.allow(principal.subject, self._rate_limit):
+            raise RateLimited(
+                "rate limit exceeded",
+                details={"key": principal.subject},
+                retry_after=self._rate_limit.window_seconds,
+            )
+
+    @staticmethod
+    def with_idempotency_header(request: Request, raw: dict[str, Any]) -> dict[str, Any]:
+        """Let ``Idempotency-Key`` stand in for the body field, refusing conflicts."""
+        header = request.headers.get("idempotency-key")
+        if not header:
+            return raw
+        body_key = raw.get("idempotency_key")
+        if body_key is not None and body_key != header:
+            raise InvalidRequest(
+                "Idempotency-Key header conflicts with the body idempotency_key",
+                details={"field": "idempotency_key"},
+            )
+        return {**raw, "idempotency_key": header}
+
+    async def heartbeat(self, events: AsyncIterator[StreamEvent]) -> AsyncIterator[str]:
+        """Render SSE, emitting a comment while the provider stays idle."""
+        interval = self._config.sse_heartbeat_seconds
+        if interval <= 0:
+            async for event in events:
+                yield self.sse_event(event)
+            return
+        queue: asyncio.Queue[StreamEvent | None] = asyncio.Queue()
+
+        async def pump() -> None:
+            try:
+                async for event in events:
+                    await queue.put(event)
+            finally:
+                await queue.put(None)
+
+        consumer = asyncio.create_task(pump())
+        getter: asyncio.Future[StreamEvent | None] | None = None
+        try:
+            while True:
+                if getter is None or getter.done():
+                    getter = asyncio.ensure_future(queue.get())
+                done, _ = await asyncio.wait({getter}, timeout=interval)
+                if not done:
+                    yield ": keep-alive\n\n"
+                    continue
+                item = getter.result()
+                getter = None
+                if item is None:
+                    return
+                yield self.sse_event(item)
+        finally:
+            if getter is not None:
+                getter.cancel()
+            consumer.cancel()
+            if consumer.done() and not consumer.cancelled():
+                consumer.exception()
 
     def mcp_server(self, *, name: str | None = None, **kwargs: Any) -> Any:
         """Mount the non-streaming actions as MCP tools on the official SDK server."""

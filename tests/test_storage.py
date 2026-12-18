@@ -794,3 +794,24 @@ async def test_eval_admin_actions_record_and_summarize(storage: LlmStorageModule
                 identity=reader,
             ),
         )
+
+
+async def test_chat_action_merges_idempotency_header(storage: LlmStorageModule) -> None:
+    app = LlmCenterApp.build(config=CONFIG, provider=FakeProvider(), storage=storage)
+    identity = Principal("caller", frozenset({"llm.chat:invoke"}), issuer="https://id.example")
+    body = {"messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]}
+
+    first = ActionContext(input=body, identity=identity)
+    first.transport["http"] = {"headers": {"idempotency-key": "hdr-1"}}
+    response = await app.application.dispatch("chat.complete", first)
+    assert response.usage.input_tokens == 3
+
+    second = ActionContext(input=body, identity=identity)
+    second.transport["http"] = {"headers": {"idempotency-key": "hdr-1"}}
+    with pytest.raises(StateConflict):
+        await app.application.dispatch("chat.complete", second)
+
+    conflict = ActionContext(input={**body, "idempotency_key": "body-1"}, identity=identity)
+    conflict.transport["http"] = {"headers": {"idempotency-key": "hdr-2"}}
+    with pytest.raises(InvalidRequest):
+        await app.application.dispatch("chat.complete", conflict)

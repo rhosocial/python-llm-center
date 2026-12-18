@@ -33,6 +33,7 @@ from ..contracts.admin import (
     UsageSummary,
 )
 from ..contracts.content import ContentReadInput, ContentView
+from ..contracts.errors import InvalidRequest
 from ..contracts.evaluation import (
     EvalScoreInput,
     EvalScoreView,
@@ -89,12 +90,27 @@ class ChatCompleteAction(AsyncAction):
 
     async def run(self, ctx: ActionContext) -> ChatResponse:
         identity = ctx.require_identity()
-        request = ChatRequest.coerce(ctx.input)
+        request = self.idempotency_from_transport(ctx, ChatRequest.coerce(ctx.input))
         return await self._service.complete(
             request,
             trace_id=ctx.trace_id,
             principal=PrincipalKey.from_identity(identity),
         )
+
+    @staticmethod
+    def idempotency_from_transport(ctx: ActionContext, request: ChatRequest) -> ChatRequest:
+        """Merge an ``Idempotency-Key`` header into the request, refusing conflicts."""
+        http = ctx.transport.get("http")
+        headers = http.get("headers", {}) if isinstance(http, dict) else {}
+        header = headers.get("idempotency-key") if isinstance(headers, dict) else None
+        if not header:
+            return request
+        if request.idempotency_key is not None and request.idempotency_key != header:
+            raise InvalidRequest(
+                "Idempotency-Key header conflicts with the body idempotency_key",
+                details={"field": "idempotency_key"},
+            )
+        return request.model_copy(update={"idempotency_key": header})
 
 
 class EmbeddingsInvokeAction(AsyncAction):
