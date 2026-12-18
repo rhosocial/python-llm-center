@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Iterator
 from typing import Literal, Protocol, TypeAlias, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..contracts.models import (
     AssistantMessage,
@@ -58,6 +58,25 @@ class ProviderTextDelta(ProviderDeltaBase):
     text: str = Field(min_length=1)
 
 
+class ProviderReasoningDelta(ProviderDeltaBase):
+    """One increment of provider reasoning text or its opaque signature.
+
+    ``text`` may be empty when the increment is a signature only (Anthropic
+    ``signature_delta``, OpenAI Responses encrypted reasoning content). The
+    signature is provider state that must be echoed back verbatim.
+    """
+
+    type: Literal["reasoning_delta"] = "reasoning_delta"
+    text: str = ""
+    signature: str | None = None
+
+    @model_validator(mode="after")
+    def validate_payload(self) -> ProviderReasoningDelta:
+        if not self.text and not self.signature:
+            raise ValueError("reasoning delta must carry text or a signature")
+        return self
+
+
 class ProviderToolCallStarted(ProviderDeltaBase):
     type: Literal["tool_call_started"] = "tool_call_started"
     id: str = Field(min_length=1)
@@ -85,6 +104,7 @@ class ProviderFinished(ProviderDeltaBase):
 
 ProviderDelta: TypeAlias = (
     ProviderTextDelta
+    | ProviderReasoningDelta
     | ProviderToolCallStarted
     | ProviderToolCallArgumentsDelta
     | ProviderToolCallFinished

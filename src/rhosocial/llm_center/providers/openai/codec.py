@@ -25,6 +25,7 @@ from ...contracts.models import (
     ImagePart,
     InputPart,
     JsonSchemaFormat,
+    ReasoningPart,
     ResponseFormat,
     TextPart,
     ToolCall,
@@ -36,6 +37,7 @@ from ..base import (
     ProviderCall,
     ProviderDelta,
     ProviderFinished,
+    ProviderReasoningDelta,
     ProviderReply,
     ProviderTextDelta,
     ProviderToolCallArgumentsDelta,
@@ -126,6 +128,15 @@ class OpenAICodec(WireCodec):
             field = f"messages[{index}]"
             item: dict[str, Any] = {"role": message.role}
             if message.role == "assistant":
+                if message.reasoning:
+                    # Chat Completions documents no reasoning-history field. The
+                    # DeepSeek/Qwen dialects accept ``reasoning_content`` back,
+                    # but this codec speaks the documented OpenAI shape, so the
+                    # history is refused instead of dropped or guessed at.
+                    raise InvalidRequest(
+                        "openai_chat cannot replay reasoning history",
+                        details={"field": f"{field}.reasoning", "protocol": "openai_chat"},
+                    )
                 text = cls.text_content(message.content, provider="openai_chat", field=field)
                 item["content"] = text if text else None
                 if message.tool_calls:
@@ -243,8 +254,13 @@ class OpenAICodec(WireCodec):
 
         parts = cls.parse_reply_content(message_raw.get("content"))
         calls = cls.parse_reply_tool_calls(message_raw.get("tool_calls"))
+        reasoning = cls.parse_reply_reasoning(message_raw.get("reasoning_content"))
         try:
-            message = AssistantMessage(content=tuple(parts), tool_calls=tuple(calls))
+            message = AssistantMessage(
+                content=tuple(parts),
+                tool_calls=tuple(calls),
+                reasoning=reasoning,
+            )
         except PydanticValidationError as exc:
             raise UpstreamUnavailable(
                 "provider message failed contract validation",
@@ -274,6 +290,24 @@ class OpenAICodec(WireCodec):
                 raise UpstreamUnavailable("provider returned an unsupported content part")
             return parts
         raise UpstreamUnavailable("provider message content has an unsupported type")
+
+    @classmethod
+    def parse_reply_reasoning(cls, raw: object) -> tuple[ReasoningPart, ...]:
+        """Read the ``reasoning_content`` extension (DeepSeek, Qwen, GLM, Kimi).
+
+        The OpenAI Chat Completions reference documents no reasoning field, so
+        this is parsed as a compatible-provider extension only: an absent or
+        empty value yields no part, and an unexpected shape is an explicit
+        upstream failure instead of being dropped.
+        """
+        if raw is None:
+            return ()
+        if isinstance(raw, str):
+            return (ReasoningPart(text=raw),) if raw else ()
+        raise UpstreamUnavailable(
+            "provider reasoning_content has an unsupported type",
+            details={"field": "reasoning_content"},
+        )
 
     @classmethod
     def parse_reply_tool_calls(cls, raw: object) -> list[ToolCall]:
@@ -357,6 +391,15 @@ class OpenAIStreamDecoder(SSEDecoder):
         refusal = delta.get("refusal")
         if isinstance(refusal, str) and refusal:
             raise ContentFiltered("provider refused the response")
+        # ``reasoning_content`` is a compatible-provider extension (DeepSeek,
+        # Qwen, GLM, Kimi stream it before the visible content), not an OpenAI
+        # Chat Completions field.
+        reasoning = delta.get("reasoning_content")
+        if isinstance(reasoning, str):
+            if reasoning:
+                events.append(ProviderReasoningDelta(text=reasoning))
+        elif reasoning is not None:
+            raise UpstreamUnavailable("provider stream reasoning_content is not text")
         content = delta.get("content")
         if isinstance(content, str):
             if content:

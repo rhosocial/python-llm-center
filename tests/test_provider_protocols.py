@@ -26,6 +26,7 @@ from rhosocial.llm_center.contracts.models import (
     ModelCapabilities,
     ModelDescriptor,
     ModelPrice,
+    ReasoningPart,
 )
 from rhosocial.llm_center.providers.anthropic.async_ import AsyncAnthropicProvider
 from rhosocial.llm_center.providers.anthropic.codec import (
@@ -37,6 +38,7 @@ from rhosocial.llm_center.providers.anthropic.sync import AnthropicProvider
 from rhosocial.llm_center.providers.base import (
     ProviderCall,
     ProviderFinished,
+    ProviderReasoningDelta,
     ProviderReply,
     ProviderTextDelta,
     ProviderToolCallArgumentsDelta,
@@ -368,6 +370,123 @@ def test_responses_parse_reply_length_and_content_filter() -> None:
         )
 
 
+def test_responses_parse_reply_reasoning_item() -> None:
+    reply = ResponsesCodec.parse_reply(
+        {
+            "status": "completed",
+            "output": [
+                {
+                    "type": "reasoning",
+                    "id": "rs_1",
+                    "summary": [{"type": "summary_text", "text": "thought"}],
+                    "encrypted_content": "enc-token",
+                },
+                {"type": "message", "content": [{"type": "output_text", "text": "hi"}]},
+            ],
+        }
+    )
+    assert reply.message.reasoning == (ReasoningPart(text="thought", signature="enc-token"),)
+
+    # An empty reasoning item has nothing to represent and yields no part.
+    empty = ResponsesCodec.parse_reply(
+        {"status": "completed", "output": [{"type": "reasoning", "summary": []}]}
+    )
+    assert empty.message.reasoning == ()
+
+
+def test_responses_reasoning_item_error_conditions() -> None:
+    with pytest.raises(UpstreamUnavailable):
+        ResponsesCodec.parse_reply(
+            {
+                "status": "completed",
+                "output": [
+                    {"type": "reasoning", "summary": [{"type": "mystery", "text": "x"}]},
+                ],
+            }
+        )
+    with pytest.raises(UpstreamUnavailable):
+        ResponsesCodec.parse_reply(
+            {"status": "completed", "output": [{"type": "reasoning", "encrypted_content": 5}]}
+        )
+    with pytest.raises(UpstreamUnavailable):
+        ResponsesCodec.parse_reply(
+            {"status": "completed", "output": [{"type": "reasoning", "summary": "nope"}]}
+        )
+
+
+def test_responses_stream_decoder_reasoning_text_and_signature() -> None:
+    lines = [
+        'data: {"type":"response.reasoning_summary_text.delta","item_id":"rs_1",'
+        '"delta":"th"}\n\n',
+        'data: {"type":"response.reasoning_summary_text.delta","item_id":"rs_1",'
+        '"delta":"ink"}\n\n',
+        'data: {"type":"response.reasoning_summary_text.done","item_id":"rs_1",'
+        '"text":"think"}\n\n',
+        'data: {"type":"response.reasoning_text.delta","item_id":"rs_1","delta":"!"}\n\n',
+        'data: {"type":"response.output_item.done","item":{"id":"rs_1","type":"reasoning",'
+        '"summary":[{"type":"summary_text","text":"think!"}],"encrypted_content":"enc-token"}}\n\n',
+        'data: {"type":"response.output_text.delta","delta":"answer"}\n\n',
+        'data: {"type":"response.completed","response":{"status":"completed","output":['
+        '{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"think!"}],'
+        '"encrypted_content":"enc-token"}],"usage":{"input_tokens":3,"output_tokens":2}}}\n\n',
+    ]
+    decoder = ResponsesStreamDecoder()
+    deltas = []
+    for line in lines:
+        deltas.extend(decoder.feed_sse_line(line))
+    deltas.extend(decoder.finish())
+
+    reasoning = [delta for delta in deltas if isinstance(delta, ProviderReasoningDelta)]
+    # The signature is emitted once, from the item's final form, not twice
+    # (output_item.done and response.completed repeat the same item).
+    assert [(delta.text, delta.signature) for delta in reasoning] == [
+        ("th", None),
+        ("ink", None),
+        ("!", None),
+        ("", "enc-token"),
+    ]
+    assert [delta.text for delta in deltas if isinstance(delta, ProviderTextDelta)] == ["answer"]
+    assert isinstance(deltas[-1], ProviderFinished)
+
+    with pytest.raises(UpstreamUnavailable):
+        ResponsesStreamDecoder().feed_sse_line(
+            'data: {"type":"response.reasoning_summary_text.delta","delta":1}'
+        )
+
+
+def test_responses_replays_reasoning_history() -> None:
+    call = make_call(
+        messages=[
+            {"role": "user", "content": [{"type": "text", "text": "q"}]},
+            {
+                "role": "assistant",
+                "reasoning": [{"text": "thought", "signature": "enc-token"}],
+            },
+        ]
+    )
+    payload = ResponsesCodec.build_payload(call, stream=False)
+    assert payload["input"][1] == {
+        "type": "reasoning",
+        "summary": [{"type": "summary_text", "text": "thought"}],
+        "encrypted_content": "enc-token",
+    }
+
+
+def test_responses_refuses_unrepresentable_reasoning_history() -> None:
+    call = make_call(
+        messages=[
+            {"role": "user", "content": [{"type": "text", "text": "q"}]},
+            {
+                "role": "assistant",
+                "reasoning": [{"provider_data": {"redacted_thinking": "opaque"}}],
+            },
+        ]
+    )
+    with pytest.raises(InvalidRequest) as caught:
+        ResponsesCodec.build_payload(call, stream=False)
+    assert caught.value.details["field"] == "messages[1].reasoning"
+
+
 def test_responses_parse_reply_error_conditions() -> None:
     with pytest.raises(ContextLengthExceeded):
         ResponsesCodec.parse_reply(
@@ -688,6 +807,152 @@ def test_anthropic_parse_reply_error_conditions() -> None:
         )
     with pytest.raises(UpstreamUnavailable):
         AnthropicCodec.parse_usage({"input_tokens": -1, "output_tokens": 1})
+
+
+def test_anthropic_parse_reply_thinking_and_redacted() -> None:
+    reply = AnthropicCodec.parse_reply(
+        {
+            "type": "message",
+            "content": [
+                {"type": "thinking", "thinking": "hmm", "signature": "sig"},
+                {"type": "redacted_thinking", "data": "opaque"},
+                {"type": "text", "text": "answer"},
+            ],
+            "stop_reason": "end_turn",
+            "usage": {
+                "input_tokens": 3,
+                "output_tokens": 5,
+                "output_tokens_details": {"thinking_tokens": 4},
+            },
+        }
+    )
+    assert reply.message.reasoning == (
+        ReasoningPart(text="hmm", signature="sig"),
+        ReasoningPart(provider_data={"redacted_thinking": "opaque"}),
+    )
+    assert reply.usage is not None
+    assert reply.usage.reasoning_tokens == 4
+
+    # An entirely empty thinking block yields no part.
+    empty = AnthropicCodec.parse_reply(
+        {
+            "type": "message",
+            "content": [{"type": "thinking", "thinking": "", "signature": ""}],
+            "stop_reason": "end_turn",
+        }
+    )
+    assert empty.message.reasoning == ()
+
+
+def test_anthropic_thinking_block_error_conditions() -> None:
+    with pytest.raises(UpstreamUnavailable):
+        AnthropicCodec.parse_reply(
+            {
+                "type": "message",
+                "content": [{"type": "thinking", "thinking": 1}],
+                "stop_reason": "end_turn",
+            }
+        )
+    with pytest.raises(UpstreamUnavailable):
+        AnthropicCodec.parse_reply(
+            {
+                "type": "message",
+                "content": [{"type": "redacted_thinking", "data": ""}],
+                "stop_reason": "end_turn",
+            }
+        )
+
+
+def test_anthropic_replays_thinking_before_text() -> None:
+    call = make_call(
+        messages=[
+            {"role": "user", "content": [{"type": "text", "text": "q"}]},
+            {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "answer"}],
+                "reasoning": [
+                    {"text": "hmm", "signature": "sig"},
+                    {"provider_data": {"redacted_thinking": "opaque"}},
+                ],
+            },
+            {"role": "user", "content": [{"type": "text", "text": "next"}]},
+        ]
+    )
+    payload = AnthropicCodec.build_payload(call, stream=False)
+    assert payload["messages"][1]["content"] == [
+        {"type": "thinking", "thinking": "hmm", "signature": "sig"},
+        {"type": "redacted_thinking", "data": "opaque"},
+        {"type": "text", "text": "answer"},
+    ]
+
+
+def test_anthropic_refuses_unrepresentable_reasoning_history() -> None:
+    unsigned = make_call(
+        messages=[
+            {"role": "user", "content": [{"type": "text", "text": "q"}]},
+            {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "answer"}],
+                "reasoning": [{"text": "no signature"}],
+            },
+        ]
+    )
+    with pytest.raises(InvalidRequest) as caught:
+        AnthropicCodec.build_payload(unsigned, stream=False)
+    assert caught.value.details["field"] == "messages[1].reasoning"
+
+    unknown_data = make_call(
+        messages=[
+            {"role": "user", "content": [{"type": "text", "text": "q"}]},
+            {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "answer"}],
+                "reasoning": [{"provider_data": {"foreign": "x"}}],
+            },
+        ]
+    )
+    with pytest.raises(InvalidRequest):
+        AnthropicCodec.build_payload(unknown_data, stream=False)
+
+
+def test_anthropic_stream_decoder_thinking_and_signature() -> None:
+    lines = [
+        'data: {"type":"content_block_start","index":0,"content_block":'
+        '{"type":"thinking","thinking":""}}\n\n',
+        'data: {"type":"content_block_delta","index":0,"delta":'
+        '{"type":"thinking_delta","thinking":"hmm"}}\n\n',
+        'data: {"type":"content_block_delta","index":0,"delta":'
+        '{"type":"signature_delta","signature":"sig"}}\n\n',
+        'data: {"type":"content_block_stop","index":0}\n\n',
+        'data: {"type":"content_block_start","index":1,"content_block":'
+        '{"type":"text","text":""}}\n\n',
+        'data: {"type":"content_block_delta","index":1,"delta":'
+        '{"type":"text_delta","text":"answer"}}\n\n',
+        'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},'
+        '"usage":{"output_tokens":5}}\n\n',
+        'data: {"type":"message_stop"}\n\n',
+    ]
+    decoder = AnthropicStreamDecoder()
+    deltas = []
+    for line in lines:
+        deltas.extend(decoder.feed_sse_line(line))
+
+    reasoning = [delta for delta in deltas if isinstance(delta, ProviderReasoningDelta)]
+    assert [(delta.text, delta.signature) for delta in reasoning] == [
+        ("hmm", None),
+        ("", "sig"),
+    ]
+    assert [delta.text for delta in deltas if isinstance(delta, ProviderTextDelta)] == ["answer"]
+    assert isinstance(deltas[-1], ProviderFinished)
+
+
+def test_anthropic_stream_decoder_redacted_thinking_fails_loudly() -> None:
+    with pytest.raises(UpstreamUnavailable) as caught:
+        AnthropicStreamDecoder().feed_sse_line(
+            'data: {"type":"content_block_start","index":0,"content_block":'
+            '{"type":"redacted_thinking","data":"opaque"}}'
+        )
+    assert caught.value.details["block_type"] == "redacted_thinking"
 
 
 def test_anthropic_stream_decoder_text_tool_calls_and_usage() -> None:

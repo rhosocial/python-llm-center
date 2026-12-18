@@ -15,6 +15,8 @@ from ..contracts.models import (
     FinishReason,
     ModelBinding,
     ModelSelection,
+    ReasoningDeltaEvent,
+    ReasoningPart,
     ResponseCompletedEvent,
     ResponseStartedEvent,
     StreamEvent,
@@ -31,6 +33,7 @@ from ..contracts.tokens import TokenEstimator
 from ..providers.base import (
     ProviderDelta,
     ProviderFinished,
+    ProviderReasoningDelta,
     ProviderTextDelta,
     ProviderToolCallArgumentsDelta,
     ProviderToolCallFinished,
@@ -61,6 +64,7 @@ class StreamAssembler:
         self._started = False
         self._finished = False
         self._text_chunks: list[str] = []
+        self._reasoning_parts: list[ReasoningPart] = []
         self._tool_calls: list[ToolCall] = []
         self._finish_reason: FinishReason | None = None
         self._usage: Usage | None = None
@@ -80,6 +84,11 @@ class StreamAssembler:
         events: list[StreamEvent] = [
             ResponseStartedEvent(binding=response.binding, trace_id=response.trace_id)
         ]
+        for part in response.message.reasoning:
+            # Opaque provider data has no stream projection; it still travels
+            # inside the ``response_completed`` payload.
+            if part.text or part.signature:
+                events.append(ReasoningDeltaEvent(delta=part.text, signature=part.signature))
         text = "".join(part.text for part in response.message.content)
         if text:
             events.append(TextDeltaEvent(delta=text))
@@ -111,7 +120,11 @@ class StreamAssembler:
         """Estimate usage from what has been assembled so far (no finish yet)."""
         text = "".join(self._text_chunks)
         content = (TextPart(text=text),) if text else ()
-        message = AssistantMessage(content=content, tool_calls=tuple(self._tool_calls))
+        message = AssistantMessage(
+            content=content,
+            tool_calls=tuple(self._tool_calls),
+            reasoning=tuple(self._reasoning_parts),
+        )
         return TokenEstimator.estimate_usage(self._request, message)
 
     def started_event(self) -> ResponseStartedEvent:
@@ -126,9 +139,33 @@ class StreamAssembler:
         self._started = True
         events.append(self.started_event())
 
+    def apply_reasoning(self, delta: ProviderReasoningDelta) -> None:
+        """Fold one reasoning delta into the final message's reasoning parts.
+
+        Text extends the open part; a signature closes the current part, so a
+        following text delta starts a new one. This mirrors how providers
+        stream one thinking segment (text, then its signature) after another.
+        """
+        if delta.text:
+            if self._reasoning_parts and self._reasoning_parts[-1].signature is None:
+                last = self._reasoning_parts[-1]
+                self._reasoning_parts[-1] = last.model_copy(update={"text": last.text + delta.text})
+            else:
+                self._reasoning_parts.append(ReasoningPart(text=delta.text))
+        if delta.signature is not None:
+            if self._reasoning_parts and self._reasoning_parts[-1].signature is None:
+                last = self._reasoning_parts[-1]
+                self._reasoning_parts[-1] = last.model_copy(update={"signature": delta.signature})
+            else:
+                self._reasoning_parts.append(ReasoningPart(signature=delta.signature))
+
     def consume(self, delta: ProviderDelta) -> list[StreamEvent]:
         events: list[StreamEvent] = []
-        if isinstance(delta, ProviderTextDelta):
+        if isinstance(delta, ProviderReasoningDelta):
+            self.mark_started(events)
+            self.apply_reasoning(delta)
+            events.append(ReasoningDeltaEvent(delta=delta.text, signature=delta.signature))
+        elif isinstance(delta, ProviderTextDelta):
             self.mark_started(events)
             self._text_chunks.append(delta.text)
             events.append(TextDeltaEvent(delta=delta.text))
@@ -172,7 +209,11 @@ class StreamAssembler:
         self.mark_started(events)
         text = "".join(self._text_chunks)
         content = (TextPart(text=text),) if text else ()
-        message = AssistantMessage(content=content, tool_calls=tuple(self._tool_calls))
+        message = AssistantMessage(
+            content=content,
+            tool_calls=tuple(self._tool_calls),
+            reasoning=tuple(self._reasoning_parts),
+        )
         usage = self._usage or TokenEstimator.estimate_usage(self._request, message)
         cost = CostCalculator.compute(usage, self._selection.descriptor.price)
         response = ChatResponse(

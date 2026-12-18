@@ -33,6 +33,7 @@ from ..contracts.models import (
     ChatResponse,
     InputPart,
     Message,
+    ReasoningPart,
     TextPart,
     ToolCall,
 )
@@ -251,17 +252,27 @@ class ContentRedactor:
             update={
                 "content": tuple(parts),
                 "tool_calls": tuple(self.tool_call(call) for call in message.tool_calls),
+                "reasoning": tuple(self.reasoning(part) for part in message.reasoning),
             }
         )
 
     def tool_call(self, call: ToolCall) -> ToolCall:
         return call.model_copy(update={"arguments": self.value(dict(call.arguments))})
 
+    def reasoning(self, part: ReasoningPart) -> ReasoningPart:
+        """Redact reasoning text; the signature and provider data stay verbatim.
+
+        Those two fields are opaque provider state, not human-readable content,
+        and are needed unchanged for the next turn to be accepted upstream.
+        """
+        return part.model_copy(update={"text": self.text(part.text)})
+
     def assistant(self, message: AssistantMessage) -> AssistantMessage:
         return message.model_copy(
             update={
                 "content": tuple(TextPart(text=self.text(part.text)) for part in message.content),
                 "tool_calls": tuple(self.tool_call(call) for call in message.tool_calls),
+                "reasoning": tuple(self.reasoning(part) for part in message.reasoning),
             }
         )
 
