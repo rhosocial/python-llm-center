@@ -305,7 +305,13 @@ class UsageQuery(ContractInput):
 
 
 class UsageSummary(BaseModel):
-    """Token and cost totals over the matching request rows."""
+    """Token and cost totals over the matching request rows.
+
+    ``average_ttft_ms`` is averaged over the rows that measured a first
+    output only (``ttft_ms`` is optional), and ``fallback_total`` sums the
+    pre-output fallback attempts recorded with each request. Both are
+    additive fields with defaults, so older consumers keep working.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -321,6 +327,9 @@ class UsageSummary(BaseModel):
     cost_currency: str = "USD"
     latency_ms_total: int = 0
     average_latency_ms: Decimal = Decimal("0")
+    ttft_ms_total: int = 0
+    average_ttft_ms: Decimal = Decimal("0")
+    fallback_total: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return self.model_dump(mode="json")

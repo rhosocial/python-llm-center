@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Home") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>{{ _("Developer portal") }}</h1>
+  <p class="muted">
+    {{ _("Signed in as") }} <strong>{{ session.principal.subject }}</strong>
+    <span class="badge">{{ session.principal.principal_type }}</span>
+  </p>
+</section>
+
+{% if usage %}
+<section class="card">
+  <h2>{{ _("Your usage") }}</h2>
+  <table class="data">
+    <tbody>
+      <tr><th>{{ _("Requests") }}</th><td>{{ usage.requests }}</td></tr>
+      <tr><th>{{ _("Succeeded") }}</th><td>{{ usage.succeeded }}</td></tr>
+      <tr><th>{{ _("Failed") }}</th><td>{{ usage.failed }}</td></tr>
+      <tr><th>{{ _("Input tokens") }}</th><td>{{ usage.input_tokens }}</td></tr>
+      <tr><th>{{ _("Output tokens") }}</th><td>{{ usage.output_tokens }}</td></tr>
+      <tr><th>{{ _("Cost") }}</th><td>{{ usage.cost_total }} {{ usage.cost_currency }}</td></tr>
+      <tr><th>{{ _("Average latency") }}</th><td>{{ usage.average_latency_ms }} ms</td></tr>
+    </tbody>
+  </table>
+</section>
+{% else %}
+<section class="card">
+  <h2>{{ _("Your usage") }}</h2>
+  <p class="muted">{{ _("No usage data is available for this account.") }}</p>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>{{ _("Quick links") }}</h2>
+  <ul class="links">
+    <li><a href="/models">{{ _("Browse the model catalog") }}</a></li>
+    <li><a href="/playground">{{ _("Try a model in the playground") }}</a></li>
+    <li><a href="/docs">{{ _("Connect an application") }}</a></li>
+  </ul>
+</section>
+{% endblock %}

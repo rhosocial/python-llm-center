@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Delegated access") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Delegated access") }}</h1>
+<p class="muted">{{ _("This read-only page was opened with a one-time delegated link. It shows one principal's usage and never any request content.") }}</p>
+
+<section class="card">
+  <h2>{{ _("Principal") }}</h2>
+  <table class="data">
+    <tbody>
+      <tr><th>{{ _("Issuer") }}</th><td>{{ view.principal.issuer }}</td></tr>
+      <tr><th>{{ _("Subject") }}</th><td>{{ view.principal.subject }}</td></tr>
+      <tr><th>{{ _("Type") }}</th><td><span class="badge">{{ view.principal.principal_type }}</span></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>{{ _("Usage summary") }}</h2>
+  <table class="data">
+    <tbody>
+      <tr><th>{{ _("Requests") }}</th><td>{{ view.usage.requests }}</td></tr>
+      <tr><th>{{ _("Succeeded") }}</th><td>{{ view.usage.succeeded }}</td></tr>
+      <tr><th>{{ _("Failed") }}</th><td>{{ view.usage.failed }}</td></tr>
+      <tr><th>{{ _("Input tokens") }}</th><td>{{ view.usage.input_tokens }}</td></tr>
+      <tr><th>{{ _("Output tokens") }}</th><td>{{ view.usage.output_tokens }}</td></tr>
+      <tr><th>{{ _("Cost") }}</th><td>{{ view.usage.cost_total }} {{ view.usage.cost_currency }}</td></tr>
+      <tr><th>{{ _("Average latency") }}</th><td>{{ view.usage.average_latency_ms }} ms</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>{{ _("Recent requests") }}</h2>
+  {% if view.requests.entries %}
+  <table class="data">
+    <thead>
+      <tr>
+        <th>{{ _("Time") }}</th>
+        <th>{{ _("Request") }}</th>
+        <th>{{ _("Model") }}</th>
+        <th>{{ _("Status") }}</th>
+        <th>{{ _("Tokens") }}</th>
+        <th>{{ _("Cost") }}</th>
+        <th>{{ _("Latency") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for entry in view.requests.entries %}
+      <tr>
+        <td>{{ entry.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+        <td>#{{ entry.request_id }}</td>
+        <td>{{ entry.model_id }}</td>
+        <td><span class="badge status-{{ entry.status }}">{{ entry.status }}</span></td>
+        <td>{{ entry.input_tokens }} / {{ entry.output_tokens }}</td>
+        <td>{{ entry.cost_amount }} {{ entry.cost_currency }}</td>
+        <td>{{ entry.latency_ms }} ms</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted">{{ _("Showing") }} {{ view.requests.entries | length }} / {{ view.requests.total }}</p>
+  {% else %}
+  <p class="muted">{{ _("No request matches the filter.") }}</p>
+  {% endif %}
+</section>
+{% endblock %}

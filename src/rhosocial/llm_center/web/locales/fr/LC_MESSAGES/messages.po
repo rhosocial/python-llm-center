@@ -1,0 +1,472 @@
+# French translations for python-llm-center.
+# Copyright (C) 2026 ORGANIZATION
+# This file is distributed under the same license as the python-llm-center
+# project.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: python-llm-center 1.0.0.dev1\n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-18 16:32+0800\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language: fr\n"
+"Language-Team: fr <LL@li.org>\n"
+"Plural-Forms: nplurals=3; plural=(n == 0 || n == 1) ? 0 : n != 0 && n % "
+"1000000 == 0 ? 1 : 2;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.19.0\n"
+
+msgid "Admin"
+msgstr "Administration"
+
+msgid "Administration"
+msgstr "Administration"
+
+msgid "The console shows only the sections your scopes allow."
+msgstr "La console n'affiche que les sections autorisées par vos périmètres."
+
+msgid "No administration section is available for this account."
+msgstr "Aucune section d'administration n'est disponible pour ce compte."
+
+msgid "Read retained content"
+msgstr "Lire le contenu conservé"
+
+msgid "Retained content needs a fresh sign-in (step-up)."
+msgstr "Le contenu conservé exige une connexion récente (step-up)."
+
+msgid "Request id"
+msgstr "ID de requête"
+
+msgid "Open"
+msgstr "Ouvrir"
+
+msgid "Retained content"
+msgstr "Contenu conservé"
+
+msgid "Request"
+msgstr "Requête"
+
+msgid "Owner"
+msgstr "Propriétaire"
+
+msgid "Expires"
+msgstr "Expire"
+
+msgid "Response"
+msgstr "Réponse"
+
+msgid "Finish reason"
+msgstr "Raison de fin"
+
+msgid "Provider accounts"
+msgstr "Comptes de fournisseur"
+
+msgid ""
+"Key references are never shown here: only the provider, endpoint, "
+"fingerprint and version."
+msgstr ""
+"Les références de clés ne sont jamais affichées ici : seulement le "
+"fournisseur, le point de terminaison, l'empreinte et la version."
+
+msgid "Id"
+msgstr "ID"
+
+msgid "Provider"
+msgstr "Fournisseur"
+
+msgid "Protocol"
+msgstr "Protocole"
+
+msgid "Name"
+msgstr "Nom"
+
+msgid "Region"
+msgstr "Région"
+
+msgid "Base URL"
+msgstr "URL de base"
+
+msgid "Key fingerprint"
+msgstr "Empreinte de clé"
+
+msgid "Key version"
+msgstr "Version de clé"
+
+msgid "Active"
+msgstr "Actif"
+
+msgid "Yes"
+msgstr "Oui"
+
+msgid "No"
+msgstr "Non"
+
+msgid "Showing"
+msgstr "Affichage"
+
+msgid "No provider account is registered."
+msgstr "Aucun compte de fournisseur n'est enregistré."
+
+msgid "Main navigation"
+msgstr "Navigation principale"
+
+msgid "Home"
+msgstr "Accueil"
+
+msgid "Models"
+msgstr "Modèles"
+
+msgid "Playground"
+msgstr "Bac à sable"
+
+msgid "Docs"
+msgstr "Documentation"
+
+msgid "Language"
+msgstr "Langue"
+
+msgid "Apply"
+msgstr "Appliquer"
+
+msgid "Sign out"
+msgstr "Se déconnecter"
+
+msgid "Sign in"
+msgstr "Se connecter"
+
+msgid "Connecting an application"
+msgstr "Connecter une application"
+
+msgid ""
+"The center speaks REST (including SSE streaming) and MCP. Authenticate "
+"with a Keycloak bearer token that carries the scope of the operation you "
+"call."
+msgstr ""
+"Le centre parle REST (y compris le streaming SSE) et MCP. Authentifiez-"
+"vous avec un jeton bearer Keycloak qui porte le périmètre de l'opération "
+"appelée."
+
+msgid "Configured by the deployment."
+msgstr "Configuré par le déploiement."
+
+msgid "Endpoints"
+msgstr "Points de terminaison"
+
+msgid "Endpoint"
+msgstr "Point de terminaison"
+
+msgid "Scope"
+msgstr "Périmètre"
+
+msgid "MCP tools: the same scopes"
+msgstr "Outils MCP : les mêmes périmètres"
+
+msgid "Example"
+msgstr "Exemple"
+
+msgid "Back to the portal"
+msgstr "Retour au portail"
+
+msgid "Developer portal"
+msgstr "Portail développeur"
+
+msgid "Signed in as"
+msgstr "Connecté en tant que"
+
+msgid "Your usage"
+msgstr "Votre consommation"
+
+msgid "Requests"
+msgstr "Requêtes"
+
+msgid "Succeeded"
+msgstr "Réussies"
+
+msgid "Failed"
+msgstr "Échouées"
+
+msgid "Input tokens"
+msgstr "Jetons d'entrée"
+
+msgid "Output tokens"
+msgstr "Jetons de sortie"
+
+msgid "Cost"
+msgstr "Coût"
+
+msgid "Average latency"
+msgstr "Latence moyenne"
+
+msgid "No usage data is available for this account."
+msgstr "Aucune donnée de consommation n'est disponible pour ce compte."
+
+msgid "Quick links"
+msgstr "Liens rapides"
+
+msgid "Browse the model catalog"
+msgstr "Parcourir le catalogue de modèles"
+
+msgid "Try a model in the playground"
+msgstr "Essayer un modèle dans le bac à sable"
+
+msgid "Connect an application"
+msgstr "Connecter une application"
+
+msgid "Model catalog"
+msgstr "Catalogue de modèles"
+
+msgid "Model"
+msgstr "Modèle"
+
+msgid "Upstream model"
+msgstr "Modèle amont"
+
+msgid "Context window"
+msgstr "Fenêtre de contexte"
+
+msgid "Max output"
+msgstr "Sortie maximale"
+
+msgid "Input price"
+msgstr "Prix d'entrée"
+
+msgid "Output price"
+msgstr "Prix de sortie"
+
+msgid "The catalog is empty."
+msgstr "Le catalogue est vide."
+
+msgid "Chat playground"
+msgstr "Bac à sable de discussion"
+
+msgid ""
+"Send one message through the same chat service the REST surface uses. "
+"Nothing is stored unless content retention is enabled."
+msgstr ""
+"Envoyez un message via le même service de discussion que l'interface "
+"REST. Rien n'est conservé sauf si la rétention de contenu est activée."
+
+msgid "Default model"
+msgstr "Modèle par défaut"
+
+msgid "Message"
+msgstr "Message"
+
+msgid "Send"
+msgstr "Envoyer"
+
+msgid "The request failed"
+msgstr "La requête a échoué"
+
+msgid "Latency"
+msgstr "Latence"
+
+#, python-format
+msgid "This page requires the scope: %(scope)s."
+msgstr "Cette page exige le périmètre : %(scope)s."
+
+msgid "Step-up authentication is required for this page."
+msgstr "Une authentification renforcée (step-up) est requise pour cette page."
+
+msgid "Sign in again"
+msgstr "Se reconnecter"
+
+msgid "The form token is missing or does not match this session."
+msgstr "Le jeton du formulaire est absent ou ne correspond pas à cette session."
+
+msgid "The identity provider could not complete the login."
+msgstr "Le fournisseur d'identité n'a pas pu terminer la connexion."
+
+msgid "The Web identity provider is not configured."
+msgstr "Le fournisseur d'identité Web n'est pas configuré."
+
+msgid "The login could not be completed. Start again."
+msgstr "La connexion n'a pas pu aboutir. Recommencez."
+
+msgid "All times are UTC."
+msgstr "Tous les horodatages sont en UTC."
+
+msgid "All"
+msgstr "Tous"
+
+msgid "Average latency over time"
+msgstr "Latence moyenne au fil du temps"
+
+msgid "Average TTFT"
+msgstr "TTFT moyen"
+
+msgid "Back to the request log"
+msgstr "Retour au journal des requêtes"
+
+msgid "Bucket"
+msgstr "Intervalle"
+
+msgid "Buckets"
+msgstr "Intervalles"
+
+msgid "By model"
+msgstr "Par modèle"
+
+msgid "By status"
+msgstr "Par statut"
+
+msgid "Cache write tokens"
+msgstr "Jetons écrits en cache"
+
+msgid "Cached tokens"
+msgstr "Jetons en cache"
+
+msgid "Client"
+msgstr "Client"
+
+msgid "Cost over time"
+msgstr "Coût au fil du temps"
+
+msgid "Created"
+msgstr "Créée"
+
+msgid "Day"
+msgstr "Jour"
+
+msgid "Fallback count"
+msgstr "Nombre de replis"
+
+msgid "Fallbacks"
+msgstr "Replis"
+
+msgid "Filter"
+msgstr "Filtrer"
+
+msgid "Filters"
+msgstr "Filtres"
+
+msgid "Hour"
+msgstr "Heure"
+
+msgid "Maximum"
+msgstr "Maximum"
+
+msgid "Next"
+msgstr "Suivant"
+
+msgid "No request matches the filter."
+msgstr "Aucune requête ne correspond au filtre."
+
+msgid "No usage in this window."
+msgstr "Aucune utilisation sur cette période."
+
+msgid "Pagination"
+msgstr "Pagination"
+
+msgid "Previous"
+msgstr "Précédent"
+
+msgid "Principal"
+msgstr "Principal"
+
+msgid "Principal issuer"
+msgstr "Émetteur du principal"
+
+msgid "Principal subject"
+msgstr "Sujet du principal"
+
+msgid "Reasoning tokens"
+msgstr "Jetons de raisonnement"
+
+msgid "Request details"
+msgstr "Détails de la requête"
+
+msgid "Request log"
+msgstr "Journal des requêtes"
+
+msgid "Requests over time"
+msgstr "Requêtes au fil du temps"
+
+msgid "Requests, tokens, cost and latency over time."
+msgstr "Requêtes, jetons, coût et latence au fil du temps."
+
+msgid "Reset"
+msgstr "Réinitialiser"
+
+msgid "Revision"
+msgstr "Révision"
+
+msgid "Since"
+msgstr "Depuis"
+
+msgid "Status"
+msgstr "Statut"
+
+msgid "Summary"
+msgstr "Résumé"
+
+msgid "Time"
+msgstr "Heure"
+
+msgid "Time to first token"
+msgstr "Temps jusqu'au premier jeton"
+
+msgid "Tokens"
+msgstr "Jetons"
+
+msgid "Tokens over time"
+msgstr "Jetons au fil du temps"
+
+msgid "Trace id"
+msgstr "Identifiant de trace"
+
+msgid "Until"
+msgstr "Jusqu'à"
+
+msgid "Usage"
+msgstr "Utilisation"
+
+msgid "Usage overview"
+msgstr "Vue d'ensemble de l'utilisation"
+
+msgid "Usage source"
+msgstr "Source de l'utilisation"
+
+msgid "Price version"
+msgstr "Version du prix"
+
+msgid "Your requests, newest first. Content is never shown here."
+msgstr "Vos requêtes, les plus récentes d'abord. Le contenu n'est jamais affiché ici."
+
+msgid "Delegated access"
+msgstr "Accès délégué"
+
+msgid ""
+"This read-only page was opened with a one-time delegated link. It shows one "
+"principal's usage and never any request content."
+msgstr "Cette page en lecture seule a été ouverte via un lien délégué à usage unique. Elle montre l'usage d'un principal et jamais le contenu d'une requête."
+
+msgid "Issuer"
+msgstr "Émetteur"
+
+msgid "Subject"
+msgstr "Sujet"
+
+msgid "Type"
+msgstr "Type"
+
+msgid "Usage summary"
+msgstr "Résumé de l'usage"
+
+msgid "Recent requests"
+msgstr "Requêtes récentes"
+
+msgid "Delegated link unavailable"
+msgstr "Lien délégué indisponible"
+
+msgid "This link is invalid, expired, revoked or already used."
+msgstr "Ce lien est invalide, expiré, révoqué ou déjà utilisé."
+
+msgid "Ask the person who issued the link for a new one."
+msgstr "Demandez un nouveau lien à la personne qui l'a émis."
+

@@ -27,7 +27,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from .records import AsyncProviderAccountRecord, AsyncSchemaMigrationRecord
+from .records import (
+    AsyncProviderAccountRecord,
+    AsyncRequestRecord,
+    AsyncSchemaMigrationRecord,
+)
 from .schema import Index, LlmSchema
 
 
@@ -92,6 +96,30 @@ class LlmMigrator:
             name="evaluation scores",
             tables=LlmSchema.EVAL_MODELS,
             indexes=LlmSchema.EVAL_INDEXES,
+        ),
+        Migration(
+            version=6,
+            name="request fallback count and created index",
+            columns=(
+                (
+                    AsyncRequestRecord.table_name(),
+                    "fallback_count",
+                    "INTEGER NOT NULL DEFAULT 0",
+                ),
+            ),
+            indexes=(
+                (
+                    AsyncRequestRecord.table_name(),
+                    "ix_llm_requests_created",
+                    ("created_at",),
+                ),
+            ),
+        ),
+        Migration(
+            version=7,
+            name="delegated access links and use audit",
+            tables=LlmSchema.DELEGATION_MODELS,
+            indexes=LlmSchema.DELEGATION_INDEXES,
         ),
     )
 

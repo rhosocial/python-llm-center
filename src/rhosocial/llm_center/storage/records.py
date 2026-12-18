@@ -204,6 +204,8 @@ class AsyncRequestRecord(
     cost_currency: Annotated[str, UseSqlType(VarCharType(length=3))] = "USD"
     latency_ms: int = 0
     ttft_ms: int | None = None
+    #: Pre-output fallback attempts before the serving binding (0 = first try).
+    fallback_count: int = 0
 
     @classmethod
     def table_name(cls) -> str:
@@ -446,6 +448,73 @@ class AsyncEvalScoreRecord(UtcTimestampMixin, AsyncActiveRecord):
     metric_name: Annotated[str, UseSqlType(VarCharType(length=100))] = ""
     score: Annotated[Decimal, UseSqlType(SCORE)] = Decimal("0")
     source: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncDelegatedLinkRecord(
+    _PrincipalFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+):
+    """One delegated access link: the SHA-256 of its token, never the token.
+
+    The plaintext token is returned by the creating repository call exactly
+    once and is never written anywhere. ``state`` is ``active`` / ``revoked`` /
+    ``exhausted``; expiry is read from ``expires_at`` and is not a stored
+    state, so no expiry sweep is needed for correctness. The principal fields
+    are the caller the link speaks for, and ``scopes`` is the comma-separated
+    allowlisted subset it may exercise.
+    """
+
+    __table_name__ = "llm_delegated_links"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    token_hash: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    principal_client_id: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    scopes: Annotated[str, UseSqlType(VarCharType(length=1000))] = ""
+    purpose: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    state: Annotated[str, UseSqlType(VarCharType(length=16))] = "active"
+    max_uses: int = 1
+    used_count: int = 0
+    expires_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncDelegatedUseRecord(UtcTimestampMixin, AsyncActiveRecord):
+    """One redemption attempt of a delegated link: an audit row, never a token.
+
+    ``link_id`` is ``None`` when the presented token matched no link at all,
+    so even an unrecognized attempt is recorded without inventing an owner.
+    The actor fields are the principal that presented the token, when the
+    channel had one (MCP clients and signed-in Web visitors do).
+    """
+
+    __table_name__ = "llm_delegated_uses"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+    link_id: int | None = None
+    channel: Annotated[str, UseSqlType(VarCharType(length=16))] = "rest"
+    outcome: Annotated[str, UseSqlType(VarCharType(length=16))] = "ok"
+    actor_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    actor_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    actor_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"
     created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
 
     @classmethod
