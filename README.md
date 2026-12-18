@@ -27,15 +27,15 @@ as well; rerank ships no wire adapter yet.
 
 ```
 src/rhosocial/llm_center/
-??? contracts/          provider-neutral request/response/stream models (chat, embeddings,
-?                       rerank, evaluation), errors, catalog, cost (Decimal), tokens,
-?                       deadline, quota, content policy, principal
-??? providers/          provider boundary; openai/ (chat completions and embeddings),
-?                       openai_responses/, anthropic/ codecs, sync + async httpx clients,
-?                       and registry.py for the stable protocol names (openai_chat default)
-??? services/           ChatService / AsyncChatService and EmbeddingsService /
-?                       AsyncEmbeddingsService: selection, deadline, usage fallback, cost,
-?                       stream assembly, accounting ports; rerank services (no wire adapter)
+├── contracts/          provider-neutral request/response/stream models (chat, embeddings,
+│                       rerank, evaluation), errors, catalog, cost (Decimal), tokens,
+│                       deadline, quota, content policy, principal
+├── providers/          provider boundary; openai/ (chat completions and embeddings),
+│                       openai_responses/, anthropic/ codecs, sync + async httpx clients,
+│                       and registry.py for the stable protocol names (openai_chat default)
+├── services/           ChatService / AsyncChatService and EmbeddingsService /
+│                       AsyncEmbeddingsService: selection, deadline, usage fallback, cost,
+│                       stream assembly, accounting ports; rerank services (no wire adapter)
 ├── app/                agentplane AsyncApplication, manifest, config, REST/SSE/MCP/CLI mounting
 ├── storage/            PostgreSQL operational state: records, schema, migrations, repositories,
 │                       governed content retention (cipher, keyrings, redaction)
