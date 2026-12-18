@@ -181,7 +181,10 @@ class LlmCenterApp:
         self._usage_repository = usage_repository
         self._delegation = delegation
         self._web_identity = web_identity
-        self._manifest = LlmCenterManifest.build(config)
+        self._manifest = LlmCenterManifest.build(
+            config,
+            specs=tuple(mounted.spec for mounted in application.actions),
+        )
 
     @property
     def config(self) -> LlmCenterConfig:

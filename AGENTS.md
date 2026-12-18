@@ -207,6 +207,9 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   only, at most one `active` per account (enforced by the repository, which retires
   the previous version in the same transaction). The account row mirrors the active
   version.
+- The manifest is the exposure contract: surfaces are derived from the mounted
+  actions (plus the optional Web shell) and permissions are `Scopes.ALL`. `ManifestDoctor`
+  checks both directions; `llm-center-demo --manifest` / `--doctor` expose it.
 - Administration is an ActionSpec surface (`providers.upsert`, `providers.list`,
   `providers.get`, `providers.known`, `providers.disable`, `providers.delete`,
   `providers.keys.list/add/activate/retire`, `models.upsert`, `prices.upsert`,

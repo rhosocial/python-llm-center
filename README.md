@@ -99,6 +99,11 @@ python -m rhosocial.llm_center
 ```
 
 Console script: `llm-center-demo`. Interactive commands: `/help`, `/clear`, `/exit`, `/quit`.
+
+Diagnostics (no provider call): `--manifest` prints the published manifest and `--doctor`
+cross-checks it against the mounted actions and configuration (exit code 2 on a mismatch;
+`--json` for a machine-readable report). The manifest is the exposure contract: its
+surfaces come from the actions actually mounted plus the optional Web shell.
 Use `--api-key-env NAME` to read the key from a differently named environment variable;
 keys are never passed as command-line values and are never printed.
 

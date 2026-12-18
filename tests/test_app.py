@@ -790,3 +790,65 @@ async def test_mcp_tool_annotations_match_action_effects() -> None:
         )
         assert annotations.open_world_hint is expected_open_world, name
         assert annotations.idempotent_hint is spec.is_idempotent, name
+
+
+def test_manifest_reflects_mounted_surfaces() -> None:
+    app = build_app()
+    surfaces = set(app.manifest.capabilities["surfaces"])
+    mounted = {surface for mounted in app.application.actions for surface in mounted.spec.surfaces}
+    assert surfaces == mounted | ({"web"} if app.config.web_enabled else set())
+
+    web_app = LlmCenterApp.build(
+        config=LlmCenterConfig.from_env({"LLM_CENTER_WEB_ENABLED": "true"}),
+        provider=FakeProvider(deltas=DEFAULT_DELTAS),
+        resolver=AsyncInMemoryUserDirectory(PRINCIPALS),
+    )
+    assert "web" in web_app.manifest.capabilities["surfaces"]
+
+
+def test_manifest_doctor_is_consistent() -> None:
+    from rhosocial.llm_center.app.manifest import ManifestDoctor
+
+    app = build_app()
+    report = ManifestDoctor.check(
+        app.config,
+        app.manifest,
+        tuple(mounted.spec for mounted in app.application.actions),
+    )
+    assert report.ok is True
+    assert report.exit_code == 0
+    assert {check.name for check in report.checks} == {
+        "app_id",
+        "permissions_complete",
+        "action_scopes_declared",
+        "surfaces",
+        "entry_points",
+        "languages",
+    }
+
+
+def test_manifest_doctor_catches_mismatches() -> None:
+    import dataclasses
+
+    from rhosocial.llm_center.app.manifest import LlmCenterManifest, ManifestDoctor
+
+    app = build_app()
+    specs = tuple(mounted.spec for mounted in app.application.actions)
+
+    bogus = dataclasses.replace(
+        specs[0],
+        id="bogus.action",
+        scopes=frozenset({"zzz.bogus:read"}),
+    )
+    report = ManifestDoctor.check(app.config, app.manifest, (*specs, bogus))
+    assert report.ok is False
+    assert report.exit_code == 2
+    failed = {check.name for check in report.checks if not check.ok}
+    assert failed == {"action_scopes_declared"}
+
+    web_manifest = LlmCenterManifest.build(
+        LlmCenterConfig.from_env({"LLM_CENTER_WEB_ENABLED": "true"})
+    )
+    surface_report = ManifestDoctor.check(app.config, web_manifest, specs)
+    assert surface_report.ok is False
+    assert "surfaces" in {check.name for check in surface_report.checks if not check.ok}

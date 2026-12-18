@@ -108,6 +108,18 @@ class LightweightCli:
             default=False,
             help="emit JSON for a completion or NDJSON stream events",
         )
+        parser.add_argument(
+            "--manifest",
+            action="store_true",
+            default=False,
+            help="print the agent app manifest and exit",
+        )
+        parser.add_argument(
+            "--doctor",
+            action="store_true",
+            default=False,
+            help="check manifest/config consistency and exit",
+        )
         parser.add_argument("--deadline-ms", type=int, default=30_000, help="end-to-end deadline")
         parser.add_argument(
             "--max-output-tokens",
@@ -140,6 +152,31 @@ class LightweightCli:
         data["api_key"] = self._env.get(args.api_key_env, "")
         return LlmCenterConfig.model_validate(data)
 
+    def diagnose(self, args: argparse.Namespace, config: LlmCenterConfig) -> int:
+        """Print the manifest or the consistency report; no provider call."""
+        from ..app.application import LlmCenterApp
+        from ..app.manifest import ManifestDoctor
+
+        app = LlmCenterApp.build(config=config)
+        if args.manifest:
+            mapping = app.manifest.to_mapping()
+            self._out.write(json.dumps(mapping, ensure_ascii=False, indent=2) + "\n")
+            self._out.flush()
+            return 0
+        report = ManifestDoctor.check(
+            config,
+            app.manifest,
+            tuple(mounted.spec for mounted in app.application.actions),
+        )
+        if args.json:
+            self._out.write(json.dumps(report.as_dict(), ensure_ascii=False, indent=2) + "\n")
+        else:
+            for check in report.checks:
+                state = "ok" if check.ok else "FAIL"
+                self._out.write(f"[{state}] {check.name}: {check.detail}\n")
+        self._out.flush()
+        return report.exit_code
+
     def service_for(self, config: LlmCenterConfig) -> ChatService:
         provider: ChatProvider
         if self._provider is not None:
@@ -166,6 +203,8 @@ class LightweightCli:
         except LlmCenterError as exc:
             self.write_error(exc, as_json=bool(args.json))
             return self.exit_code(exc)
+        if args.manifest or args.doctor:
+            return self.diagnose(args, config)
         service = self.service_for(config)
         prompt = " ".join(args.prompt).strip()
         if prompt:
