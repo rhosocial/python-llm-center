@@ -1,12 +1,17 @@
 # src/rhosocial/llm_center/services/async_.py
 
-"""Asynchronous chat service: selection, deadline, usage/cost and stream assembly.
+"""Asynchronous chat service: selection, bounded fallback, metrics and assembly.
 
 Accounting is optional and injected: the no-database deployment keeps the same
 behavior as before, while a stored deployment records request metadata and the
 usage ledger, and guards idempotency keys with one claim per request. The sync
 twin (``services/chat.py``) has no accounting because the storage seam is
 async-only and the lightweight CLI never touches the database.
+
+Before the first output event a failed attempt may fall back to the next
+eligible catalog candidate under ``FallbackPolicy`` (at most two fallbacks).
+Once any output was produced the terminal rule applies: one error event, never
+a retry or a model switch.
 """
 
 from __future__ import annotations
@@ -21,18 +26,18 @@ from ..contracts.deadline import Deadline
 from ..contracts.errors import (
     Cancelled,
     ContentFiltered,
-    DeadlineExceeded,
     ErrorBody,
     InvalidRequest,
     LlmCenterError,
-    UpstreamTimeout,
     UpstreamUnavailable,
 )
 from ..contracts.models import (
     ChatRequest,
     ChatResponse,
     ErrorEvent,
+    ModelBinding,
     ModelCatalogResponse,
+    ModelDescriptor,
     ModelSelection,
     StreamEvent,
 )
@@ -46,7 +51,9 @@ from ..providers.base import (
 )
 from .accounting import AsyncRequestAccounting, RequestClaim
 from .assembly import StreamAssembler
+from .metrics import MetricsPort, RequestMetrics
 from .ports import AsyncNullIdempotency, AsyncNullUsage
+from .routing import FallbackPolicy
 
 
 class AsyncChatService:
@@ -57,6 +64,7 @@ class AsyncChatService:
         catalog: ModelCatalog,
         provider: AsyncChatProvider,
         accounting: AsyncRequestAccounting | None = None,
+        metrics: MetricsPort | None = None,
     ) -> None:
         self._catalog = catalog
         self._provider = provider
@@ -64,6 +72,7 @@ class AsyncChatService:
             AsyncNullUsage(),
             AsyncNullIdempotency(),
         )
+        self._metrics = RequestMetrics(metrics)
 
     @property
     def catalog(self) -> ModelCatalog:
@@ -76,6 +85,10 @@ class AsyncChatService:
     @property
     def accounting(self) -> AsyncRequestAccounting:
         return self._accounting
+
+    @property
+    def metrics(self) -> RequestMetrics:
+        return self._metrics
 
     def list_models(self) -> ModelCatalogResponse:
         return self._catalog.list_response()
@@ -92,41 +105,90 @@ class AsyncChatService:
                 "stream=true requires the streaming endpoint",
                 details={"field": "stream"},
             )
-        selection = self._catalog.select(request)
-        deadline = Deadline.start(request.deadline_ms)
         started_at = time.monotonic()
-        claim = await self._accounting.begin(request, selection, principal)
+        self._metrics.request()
+        try:
+            response = await self.routed_complete(request, trace_id, principal, started_at)
+        except asyncio.CancelledError:
+            self._metrics.error("cancelled", started_at)
+            raise
+        except LlmCenterError as exc:
+            self._metrics.error(exc.code, started_at)
+            raise
+        self._metrics.ttft(started_at)
+        self._metrics.success(started_at)
+        return response
+
+    async def routed_complete(
+        self,
+        request: ChatRequest,
+        trace_id: str,
+        principal: PrincipalKey | None,
+        started_at: float,
+    ) -> ChatResponse:
+        """One accounting claim, up to three attempts across eligible models."""
+        candidates = self._catalog.candidates(request)
+        initial = self._catalog.selection_for(candidates[0], request)
+        deadline = Deadline.start(request.deadline_ms)
+        claim = await self._accounting.begin(request, initial, principal)
         if claim.replay is not None:
             return claim.replay
-        call = ProviderCall(
-            request=request,
-            model=selection.descriptor,
-            timeout_seconds=deadline.remaining_for_provider(),
-        )
-        try:
-            reply = await self._provider.complete(call)
-            deadline.check()
-            response = self.build_response(request, selection, reply, trace_id)
-        except UpstreamTimeout as exc:
-            await self._accounting.release(claim)
-            if deadline.expired():
-                raise DeadlineExceeded(
-                    "deadline_ms budget is exhausted",
-                    details={"deadline_ms": request.deadline_ms},
-                ) from exc
-            raise
-        except BaseException:
-            await self._accounting.release(claim)
-            raise
-        await self._accounting.settle(
-            claim,
-            request,
-            selection,
-            principal,
-            response,
-            started_at=started_at,
-        )
-        return response
+        fallbacks: list[ModelBinding] = []
+        attempts = 0
+        index = 0
+        while index < len(candidates) and attempts < FallbackPolicy.MAX_ATTEMPTS:
+            descriptor = candidates[index]
+            index += 1
+            attempts += 1
+            selection = self._catalog.selection_for(descriptor, request)
+            self._metrics.fallback(fallbacks, descriptor.id)
+            try:
+                call = ProviderCall(
+                    request=request,
+                    model=descriptor,
+                    timeout_seconds=deadline.remaining_for_provider(),
+                )
+                reply = await self._provider.complete(call)
+                deadline.check()
+                response = self.build_response(
+                    request,
+                    selection,
+                    reply,
+                    trace_id,
+                    fallback=tuple(fallbacks),
+                )
+            except BaseException as exc:
+                error = FallbackPolicy.normalized(exc, deadline, request)
+                if error is None:
+                    await self._accounting.release(claim)
+                    raise
+                next_index: int | None = None
+                if attempts < FallbackPolicy.MAX_ATTEMPTS:
+                    next_index = FallbackPolicy.next_candidate(
+                        error,
+                        request,
+                        candidates,
+                        index - 1,
+                        deadline,
+                    )
+                if next_index is None:
+                    await self._accounting.release(claim)
+                    if error is exc:
+                        raise
+                    raise error from exc
+                fallbacks.append(selection.binding)
+                index = next_index
+                continue
+            await self._accounting.settle(
+                claim,
+                request,
+                selection,
+                principal,
+                response,
+                started_at=started_at,
+            )
+            return response
+        raise UpstreamUnavailable("no eligible model remained for the request")
 
     def build_response(
         self,
@@ -134,6 +196,7 @@ class AsyncChatService:
         selection: ModelSelection,
         reply: ProviderReply,
         trace_id: str,
+        fallback: tuple[ModelBinding, ...] = (),
     ) -> ChatResponse:
         if reply.finish_reason == "content_filter":
             raise ContentFiltered("provider blocked the response by content policy")
@@ -149,6 +212,7 @@ class AsyncChatService:
             usage=usage,
             cost=cost,
             binding=selection.binding,
+            fallback=fallback,
             trace_id=trace_id,
         )
 
@@ -165,79 +229,125 @@ class AsyncChatService:
                 "stream=false cannot be used on the streaming endpoint",
                 details={"field": "stream"},
             )
-        selection = self._catalog.select(request)
+        candidates = self._catalog.candidates(request)
         deadline = Deadline.start(request.deadline_ms)
-        return self.run_stream(request, selection, deadline, trace_id, principal)
+        return self.run_stream(request, candidates, deadline, trace_id, principal)
 
     async def run_stream(
         self,
         request: ChatRequest,
-        selection: ModelSelection,
+        candidates: tuple[ModelDescriptor, ...],
         deadline: Deadline,
         trace_id: str,
         principal: PrincipalKey | None = None,
     ) -> AsyncIterator[StreamEvent]:
-        assembler = StreamAssembler(request, selection, trace_id)
         started_at = time.monotonic()
-        claim = await self._accounting.begin(request, selection, principal)
+        self._metrics.request()
+        initial = self._catalog.selection_for(candidates[0], request)
+        claim = await self._accounting.begin(request, initial, principal)
         if claim.replay is not None:
             for event in StreamAssembler.replay_events(claim.replay):
                 yield event
+            self._metrics.success(started_at)
             return
-        try:
-            call = ProviderCall(
-                request=request,
-                model=selection.descriptor,
-                timeout_seconds=deadline.remaining_for_provider(),
+        fallbacks: list[ModelBinding] = []
+        attempts = 0
+        index = 0
+        while index < len(candidates) and attempts < FallbackPolicy.MAX_ATTEMPTS:
+            descriptor = candidates[index]
+            index += 1
+            attempts += 1
+            selection = self._catalog.selection_for(descriptor, request)
+            self._metrics.fallback(fallbacks, descriptor.id)
+            assembler = StreamAssembler(
+                request,
+                selection,
+                trace_id,
+                fallback=tuple(fallbacks),
             )
-            async for delta in self._provider.stream(call):
-                deadline.check()
-                for event in assembler.consume(delta):
-                    yield event
-                if isinstance(delta, ProviderFinished):
-                    final_events = assembler.finish()
-                    await self.settle(claim, request, selection, principal, assembler, started_at)
-                    for event in final_events:
-                        yield event
-                    return
-            final_events = assembler.finish()
-            await self.settle(claim, request, selection, principal, assembler, started_at)
-            for event in final_events:
-                yield event
-        except UpstreamTimeout as exc:
-            error: LlmCenterError = (
-                DeadlineExceeded(
-                    "deadline_ms budget is exhausted",
-                    details={"deadline_ms": request.deadline_ms},
-                )
-                if deadline.expired()
-                else exc
-            )
-            if not assembler.has_started:
-                await self._accounting.release(claim)
-                raise error from exc
-            await self.fail(claim, request, selection, principal, assembler, started_at)
-            yield ErrorEvent(error=ErrorBody.from_error(error))
-        except LlmCenterError as exc:
-            if not assembler.has_started:
-                await self._accounting.release(claim)
-                raise
-            await self.fail(claim, request, selection, principal, assembler, started_at)
-            yield ErrorEvent(error=ErrorBody.from_error(exc))
-        except asyncio.CancelledError:
-            # The caller went away: settle what was already produced. The
-            # settlement is shielded because this task is being cancelled.
+            ttft_pending = True
             try:
-                await asyncio.shield(
-                    self.fail(claim, request, selection, principal, assembler, started_at)
+                call = ProviderCall(
+                    request=request,
+                    model=descriptor,
+                    timeout_seconds=deadline.remaining_for_provider(),
                 )
+                async for delta in self._provider.stream(call):
+                    deadline.check()
+                    for event in assembler.consume(delta):
+                        if ttft_pending:
+                            self._metrics.ttft(started_at)
+                            ttft_pending = False
+                        yield event
+                    if isinstance(delta, ProviderFinished):
+                        final_events = assembler.finish()
+                        await self.settle(
+                            claim,
+                            request,
+                            selection,
+                            principal,
+                            assembler,
+                            started_at,
+                        )
+                        for event in final_events:
+                            if ttft_pending:
+                                self._metrics.ttft(started_at)
+                                ttft_pending = False
+                            yield event
+                        self._metrics.success(started_at)
+                        return
+                final_events = assembler.finish()
+                await self.settle(claim, request, selection, principal, assembler, started_at)
+                for event in final_events:
+                    if ttft_pending:
+                        self._metrics.ttft(started_at)
+                        ttft_pending = False
+                    yield event
+                self._metrics.success(started_at)
+                return
             except asyncio.CancelledError:
-                pass
-            raise
-        except GeneratorExit:
-            # No await is allowed while an async generator is being closed;
-            # the reservation expires with its window and the claim with its TTL.
-            raise
+                self._metrics.error("cancelled", started_at)
+                # The caller went away: settle what was already produced. The
+                # settlement is shielded because this task is being cancelled.
+                try:
+                    await asyncio.shield(
+                        self.fail(claim, request, selection, principal, assembler, started_at)
+                    )
+                except asyncio.CancelledError:
+                    pass
+                raise
+            except GeneratorExit:
+                # No await is allowed while an async generator is being closed;
+                # the reservation expires with its window and the claim with its TTL.
+                raise
+            except BaseException as exc:
+                error = FallbackPolicy.normalized(exc, deadline, request)
+                if error is None:
+                    await self._accounting.release(claim)
+                    raise
+                next_index: int | None = None
+                if not assembler.has_started and attempts < FallbackPolicy.MAX_ATTEMPTS:
+                    next_index = FallbackPolicy.next_candidate(
+                        error,
+                        request,
+                        candidates,
+                        index - 1,
+                        deadline,
+                    )
+                if next_index is not None:
+                    fallbacks.append(selection.binding)
+                    index = next_index
+                    continue
+                if not assembler.has_started:
+                    await self._accounting.release(claim)
+                    self._metrics.error(error.code, started_at)
+                    if error is exc:
+                        raise
+                    raise error from exc
+                await self.fail(claim, request, selection, principal, assembler, started_at)
+                self._metrics.error(error.code, started_at)
+                yield ErrorEvent(error=ErrorBody.from_error(error))
+                return
 
     async def settle(
         self,

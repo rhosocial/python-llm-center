@@ -89,6 +89,10 @@ class LlmCenterManifest:
                     name=Scopes.CONTENT_ADMIN,
                     label={"en": "Read any principal's retained content"},
                 ),
+                PermissionDescriptor(
+                    name=Scopes.METRICS_READ,
+                    label={"en": "Read operational metrics"},
+                ),
             ),
             capabilities={
                 "surfaces": ["rest", "mcp", "cli"],

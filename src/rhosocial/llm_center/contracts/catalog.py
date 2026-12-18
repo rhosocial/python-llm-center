@@ -1,6 +1,13 @@
 # src/rhosocial/llm_center/contracts/catalog.py
 
-"""In-memory model catalog and selection policy for the P0 slice."""
+"""In-memory model catalog and selection policy.
+
+Selection is deterministic: an explicit ``model`` pin is exclusive, otherwise a
+known ``affinity`` hint that satisfies the request is tried first and the rest
+of the catalog follows in declaration order. ``candidates()`` returns that full
+eligible order so the chat services can fall back to the next candidate before
+any output is produced.
+"""
 
 from __future__ import annotations
 
@@ -19,7 +26,7 @@ from .models import (
 
 
 class ModelCatalog:
-    """The selectable model versions and the deterministic P0 selector."""
+    """The selectable model versions and the deterministic selector."""
 
     def __init__(self, models: Iterable[ModelDescriptor]) -> None:
         descriptors = tuple(models)
@@ -38,30 +45,80 @@ class ModelCatalog:
         return ModelCatalogResponse(models=self.models)
 
     def select(self, request: ChatRequest) -> ModelSelection:
-        """Select a model by pin or needs/capabilities, capturing its price."""
-        needs_tool = (
-            bool(request.tools)
-            or "tool_calling" in request.needs
-            or isinstance(request.tool_choice, NamedToolChoice)
-        )
-        if request.model is not None:
-            descriptor = self.by_id.get(request.model)
-            if descriptor is None:
-                raise InvalidRequest(
-                    f"unknown model: {request.model}",
-                    details={"field": "model", "model": request.model},
-                )
-            self.validate_candidate(descriptor, request, needs_tool)
-        else:
-            descriptor = self.choose_candidate(request, needs_tool)
+        """Select the first eligible model, capturing its price."""
+        return self.selection_for(self.candidates(request)[0], request)
+
+    def selection_for(
+        self,
+        descriptor: ModelDescriptor,
+        request: ChatRequest,
+    ) -> ModelSelection:
+        """Capture one descriptor and echo the requested affinity in the binding."""
         binding = ModelBinding(
             provider=descriptor.provider,
             model=descriptor.id,
             upstream_model=descriptor.upstream_model,
             revision=descriptor.revision,
             price_version=descriptor.price.version,
+            affinity=request.affinity,
         )
         return ModelSelection(descriptor=descriptor, binding=binding)
+
+    def candidates(self, request: ChatRequest) -> tuple[ModelDescriptor, ...]:
+        """Eligible descriptors in attempt order.
+
+        A ``model`` pin is exclusive (and validated). Otherwise every capable
+        descriptor is eligible in catalog order, except that a known
+        ``affinity`` descriptor that also satisfies the request is moved to
+        the front. An unknown or unsuitable affinity is not fatal: it is
+        ignored for selection and stays visible in the echoed binding.
+        """
+        needs_tool = self.needs_tool(request)
+        if request.model is not None:
+            pinned = self.by_id.get(request.model)
+            if pinned is None:
+                raise InvalidRequest(
+                    f"unknown model: {request.model}",
+                    details={"field": "model", "model": request.model},
+                )
+            self.validate_candidate(pinned, request, needs_tool)
+            return (pinned,)
+        eligible = tuple(
+            descriptor
+            for descriptor in self.models
+            if self.satisfies(descriptor, request, needs_tool)
+        )
+        if not eligible:
+            raise InvalidRequest(
+                "no model satisfies the requested capabilities",
+                details=self.unsatisfied_details(request, needs_tool),
+            )
+        preferred = self.by_id.get(request.affinity) if request.affinity else None
+        if preferred is not None and self.satisfies(preferred, request, needs_tool):
+            return (
+                preferred,
+                *(descriptor for descriptor in eligible if descriptor.id != preferred.id),
+            )
+        return eligible
+
+    @staticmethod
+    def needs_tool(request: ChatRequest) -> bool:
+        """Whether the request asks for tool-calling support."""
+        return (
+            bool(request.tools)
+            or "tool_calling" in request.needs
+            or isinstance(request.tool_choice, NamedToolChoice)
+        )
+
+    def unsatisfied_details(self, request: ChatRequest, needs_tool: bool) -> dict[str, object]:
+        """The request facts that made no catalog entry eligible."""
+        return {
+            "needs": list(request.needs),
+            "tool_calling": needs_tool,
+            "max_output_tokens": request.max_output_tokens,
+            "sampling": list(self.requested_sampling(request)),
+            "structured_output": self.requested_structured_output(request),
+        }
 
     def validate_candidate(
         self,
@@ -70,8 +127,29 @@ class ModelCatalog:
         needs_tool: bool,
     ) -> None:
         """Refuse a pinned model that cannot satisfy the request."""
+        error = self.candidate_error(descriptor, request, needs_tool)
+        if error is not None:
+            raise error
+
+    def satisfies(
+        self,
+        descriptor: ModelDescriptor,
+        request: ChatRequest,
+        needs_tool: bool,
+    ) -> bool:
+        """Whether a descriptor declares everything the request needs."""
+        return self.candidate_error(descriptor, request, needs_tool) is None
+
+    @classmethod
+    def candidate_error(
+        cls,
+        descriptor: ModelDescriptor,
+        request: ChatRequest,
+        needs_tool: bool,
+    ) -> InvalidRequest | None:
+        """The specific capability a descriptor lacks, or ``None`` when it suffices."""
         if needs_tool and not descriptor.capabilities.tool_calling:
-            raise InvalidRequest(
+            return InvalidRequest(
                 f"model {descriptor.id} does not support tool_calling",
                 details={
                     "field": "needs",
@@ -80,7 +158,7 @@ class ModelCatalog:
                 },
             )
         if request.max_output_tokens > descriptor.capabilities.max_output_tokens:
-            raise InvalidRequest(
+            return InvalidRequest(
                 f"max_output_tokens exceeds model {descriptor.id} limit",
                 details={
                     "field": "max_output_tokens",
@@ -89,13 +167,13 @@ class ModelCatalog:
                 },
             )
         if "text" not in descriptor.capabilities.modalities:
-            raise InvalidRequest(
+            return InvalidRequest(
                 f"model {descriptor.id} does not accept text input",
                 details={"field": "messages", "model": descriptor.id},
             )
-        for parameter in self.requested_sampling(request):
+        for parameter in cls.requested_sampling(request):
             if parameter not in descriptor.capabilities.sampling:
-                raise InvalidRequest(
+                return InvalidRequest(
                     f"model {descriptor.id} does not support {parameter}",
                     details={
                         "field": parameter,
@@ -103,9 +181,9 @@ class ModelCatalog:
                         "capability": "sampling",
                     },
                 )
-        structured = self.requested_structured_output(request)
+        structured = cls.requested_structured_output(request)
         if structured is not None and structured not in descriptor.capabilities.structured_output:
-            raise InvalidRequest(
+            return InvalidRequest(
                 f"model {descriptor.id} does not support {structured} output",
                 details={
                     "field": "response_format",
@@ -113,6 +191,7 @@ class ModelCatalog:
                     "capability": "structured_output",
                 },
             )
+        return None
 
     @staticmethod
     def requested_sampling(request: ChatRequest) -> tuple[str, ...]:
@@ -136,33 +215,3 @@ class ModelCatalog:
         if request.response_format == "json_object":
             return "json_object"
         return None
-
-    def choose_candidate(self, request: ChatRequest, needs_tool: bool) -> ModelDescriptor:
-        """Pick the first catalog entry whose declared capabilities suffice."""
-        sampling = self.requested_sampling(request)
-        structured = self.requested_structured_output(request)
-        for descriptor in self.models:
-            if needs_tool and not descriptor.capabilities.tool_calling:
-                continue
-            if request.max_output_tokens > descriptor.capabilities.max_output_tokens:
-                continue
-            if "text" not in descriptor.capabilities.modalities:
-                continue
-            if any(name not in descriptor.capabilities.sampling for name in sampling):
-                continue
-            if (
-                structured is not None
-                and structured not in descriptor.capabilities.structured_output
-            ):
-                continue
-            return descriptor
-        raise InvalidRequest(
-            "no model satisfies the requested capabilities",
-            details={
-                "needs": list(request.needs),
-                "tool_calling": needs_tool,
-                "max_output_tokens": request.max_output_tokens,
-                "sampling": list(sampling),
-                "structured_output": structured,
-            },
-        )

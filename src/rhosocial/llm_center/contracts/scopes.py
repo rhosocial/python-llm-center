@@ -17,6 +17,7 @@ class Scopes:
     USAGE_READ = "llm.usage:read"
     CONTENT_READ = "llm.content:read"
     CONTENT_ADMIN = "llm.content:admin"
+    METRICS_READ = "llm.metrics:read"
 
     ALL = (
         CHAT_INVOKE,
@@ -27,4 +28,5 @@ class Scopes:
         USAGE_READ,
         CONTENT_READ,
         CONTENT_ADMIN,
+        METRICS_READ,
     )
