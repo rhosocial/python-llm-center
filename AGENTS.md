@@ -52,8 +52,9 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 
 - Provider-neutral core + explicit `extensions` escape hatch. Core fields must either be
   implemented by contract or explicitly rejected — never silently ignored. In this slice,
-  non-empty `extensions` are rejected with `invalid_request`, as are unknown fields and
-  non-text content parts.
+  non-empty `extensions` are rejected with `invalid_request`, as are unknown fields,
+  `file` media sources and audio/video/document content parts. `image` parts are accepted
+  in user messages when the selected descriptor declares them.
 - P0 capability: `chat` (text + tool calling + tool results) and model catalog.
   REST streams via SSE; MCP is non-streaming. The center never executes tools and does not
   read MCP tool lists.
@@ -96,13 +97,15 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   checked after non-streaming completion and after every stream delta; async streaming reads
   each chunk under the remaining budget. Sync streaming relies on httpx timeouts plus the
   per-delta check (no preemptive thread kill of a blocked sync read).
-- Capability gating: sampling parameters (`temperature`, `top_p`, `seed`, `stop`) and
-  structured output (`json_object`, `json_schema`) are only accepted when the selected
-  model descriptor declares them; otherwise `invalid_request`, never a silent drop. After
-  gating, each protocol codec maps a parameter onto its documented wire field or raises
-  `invalid_request` naming it: Anthropic Messages refuses `temperature`/`top_p`/`seed` and
-  `json_object`, and maps `stop` to `stop_sequences`; OpenAI Responses refuses `seed`/`stop`;
-  OpenAI Chat names the output budget `max_completion_tokens` by default
+- Capability gating: image input (`image` in `modalities`, the source kind in
+  `image_sources`, `image_detail` for a non-default hint), sampling parameters
+  (`temperature`, `top_p`, `seed`, `stop`) and structured output (`json_object`,
+  `json_schema`) are only accepted when the selected model descriptor declares them;
+  otherwise `invalid_request`, never a silent drop. After gating, each protocol codec
+  maps a parameter onto its documented wire field or raises `invalid_request` naming it:
+  Anthropic Messages refuses `temperature`/`top_p`/`seed` and `json_object`, and maps
+  `stop` to `stop_sequences`; OpenAI Responses refuses `seed`/`stop`; OpenAI Chat names
+  the output budget `max_completion_tokens` by default
   (`LLM_CENTER_MAX_TOKENS_FIELD=max_tokens` for legacy gateways).
 - Usage: provider-reported counts are `source=provider`; when absent, estimate and mark
   `source=estimated`. Cost: `Decimal` only, computed against the price version captured at

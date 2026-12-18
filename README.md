@@ -21,7 +21,9 @@ affinity hint, a bounded pre-output fallback across the catalog, and optional
 Prometheus metrics. The embeddings operation family (contracts, OpenAI-compatible
 adapter, service and REST/MCP action), the declared rerank contract with its
 documented refusal, and evaluation-score storage with its admin actions are included
-as well; rerank ships no wire adapter yet.
+as well; rerank ships no wire adapter yet. Chat input accepts image parts (https URL or
+strict base64) when the model descriptor declares image input; file sources and
+audio/video/document parts are refused.
 
 ## Layout
 
@@ -202,11 +204,21 @@ and the agentplane CLI.
 
 ### Chat contract (P0)
 
-- `messages` (roles `system | user | assistant | tool`, text content parts only),
+- `messages` (roles `system | user | assistant | tool`; user content may mix `text` parts
+  with `image` parts when the selected model declares image input),
   `tools` (caller-supplied JSON Schema definitions), `tool_choice`
   (`auto | none | required | {name}`), `max_output_tokens`, `stream`, `deadline_ms`
   (end-to-end budget), optional `model` pin, `affinity`, `needs` (`tool_calling`), and
   `idempotency_key`.
+- Image input: an `image` part carries `source: {type: "url", url}` (absolute `https` only,
+  host required, no userinfo) or `source: {type: "base64", media_type, data}` (strict
+  standard base64; `image/jpeg`, `image/png`, `image/gif` or `image/webp`; 20 MiB per image,
+  50 MiB per request, 20 media parts per message and 100 per request; the header signature
+  must match the declared MIME type). `file` sources are modeled but refused in this
+  slice. The selected model descriptor must declare `image` in `modalities`, the source
+  kind in `image_sources`, and `image_detail` for a non-default `detail` hint; otherwise
+  the request is `invalid_request` with the part path in `details.field`. Audio, video and
+  document parts are modeled but refused, and only user messages may carry media.
 - `model` is a hard pin. `affinity` is a soft preference for a catalog model id: it is
   tried first when it satisfies the request, otherwise normal capability selection runs.
   An unknown or unsuitable affinity is not an error; the response `binding` echoes it, so
@@ -217,7 +229,8 @@ and the agentplane CLI.
   The selected wire protocol then maps or explicitly refuses each parameter it receives
   (see "Request parameter fidelity" above), also with `invalid_request`.
 - Unknown fields are rejected. Non-empty `extensions` are explicitly rejected in this
-  slice instead of being ignored. Non-text content parts are rejected.
+  slice instead of being ignored, as are audio/video/document content parts and `file`
+  sources.
 - Responses include the normalized assistant message, `finish_reason`, `usage`
   (`source: provider | estimated`; cached, reasoning and cache-write counts when the
   provider reports them), `cost` (Decimal string, captured price version), `binding`,
@@ -414,7 +427,10 @@ never prompts, responses or credentials.
 `LLM_CENTER_QUOTA_WINDOW_TOKENS` (the global default policy; 0 disables enforcement
 unless a stored policy matches the principal),
 `LLM_CENTER_SAMPLING` and `LLM_CENTER_STRUCTURED_OUTPUT` (comma-separated capability
-declarations for the configured model), `LLM_CENTER_METRICS_ENABLED` and
+declarations for the configured model), `LLM_CENTER_MODALITIES` (input modalities,
+default `text`; add `image` for image input), `LLM_CENTER_IMAGE_SOURCES` (`url`, `base64`)
+and `LLM_CENTER_IMAGE_DETAIL` (whether a non-default image detail hint is forwarded),
+`LLM_CENTER_METRICS_ENABLED` and
 `LLM_CENTER_METRICS_PUBLIC` (the optional metrics route), and the `LLM_CENTER_CONTENT_*`
 variables above.
 

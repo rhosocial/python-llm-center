@@ -74,6 +74,32 @@ LOOKUP_TOOL: dict[str, object] = {
     "input_schema": {"type": "object", "properties": {"q": {"type": "string"}}},
 }
 
+TINY_PNG_BASE64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhf"
+    "DwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
+
+
+def image_message() -> dict[str, object]:
+    return {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "look"},
+            {
+                "type": "image",
+                "source": {"type": "url", "url": "https://example.com/cat.png"},
+            },
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": TINY_PNG_BASE64,
+                },
+            },
+        ],
+    }
+
 
 def make_call(**overrides: object) -> ProviderCall:
     data: dict[str, object] = {
@@ -1071,6 +1097,156 @@ def test_registry_builds_track_clients() -> None:
     )
     with pytest.raises(ValueError):
         ProviderRegistry.sync_provider("anthropic_messages", chat_settings)
+
+
+def test_responses_build_payload_with_image_parts() -> None:
+    call = make_call(
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "look"},
+                    {
+                        "type": "image",
+                        "source": {"type": "url", "url": "https://example.com/cat.png"},
+                        "detail": "low",
+                    },
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "image/png",
+                            "data": TINY_PNG_BASE64,
+                        },
+                    },
+                ],
+            }
+        ]
+    )
+    payload = ResponsesCodec.build_payload(call, stream=False)
+    assert payload["input"] == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "look"},
+                {
+                    "type": "input_image",
+                    "image_url": "https://example.com/cat.png",
+                    "detail": "low",
+                },
+                {
+                    "type": "input_image",
+                    "image_url": f"data:image/png;base64,{TINY_PNG_BASE64}",
+                    "detail": "auto",
+                },
+            ],
+        }
+    ]
+
+
+def test_responses_sync_sends_image_input() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(200, json=responses_body())
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        provider = OpenAIResponsesProvider(openai_settings(), client=client)
+        provider.complete(make_call(messages=[image_message()]))
+
+    assert captured["payload"]["input"][0]["content"][1] == {
+        "type": "input_image",
+        "image_url": "https://example.com/cat.png",
+        "detail": "auto",
+    }
+
+
+def test_anthropic_build_payload_with_image_parts() -> None:
+    call = make_call(
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "look"},
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "image/png",
+                            "data": TINY_PNG_BASE64,
+                        },
+                    },
+                    {
+                        "type": "image",
+                        "source": {"type": "url", "url": "https://example.com/cat.png"},
+                    },
+                ],
+            }
+        ]
+    )
+    payload = AnthropicCodec.build_payload(call, stream=False)
+    assert payload["messages"] == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "look"},
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": "image/png",
+                        "data": TINY_PNG_BASE64,
+                    },
+                },
+                {
+                    "type": "image",
+                    "source": {"type": "url", "url": "https://example.com/cat.png"},
+                },
+            ],
+        }
+    ]
+
+
+def test_anthropic_rejects_unrepresentable_image_detail() -> None:
+    call = make_call(
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image",
+                        "source": {"type": "url", "url": "https://example.com/cat.png"},
+                        "detail": "high",
+                    }
+                ],
+            }
+        ]
+    )
+    with pytest.raises(InvalidRequest) as caught:
+        AnthropicCodec.build_payload(call, stream=False)
+    assert caught.value.details["provider"] == "anthropic_messages"
+    assert caught.value.details["detail"] == "high"
+
+
+def test_anthropic_sync_sends_image_blocks() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(200, json=anthropic_body())
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        provider = AnthropicProvider(anthropic_settings(), client=client)
+        provider.complete(make_call(messages=[image_message()]))
+
+    content = captured["payload"]["messages"][0]["content"]
+    assert content[0] == {"type": "text", "text": "look"}
+    assert content[1] == {
+        "type": "image",
+        "source": {"type": "url", "url": "https://example.com/cat.png"},
+    }
+    assert content[2]["source"]["type"] == "base64"
 
 
 def test_config_provider_protocol_defaults_and_override() -> None:

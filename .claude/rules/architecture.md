@@ -41,7 +41,9 @@ cli/        (standalone lightweight CLI; sync track only)
 
 ## Operation families
 
-- Chat: the P0 completion contract, streaming and tools.
+- Chat: the P0 completion contract, streaming and tools. User messages accept image
+  parts (https URL or strict base64) when the model descriptor declares image input;
+  file sources and audio/video/document parts are refused.
 - Embeddings: a batch of texts in, one vector per input out. Usage is `InputUsage`
   (input tokens only): the operation has no output side, so the contract never fabricates
   output tokens. The OpenAI-compatible adapter forwards `dimensions` and reuses the shared
