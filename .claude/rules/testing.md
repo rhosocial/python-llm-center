@@ -88,6 +88,13 @@
     delegated usage over REST and MCP (spent, expired, unknown, missing usage scope, no
     storage), and the one-time Web page (valid render, consumed second view, 410
     terminal page, `Referrer-Policy: no-referrer`, no token leak).
+  - `tests/test_identity_trace.py`: `TraceContext` parsing (valid/invalid W3C
+    traceparent), generated ids, child contexts and legacy trace-id semantics; on SQLite
+    the local-user repository's idempotent provisioning, concurrent-safe unique key,
+    audit rows, `last_seen_at` updates and disable-never-re-enable; over HTTP the JIT
+    provisioning and `local_user_id` / `caller_app_id` / `parent_request_id` request
+    columns, the disabled principal refusal on REST and SSE, and the
+    `X-Request-Id` / `traceparent` echo.
 - `tests/test_postgres_operational_state_round_trip` (in `tests/test_postgres_integration.py`)
   is opt-in: it runs the real migrations and repositories against a scratch schema on a
   real PostgreSQL server when `LLM_CENTER_TEST_POSTGRES_HOST` is set, and is skipped

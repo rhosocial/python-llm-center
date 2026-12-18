@@ -66,6 +66,7 @@ from ..contracts.providers import (
     KnownProviderListInput,
 )
 from ..contracts.scopes import Scopes
+from ..contracts.tracing import RequestProvenance
 from ..services.async_ import AsyncChatService
 from ..services.delegation import AsyncDelegatedAccessService
 from ..services.embeddings_async import AsyncEmbeddingsService
@@ -77,6 +78,8 @@ from ..storage.repositories import (
     AsyncProviderKeyRepository,
     AsyncUsageRepository,
 )
+from .identity import LocalUserGate
+from .tracing import HttpTrace
 
 
 class ListModelsInput(ContractInput):
@@ -95,18 +98,38 @@ class ListModelsAction(AsyncAction):
 
 
 class ChatCompleteAction(AsyncAction):
-    """Run one non-streaming chat completion and return the normalized response."""
+    """Run one non-streaming chat completion and return the normalized response.
 
-    def __init__(self, service: AsyncChatService) -> None:
+    The caller is admitted through its local user row first (when storage is
+    configured): a disabled user is refused before the provider path, and the
+    row id plus the call-chain fields travel with the request into accounting.
+    """
+
+    def __init__(
+        self,
+        service: AsyncChatService,
+        identity: LocalUserGate | None = None,
+    ) -> None:
         self._service = service
+        self._identity = identity
 
     async def run(self, ctx: ActionContext) -> ChatResponse:
         identity = ctx.require_identity()
+        principal = PrincipalKey.from_identity(identity)
+        local_user = await self._identity.admit(principal) if self._identity is not None else None
         request = self.idempotency_from_transport(ctx, ChatRequest.coerce(ctx.input))
+        headers = HttpTrace.headers(ctx)
+        trace = HttpTrace.context(headers)
+        provenance = RequestProvenance(
+            local_user_id=local_user.id if local_user is not None else None,
+            caller_app_id=principal.client_id,
+            parent_request_id=HttpTrace.parent_request_id(headers),
+        )
         return await self._service.complete(
             request,
-            trace_id=ctx.trace_id,
-            principal=PrincipalKey.from_identity(identity),
+            trace_id=trace.legacy_trace_id(),
+            principal=principal,
+            provenance=provenance,
         )
 
     @staticmethod

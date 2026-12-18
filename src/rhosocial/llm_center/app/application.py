@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, TextIO
 
 from fastapi import FastAPI, Request
@@ -90,6 +90,7 @@ from ..contracts.models import (
 from ..contracts.principal import PrincipalKey
 from ..contracts.providers import KnownProviderCatalogResponse, KnownProviderListInput
 from ..contracts.scopes import Scopes
+from ..contracts.tracing import RequestProvenance
 from ..providers.base import AsyncChatProvider, AsyncEmbeddingsProvider
 from ..providers.openai.embeddings_async_ import AsyncOpenAICompatibleEmbeddingsProvider
 from ..providers.registry import ProviderRegistry
@@ -111,6 +112,7 @@ from ..storage.repositories import (
     AsyncQuotaRepository,
     AsyncUsageRepository,
 )
+from ..storage.users import AsyncUserRepository
 from .actions import (
     ActivateProviderKeyAction,
     AddProviderKeyAction,
@@ -141,7 +143,9 @@ from .actions import (
     UsageSummaryAction,
 )
 from .config import LlmCenterConfig
+from .identity import LocalUserGate
 from .manifest import LlmCenterManifest
+from .tracing import HttpTrace
 
 
 class LlmCenterApp:
@@ -164,6 +168,7 @@ class LlmCenterApp:
         catalog_repository: AsyncCatalogRepository | None = None,
         usage_repository: AsyncUsageRepository | None = None,
         delegation: AsyncDelegatedAccessService | None = None,
+        user_gate: LocalUserGate | None = None,
         web_identity: Any = None,
     ) -> None:
         self._config = config
@@ -180,6 +185,7 @@ class LlmCenterApp:
         self._catalog_repository = catalog_repository
         self._usage_repository = usage_repository
         self._delegation = delegation
+        self._user_gate = user_gate or LocalUserGate()
         self._web_identity = web_identity
         self._manifest = LlmCenterManifest.build(
             config,
@@ -233,6 +239,10 @@ class LlmCenterApp:
     @property
     def delegation(self) -> AsyncDelegatedAccessService | None:
         return self._delegation
+
+    @property
+    def user_gate(self) -> LocalUserGate:
+        return self._user_gate
 
     @property
     def manifest(self) -> Any:
@@ -340,8 +350,10 @@ class LlmCenterApp:
             embeddings_accounting,
         )
         principal_resolver = resolver if resolver is not None else cls.default_resolver(settings)
+        user_repository = AsyncUserRepository(storage) if storage is not None else None
+        user_gate = LocalUserGate(user_repository)
         list_models = ListModelsAction(service)
-        chat_complete = ChatCompleteAction(service)
+        chat_complete = ChatCompleteAction(service, user_gate)
         embeddings_invoke = EmbeddingsInvokeAction(embeddings_service)
         catalog_repository = AsyncCatalogRepository(storage) if storage is not None else None
         usage_repository = AsyncUsageRepository(storage) if storage is not None else None
@@ -440,6 +452,7 @@ class LlmCenterApp:
             catalog_repository=catalog_repository,
             usage_repository=usage_repository,
             delegation=delegated_service,
+            user_gate=user_gate,
             web_identity=web_identity,
         )
 
@@ -1000,6 +1013,7 @@ class LlmCenterApp:
                 redoc_url=None,
                 openapi_url=None,
             )
+        app.middleware("http")(self.trace_headers)
         self._application.mount_rest(app, probes=probes)
         app.add_api_route(
             LlmCenterManifest.PATH,
@@ -1122,11 +1136,42 @@ class LlmCenterApp:
     async def authenticate_metrics(self, request: Request) -> Principal:
         return await self.authenticate(request, Scopes.METRICS_READ)
 
+    async def trace_headers(
+        self,
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        """Resolve one request's trace context and echo it on the response.
+
+        The response always carries ``X-Request-Id`` and our ``traceparent``.
+        When the caller sent no request id, the generated one is published to
+        the downstream scope under an internal header so the action that
+        records the request resolves the same id.
+        """
+        headers = {key.lower(): value for key, value in request.headers.items()}
+        trace = HttpTrace.context(headers)
+        if not headers.get(HttpTrace.REQUEST_ID_HEADER):
+            request.scope["headers"] = [
+                *request.scope["headers"],
+                (
+                    HttpTrace.GENERATED_REQUEST_ID_HEADER.encode("ascii"),
+                    trace.request_id.encode("ascii"),
+                ),
+            ]
+        response = await call_next(request)
+        response.headers.setdefault("X-Request-Id", trace.request_id)
+        response.headers.setdefault("traceparent", trace.traceparent())
+        return response
+
     async def chat_stream(self, request: Request) -> Response:
         """Custom SSE route reusing the same resolver, scope, contract and service."""
+        headers = {key.lower(): value for key, value in request.headers.items()}
+        trace = HttpTrace.context(headers)
         try:
             principal = await self.authenticate_stream(request)
             await self.enforce_rate_limit(principal)
+            principal_key = PrincipalKey.from_identity(principal)
+            local_user = await self._user_gate.admit(principal_key)
             raw_body = await request.body()
             try:
                 raw = json.loads(raw_body) if raw_body else None
@@ -1138,8 +1183,13 @@ class LlmCenterApp:
             chat_request = ChatRequest.from_protocol_data(raw)
             events = await self._service.stream(
                 chat_request,
-                trace_id=request.headers.get("x-request-id", ""),
-                principal=PrincipalKey.from_identity(principal),
+                trace_id=trace.legacy_trace_id(),
+                principal=principal_key,
+                provenance=RequestProvenance(
+                    local_user_id=local_user.id if local_user is not None else None,
+                    caller_app_id=principal_key.client_id,
+                    parent_request_id=HttpTrace.parent_request_id(headers),
+                ),
             )
             try:
                 first = await anext(events)
@@ -1156,7 +1206,12 @@ class LlmCenterApp:
         return StreamingResponse(
             event_body(),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "X-Request-Id": trace.request_id,
+                "traceparent": trace.traceparent(),
+            },
         )
 
     async def enforce_rate_limit(self, principal: Principal) -> None:
