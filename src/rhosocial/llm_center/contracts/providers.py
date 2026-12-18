@@ -2,11 +2,11 @@
 
 """Known-provider catalog: validated value objects, not a dict bag.
 
-A provider id is stable (``openai``, ``anthropic``, ``deepseek``) and the
-``custom`` entry covers operator-defined providers. Each entry names the
-protocols an account of that provider may speak and the default endpoint an
-operator would start from. The catalog is data with validation: every entry is
-a frozen Pydantic model, and account inputs check themselves against it.
+A provider id is stable (``openai``, ``anthropic``, ``deepseek``, ``nvidia``)
+and the ``custom`` entry covers operator-defined providers. Each entry names
+the protocols an account of that provider may speak and the default endpoint
+an operator would start from. The catalog is data with validation: every entry
+is a frozen Pydantic model, and account inputs check themselves against it.
 """
 
 from __future__ import annotations
@@ -100,6 +100,16 @@ class KnownProviderCatalog:
         default_base_url="https://api.deepseek.com/v1",
         protocols=(ProviderProtocols.OPENAI_CHAT,),
     )
+    #: NVIDIA API Catalog (build.nvidia.com) / NIM. The URL is the documented
+    #: API-catalog endpoint, not a hard requirement: a deployment may override
+    #: it (for example a self-hosted NIM microservice). NIM speaks the
+    #: OpenAI-compatible chat/completions (and embeddings) protocol.
+    NVIDIA = KnownProvider(
+        id="nvidia",
+        display_name="NVIDIA NIM",
+        default_base_url="https://integrate.api.nvidia.com/v1",
+        protocols=(ProviderProtocols.OPENAI_CHAT,),
+    )
     CUSTOM = KnownProvider(
         id="custom",
         display_name="Custom provider",
@@ -108,7 +118,7 @@ class KnownProviderCatalog:
         is_custom=True,
     )
 
-    PROVIDERS: tuple[KnownProvider, ...] = (OPENAI, ANTHROPIC, DEEPSEEK, CUSTOM)
+    PROVIDERS: tuple[KnownProvider, ...] = (OPENAI, ANTHROPIC, DEEPSEEK, NVIDIA, CUSTOM)
 
     @classmethod
     def all(cls) -> tuple[KnownProvider, ...]:

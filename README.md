@@ -123,6 +123,31 @@ deployments and the lightweight CLI are unchanged. `anthropic_messages` sends `x
 and `anthropic-version` (configurable with `LLM_CENTER_ANTHROPIC_VERSION`) instead of a
 bearer token.
 
+### Known providers
+
+A provider account names one id from the built-in catalog (`GET /v1/admin/providers`);
+the `custom` entry covers operator-defined gateways and is always listed last.
+
+| Provider id | Display name | Default base URL | Protocols |
+|---|---|---|---|
+| `openai` | OpenAI | `https://api.openai.com/v1` | `openai_chat`, `openai_responses` |
+| `anthropic` | Anthropic | `https://api.anthropic.com/v1` | `anthropic_messages` |
+| `deepseek` | DeepSeek | `https://api.deepseek.com/v1` | `openai_chat` |
+| `nvidia` | NVIDIA NIM | `https://integrate.api.nvidia.com/v1` | `openai_chat` |
+| `custom` | Custom provider | operator supplies one | all three |
+
+`nvidia` is the NVIDIA API Catalog ([build.nvidia.com](https://build.nvidia.com))
+endpoint. It is the documented default, not a requirement: a deployment may override the
+base URL (for example a self-hosted NIM microservice). NIM exposes OpenAI-compatible
+`chat/completions` and embeddings, so an NVIDIA account uses the `openai_chat` protocol.
+
+```powershell
+$env:LLM_CENTER_PROVIDER_BASE_URL = 'https://integrate.api.nvidia.com/v1'
+$env:LLM_CENTER_PROVIDER_PROTOCOL = 'openai_chat'
+$env:LLM_CENTER_UPSTREAM_MODEL = 'meta/llama-...'   # a model id from the catalog
+# The key stays in LLM_CENTER_PROVIDER_API_KEY (environment only), never in a file.
+```
+
 Each protocol has a pure codec (payload building, reply parsing, SSE stream decoding,
 error mapping) plus independent sync and async httpx clients. `providers/registry.py`
 maps the stable names to settings and client factories; the factories load only the
