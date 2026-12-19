@@ -35,6 +35,9 @@ dependencies = [
     # Local agentplane is always installed explicitly in development; this
     # declaration gives the minimum contract this application is written for.
     "rhosocial-agentplane[mcp,pydantic]>=1.0.0.dev1",
+    # Shared design tokens and element styles of the Web surface. Installed
+    # from a local path in development, hence the bare name.
+    "rhosocial-webui",
 ]
 
 [project.optional-dependencies]

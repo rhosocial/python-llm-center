@@ -350,6 +350,7 @@ def render_template(tag: str, template: str, **context: Any) -> str:
         "csrf_token": "",
         "path": "/",
         "static_prefix": "/static/web",
+        "webui_base": "/static/webui",
         "admin_scopes": frozenset(),
         "error": None,
         "action_href": None,
@@ -424,6 +425,34 @@ def test_health_alias_is_served() -> None:
     client = TestClient(build_app().fastapi())
     response = client.get("/health")
     assert response.status_code == 200
+
+
+def test_shared_webui_styles_are_local_by_default_and_configurable() -> None:
+    identity = make_identity()
+    client = signed_in_client(
+        build_app(identity_provider=FakeIdentityProvider(identity)),
+        make_session(identity),
+    )
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "/static/webui/tokens.css" in page.text
+    assert "/static/webui/base.css" in page.text
+    assert page.text.index("/static/webui/tokens.css") < page.text.index("/static/web/app.css")
+    served = client.get("/static/webui/tokens.css")
+    assert served.status_code == 200
+    assert "--font-sans" in served.text
+    assert "style-src 'self';" in page.headers["content-security-policy"]
+
+    cdn = build_app(
+        identity_provider=FakeIdentityProvider(identity),
+        config=make_config(LLM_CENTER_WEB_ASSET_BASE_URL="https://cdn.example.test/webui/"),
+    )
+    page = signed_in_client(cdn, make_session(identity)).get("/")
+    assert "https://cdn.example.test/webui/tokens.css" in page.text
+    assert "https://cdn.example.test/webui/base.css" in page.text
+    assert "/static/webui/tokens.css" not in page.text
+    policy = page.headers["content-security-policy"]
+    assert "style-src 'self' https://cdn.example.test;" in policy
 
 
 # ---- login flow -------------------------------------------------------------

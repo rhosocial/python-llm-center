@@ -111,6 +111,8 @@ class LlmCenterConfig(BaseModel):
     web_client_secret: SecretStr = Field(default_factory=lambda: SecretStr(""))
     #: Redirect URI registered at the issuer; defaults to ``<public_base_url>/callback``.
     web_redirect_uri: str | None = None
+    #: Base URL of the shared rhosocial-webui stylesheets; empty serves them locally.
+    web_asset_base_url: str = Field(default="", max_length=500)
     #: Mount ``GET /metrics``; off by default so nothing is exposed implicitly.
     metrics_enabled: bool = False
     #: When false the metrics route requires the ``llm.metrics:read`` scope.
@@ -146,6 +148,16 @@ class LlmCenterConfig(BaseModel):
     @classmethod
     def normalize_app_name(cls, value: str) -> str:
         return value.strip()
+
+    @field_validator("web_asset_base_url")
+    @classmethod
+    def validate_web_asset_base_url(cls, value: str) -> str:
+        normalized = value.strip().rstrip("/")
+        if normalized and not normalized.startswith(("http://", "https://", "/")):
+            raise ValueError(
+                "web_asset_base_url must be empty, a path, or start with http:// or https://"
+            )
+        return normalized
 
     @field_validator("app_url")
     @classmethod
@@ -223,6 +235,7 @@ class LlmCenterConfig(BaseModel):
             "web_client_id": source.get("LLM_CENTER_WEB_CLIENT_ID", "llm-center-web"),
             "web_client_secret": source.get("LLM_CENTER_WEB_CLIENT_SECRET", ""),
             "web_redirect_uri": source.get("LLM_CENTER_WEB_REDIRECT_URI") or None,
+            "web_asset_base_url": source.get("LLM_CENTER_WEB_ASSET_BASE_URL", ""),
             "metrics_enabled": source.get("LLM_CENTER_METRICS_ENABLED", "false"),
             "metrics_public": source.get("LLM_CENTER_METRICS_PUBLIC", "false"),
             "rate_limit": source.get("LLM_CENTER_RATE_LIMIT", ""),

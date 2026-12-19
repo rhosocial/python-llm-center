@@ -304,6 +304,7 @@ def render_template(tag: str, template: str, **context: Any) -> str:
         "csrf_token": "",
         "path": "/",
         "static_prefix": "/static/web",
+        "webui_base": "/static/webui",
         "admin_scopes": frozenset(),
         "error": None,
         "action_href": None,
