@@ -1,44 +1,8 @@
 /* src/rhosocial/llm_center/web/static/app.css
-   Minimal styles for the developer portal and admin console.
-   Layout uses logical properties so Arabic (dir="rtl") mirrors cleanly. */
-
-:root {
-  color-scheme: light dark;
-  --bg: #f7f7f8;
-  --surface: #ffffff;
-  --text: #1c1c1f;
-  --muted: #61616b;
-  --line: #dcdce2;
-  --accent: #2b5bd7;
-  --danger: #b3261e;
-  --radius: 10px;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #16161a;
-    --surface: #1f1f25;
-    --text: #e8e8ec;
-    --muted: #a5a5b0;
-    --line: #34343d;
-    --accent: #8aa8ff;
-    --danger: #ff8a80;
-  }
-}
-
-* { box-sizing: border-box; }
-
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  line-height: 1.5;
-}
-
-a { color: var(--accent); }
-code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-pre { overflow: auto; padding: 0.75rem; background: var(--bg); border-radius: var(--radius); }
+   Layout and components specific to the LLM Center portal.
+   Tokens and element styles come from rhosocial-webui (tokens.css, base.css);
+   this file only adds what is ours. Layout uses logical properties so
+   Arabic (dir="rtl") mirrors cleanly. */
 
 .topbar {
   display: flex;
@@ -47,7 +11,7 @@ pre { overflow: auto; padding: 0.75rem; background: var(--bg); border-radius: va
   align-items: center;
   padding: 0.75rem 1.25rem;
   background: var(--surface);
-  border-block-end: 1px solid var(--line);
+  border-block-end: 1px solid var(--border);
 }
 
 .brand { font-weight: 700; color: var(--text); text-decoration: none; }
@@ -73,13 +37,11 @@ h2 { font-size: 1.15rem; margin-block: 0 0.75rem; }
 h3 { font-size: 1rem; margin-block: 0 0.35rem; text-transform: uppercase; color: var(--muted); }
 
 .hero { margin-block-end: 1rem; }
-.muted { color: var(--muted); }
-.small { font-size: 0.85rem; }
 
 .badge {
   display: inline-block;
   padding: 0.05rem 0.45rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 999px;
   font-size: 0.8rem;
   color: var(--muted);
@@ -87,7 +49,7 @@ h3 { font-size: 1rem; margin-block: 0 0.35rem; text-transform: uppercase; color:
 
 .card {
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 1rem 1.25rem;
   margin-block-end: 1rem;
@@ -96,26 +58,14 @@ h3 { font-size: 1rem; margin-block: 0 0.35rem; text-transform: uppercase; color:
 .card.error { border-color: var(--danger); }
 .card.error code { color: var(--danger); }
 
-table.data { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
-table.data th, table.data td {
-  text-align: start;
-  padding: 0.45rem 0.5rem;
-  border-block-end: 1px solid var(--line);
-  vertical-align: top;
-}
-table.data thead th { color: var(--muted); font-weight: 600; }
+/* The shared base owns the table vocabulary; .data only tunes density. */
+table.data { font-size: 0.95rem; }
+table.data th, table.data td { padding: 0.45rem 0.5rem; }
+table.data thead th { font-weight: 600; }
 
 .links { margin: 0; padding-inline-start: 1.2rem; }
 
 .form { display: flex; flex-direction: column; gap: 0.5rem; max-width: 44rem; }
-.form select, .form textarea, .language select {
-  font: inherit;
-  color: inherit;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 0.45rem 0.55rem;
-}
 .form textarea { resize: vertical; }
 
 button, .button {
@@ -123,10 +73,10 @@ button, .button {
   cursor: pointer;
   display: inline-block;
   padding: 0.4rem 0.9rem;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--surface);
   text-decoration: none;
 }
 .link-button {
@@ -143,7 +93,7 @@ button, .button {
   gap: 0.35rem;
   padding: 1rem 1.25rem;
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   color: var(--text);
   text-decoration: none;
@@ -153,21 +103,6 @@ button, .button {
 .answer p { white-space: pre-wrap; }
 .message { margin-block-end: 0.75rem; }
 
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  border: 0;
-}
-
-html[dir="rtl"] .nav,
-html[dir="rtl"] .topbar-tools { flex-direction: row; }
-html[dir="rtl"] .links { padding-inline-start: 1.2rem; }
-
 .filters .field-row {
   display: flex;
   flex-wrap: wrap;
@@ -175,19 +110,10 @@ html[dir="rtl"] .links { padding-inline-start: 1.2rem; }
   align-items: end;
 }
 .filters .field-row label { min-width: 8rem; }
-.filters input,
-.filters select {
-  font: inherit;
-  color: inherit;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 0.4rem 0.5rem;
-}
 .actions { display: flex; gap: 0.75rem; align-items: center; }
 .pagination { display: flex; gap: 0.75rem; margin-block: 1rem; }
 
-.badge.status-succeeded { color: #1a7f37; border-color: #1a7f37; }
+.badge.status-succeeded { color: var(--ok); border-color: var(--ok); }
 .badge.status-failed { color: var(--danger); border-color: var(--danger); }
 
 /* Server-rendered SVG charts: LTR even on an RTL page. */
@@ -198,7 +124,7 @@ html[dir="rtl"] .links { padding-inline-start: 1.2rem; }
   height: auto;
   color: var(--accent);
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 0.5rem;
 }
@@ -213,17 +139,8 @@ html[dir="rtl"] .links { padding-inline-start: 1.2rem; }
   gap: 0.25rem;
   margin-block-end: 0.6rem;
 }
-.field input:not([type="checkbox"]),
-.field select {
-  font: inherit;
-  color: inherit;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 0.4rem 0.5rem;
-}
 .hint { color: var(--muted); font-size: 0.85rem; margin: 0; }
-.notice { color: #1a7f37; }
+.notice { color: var(--ok); }
 .error-text { color: var(--danger); }
-fieldset.card { border: 1px solid var(--line); min-width: 0; }
+fieldset.card { border: 1px solid var(--border); min-width: 0; }
 fieldset.card legend { padding-inline: 0.4rem; }

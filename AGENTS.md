@@ -33,7 +33,9 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   route (agentplane's delegated pages model an approve/deny/execute flow, not a one-shot
   read). `/config` is the Web end of the CLI bootstrap: a rotating code gate, the session's
   IP allowlist, a short-lived signed cookie and CSRF-checked settings forms that write
-  `llm_system_settings` with an audit row.
+  `llm_system_settings` with an audit row. Styles come from the shared `rhosocial-webui`
+  design system, mounted at `/static/webui` (or a CDN base from
+  `LLM_CENTER_WEB_ASSET_BASE_URL`); `app.css` keeps only llm-center layout and components.
 - Sync/async tracks never import each other: `ChatService` lives in `services/chat.py`,
   `AsyncChatService` in `services/async_.py`; each protocol package keeps its codec shared
   and its clients separate (`providers/openai/{codec,sync,async_}.py`,

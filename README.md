@@ -76,12 +76,14 @@ py -3.14 -m venv .venv3.14
 $env:HTTP_PROXY='http://127.0.0.1:7897'; $env:HTTPS_PROXY=$env:HTTP_PROXY
 $env:NO_PROXY='127.0.0.1,localhost,::1'
 .\.venv3.14\Scripts\python.exe -m pip install -e "..\python-agentplane[mcp,pydantic,web]" -i https://mirrors.aliyun.com/pypi/simple/
+.\.venv3.14\Scripts\python.exe -m pip install -e "..\agentplane-webui" -i https://mirrors.aliyun.com/pypi/simple/
 .\.venv3.14\Scripts\python.exe -m pip install -e ".[dev,server,web]" -i https://mirrors.aliyun.com/pypi/simple/
 ```
 
 `python-agentplane`, `python-activerecord` and the PostgreSQL backend are installed from
 local sibling checkouts during development. The project supports Python 3.10+ and is
-developed on Python 3.14.
+developed on Python 3.14. The shared Web styles come from the `rhosocial-webui`
+distribution (`agentplane-webui` checkout, installed from a local path as well).
 
 ## Lightweight CLI
 
@@ -305,6 +307,12 @@ console on the same FastAPI application (`rhosocial.llm_center.web`, Jinja templ
 It reads the application's own services and repositories in-process; a page never calls the
 REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session key
 (`LLM_CENTER_WEB_SESSION_KEY`, a `SecretStr`; an empty key refuses to start the surface).
+
+- **Styles**: the pages load the shared `rhosocial-webui` design system (`tokens.css`
+  then `base.css`) from the `/static/webui` mount before the application stylesheet;
+  `app.css` keeps only llm-center layout and components. `LLM_CENTER_WEB_ASSET_BASE_URL`
+  points the shared styles at a CDN instead (the CSP `style-src` follows the configured
+  origin); empty keeps the local mount, so the default stays offline-first.
 
 - **Login**: `/login` starts the OIDC authorization-code flow with PKCE against Keycloak;
   `/callback` exchanges the code and verifies the ID token locally against the issuer's
@@ -696,7 +704,8 @@ and `LLM_CENTER_IMAGE_DETAIL` (whether a non-default image detail hint is forwar
 `LLM_CENTER_SSE_HEARTBEAT_SECONDS` (keep-alive comment interval; 0 disables),
 `LLM_CENTER_DOCS_ENABLED` (FastAPI docs/openapi), the `LLM_CENTER_WEB_*` variables
 (`WEB_ENABLED`, `WEB_SESSION_KEY`, `WEB_SESSION_MAX_AGE_SECONDS`, `WEB_STEP_UP_SECONDS`,
-`WEB_CLIENT_ID`, `WEB_CLIENT_SECRET`, `WEB_REDIRECT_URI`) for the optional Web surface,
+`WEB_CLIENT_ID`, `WEB_CLIENT_SECRET`, `WEB_REDIRECT_URI`, `WEB_ASSET_BASE_URL`) for the
+optional Web surface,
 `LLM_CENTER_MASTER_KEY` (the `SecretStr` that encrypts stored settings; 32+ characters,
 never persisted) and `LLM_CENTER_CONFIG_SESSION_TTL_SECONDS` (lifetime of a CLI-started
 configuration session, default 600), and the `LLM_CENTER_CONTENT_*` variables above.

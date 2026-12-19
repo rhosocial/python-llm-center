@@ -21,7 +21,7 @@ import logging
 import secrets
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -32,6 +32,7 @@ from rhosocial.agentplane.context import ActionContext
 from rhosocial.agentplane.errors import AgentplaneError, NotFound, ServiceUnavailable
 from rhosocial.agentplane.shell.rest.errors import status_for
 from rhosocial.agentplane.shell.web.base import Page, environment, render_page
+from rhosocial.webui import WebUiAssets
 
 from ..app.actions import ReadContentAction
 from ..app.config import LlmCenterConfig
@@ -200,6 +201,8 @@ class WebRoutes:
     LOGIN_MAX_AGE_SECONDS = 600
     LANGUAGE_MAX_AGE_SECONDS = 31_536_000
     STATIC_PREFIX = "/static/web"
+    #: Where the shared rhosocial-webui stylesheets are mounted.
+    WEBUI_PREFIX = "/static/webui"
     PLAYGROUND_MAX_OUTPUT_TOKENS = 1024
     #: Query parameters each page understands; its typed model parses them.
     REQUEST_FILTERS = (
@@ -224,10 +227,35 @@ class WebRoutes:
             Scopes.CONTENT_READ,
         }
     )
-    CONTENT_SECURITY_POLICY = (
-        "default-src 'self'; style-src 'self'; img-src 'self' data:; "
-        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-    )
+
+    def content_security_policy(self) -> str:
+        """The page CSP; a CDN asset base is allowed in ``style-src`` only.
+
+        Stylesheets are the only cross-origin asset the shared design system
+        loads, so an explicitly configured origin widens exactly that
+        directive. A relative (local) base leaves the policy unchanged.
+        """
+        origin = self.asset_origin(self._config.web_asset_base_url)
+        style_src = "'self'" if origin is None else f"'self' {origin}"
+        return (
+            f"default-src 'self'; style-src {style_src}; img-src 'self' data:; "
+            "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+        )
+
+    @staticmethod
+    def asset_origin(base: str) -> str | None:
+        """``scheme://host[:port]`` of an absolute asset base, else ``None``."""
+        if not base.startswith(("http://", "https://")):
+            return None
+        parts = urlsplit(base)
+        if not parts.netloc:
+            return None
+        return f"{parts.scheme}://{parts.netloc}"
+
+    @property
+    def webui_base(self) -> str:
+        """Where the shared stylesheets load from: the configured base or the mount."""
+        return self._config.web_asset_base_url or self.WEBUI_PREFIX
 
     def __init__(
         self,
@@ -266,7 +294,12 @@ class WebRoutes:
     # ---- assembly ----------------------------------------------------------
 
     def mount(self, app: FastAPI) -> None:
-        """Register the static directory, the pages and the page-level handlers."""
+        """Register the static directories, the pages and the page-level handlers."""
+        app.mount(
+            self.WEBUI_PREFIX,
+            StaticFiles(directory=str(WebUiAssets.static_directory())),
+            name="llm-center-webui-static",
+        )
         app.mount(
             self.STATIC_PREFIX,
             StaticFiles(directory=str(self.static_directory())),
@@ -771,7 +804,7 @@ class WebRoutes:
             status=status,
             headers={
                 "Cache-Control": "no-store",
-                "Content-Security-Policy": self.CONTENT_SECURITY_POLICY,
+                "Content-Security-Policy": self.content_security_policy(),
             },
             app_name=self._config.name,
             lang=attributes["lang"],
@@ -781,6 +814,7 @@ class WebRoutes:
             csrf_token=session.csrf_token if session is not None else "",
             path=path or request.url.path,
             static_prefix=self.STATIC_PREFIX,
+            webui_base=self.webui_base,
             admin_scopes=self.ADMIN_SCOPES,
             error=error,
             action_href=action_href,
