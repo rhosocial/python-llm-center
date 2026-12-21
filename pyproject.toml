@@ -58,6 +58,12 @@ web = [
     "jinja2>=3.1",
     "babel>=2.14",
 ]
+# The optional local identity system: rhosocial-user provides the accounts,
+# sessions and access tokens this center validates (installed from a local path
+# in development, like every sibling project).
+local = [
+    "rhosocial-user",
+]
 dev = [
     "pytest",
     "pytest-asyncio",
@@ -130,6 +136,12 @@ warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
 module = ["mcp.*", "rhosocial.agentplane.*"]
+ignore_missing_imports = true
+
+# The optional local identity system ships no type marker; it is imported
+# only in local mode and its public helpers are exercised by our own tests.
+[[tool.mypy.overrides]]
+module = ["rhosocial.user.*"]
 ignore_missing_imports = true
 
 # ActiveRecord's models are assembled by metaclasses and mixins; following its

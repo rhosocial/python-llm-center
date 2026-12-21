@@ -472,6 +472,7 @@ def test_manifest_and_probes() -> None:
     assert payload["capabilities"]["rerank"]["wire"] is None
     assert payload["capabilities"]["evaluation_scores"]["storage"] == "llm_eval_scores"
     assert payload["identity"] == {
+        "system": "agentplane",
         "audience": "llm-center",
         "principal_types": ["user", "service"],
     }

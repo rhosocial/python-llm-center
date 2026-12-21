@@ -19,7 +19,7 @@ import base64
 import hashlib
 import hmac
 from datetime import datetime, timedelta, timezone
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from rhosocial.agentplane.security.base import Principal
@@ -59,7 +59,10 @@ class WebSession(BaseModel):
     It is the session's whole state: no server-side store is needed, so the
     Web surface stays stateless like the REST one. ``auth_time`` is when the
     user actually authenticated (not when this cookie was issued) and drives
-    the step-up check for sensitive reads.
+    the step-up check for sensitive reads. When the session is projected from
+    the local identity application instead, ``step_up_source`` is
+    ``elevated_until``: its session row is the authority, and an expired
+    elevation is not fresh even if the sign-in itself was recent.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -68,12 +71,19 @@ class WebSession(BaseModel):
     scopes: frozenset[str] = frozenset()
     issued_at: datetime
     auth_time: datetime
-    csrf_token: str = Field(min_length=16, max_length=256)
+    #: Empty means "no usable CSRF token"; every state-changing request is then refused.
+    csrf_token: str = Field(default="", max_length=256)
     language: str = Field(default="en", max_length=35)
+    #: Local identity only: the session's step-up deadline.
+    elevated_until: datetime | None = None
+    #: Which fact answers "is this authentication fresh enough for a step-up page".
+    step_up_source: Literal["auth_time", "elevated_until"] = "auth_time"
 
-    @field_validator("issued_at", "auth_time")
+    @field_validator("issued_at", "auth_time", "elevated_until")
     @classmethod
-    def aware_utc(cls, value: datetime) -> datetime:
+    def aware_utc(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
         if value.tzinfo is None:
             raise ValueError("session times must be timezone-aware")
         return value.astimezone(timezone.utc)
@@ -90,6 +100,8 @@ class WebSession(BaseModel):
 
     def is_fresh(self, now: datetime, max_age_seconds: int) -> bool:
         """Whether the authentication is recent enough for a step-up read."""
+        if self.step_up_source == "elevated_until":
+            return self.elevated_until is not None and self.elevated_until > now
         return self.age_since_auth(now) <= max_age_seconds
 
     def to_principal(self) -> Principal:

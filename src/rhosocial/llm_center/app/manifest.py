@@ -24,6 +24,7 @@ from rhosocial.agentplane.registry import (
 
 from .. import __version__
 from ..contracts.delegation import DelegatedScopePolicy
+from ..contracts.identity import LOCAL_IDENTITY_ISSUER
 from ..contracts.scopes import Scopes
 from .config import LlmCenterConfig
 
@@ -114,6 +115,26 @@ class LlmCenterManifest:
         return tuple(sorted(names))
 
     @classmethod
+    def identity_descriptor(cls, config: LlmCenterConfig) -> dict[str, Any]:
+        """The identity binding of this deployment, one system per manifest.
+
+        ``agentplane`` keeps the Keycloak audience and both principal types;
+        ``local`` names its fixed issuer and has no OAuth audience to declare
+        (the local identity application is not an authorization server).
+        """
+        if config.identity_system == "local":
+            return {
+                "system": "local",
+                "issuer": LOCAL_IDENTITY_ISSUER,
+                "principal_types": ["user"],
+            }
+        return {
+            "system": "agentplane",
+            "audience": config.keycloak_audience,
+            "principal_types": ["user", "service"],
+        }
+
+    @classmethod
     def build(
         cls,
         config: LlmCenterConfig,
@@ -152,10 +173,7 @@ class LlmCenterManifest:
             owner=OwnerDescriptor(name="Rho Social", contact="dev@rhosocial.org"),
             entry_points=entry_points,
             health=health,
-            identity={
-                "audience": config.keycloak_audience,
-                "principal_types": ["user", "service"],
-            },
+            identity=cls.identity_descriptor(config),
             permissions=cls.permissions(),
             capabilities={
                 "surfaces": list(surfaces),

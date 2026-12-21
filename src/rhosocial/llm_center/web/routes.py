@@ -32,7 +32,7 @@ from rhosocial.agentplane.context import ActionContext
 from rhosocial.agentplane.errors import AgentplaneError, NotFound, ServiceUnavailable
 from rhosocial.agentplane.shell.rest.errors import status_for
 from rhosocial.agentplane.shell.web.base import Page, environment, render_page
-from rhosocial.webui import WebUiAssets
+from rhosocial.webui import WebUIAssets
 
 from ..app.actions import ReadContentAction
 from ..app.config import LlmCenterConfig
@@ -40,6 +40,7 @@ from ..contracts.admin import UsageQuery
 from ..contracts.attempts import ProviderHealthQuery
 from ..contracts.content import ContentReadInput
 from ..contracts.errors import InvalidRequest, NotEntitled
+from ..contracts.identity import LocalIdentityProvider
 from ..contracts.models import ChatRequest, ChatResponse, Message, TextPart
 from ..contracts.observability import (
     RequestLogEntry,
@@ -55,6 +56,7 @@ from .charts import UsageCharts
 from .csrf import CsrfProtector, CsrfRejectedError
 from .i18n import WebI18n
 from .identity import IdentityError, IdentityProvider, LoginTransaction, Pkce, WebIdentity
+from .local_identity import LocalWebIdentity
 from .session import Clock, SessionCodec, SessionCookie, SignedCookie, SystemClock, WebSession
 
 logger = logging.getLogger(__name__)
@@ -267,6 +269,7 @@ class WebRoutes:
         catalog: AsyncCatalogRepository | None = None,
         usage: AsyncUsageRepository | None = None,
         delegation: AsyncDelegatedAccessService | None = None,
+        local_identity: LocalIdentityProvider | None = None,
         i18n: WebI18n | None = None,
         templates: WebTemplates | None = None,
         clock: Clock | None = None,
@@ -281,14 +284,31 @@ class WebRoutes:
         self._clock = clock or SystemClock()
         self._i18n = i18n or WebI18n.discover()
         self._templates = templates or WebTemplates(self._i18n)
-        self._session_codec = SessionCodec(
-            config.web_session_key,
-            max_age_seconds=config.web_session_max_age_seconds,
-            clock=self._clock,
-        )
+        if config.identity_system == "local":
+            if local_identity is None:
+                raise ValueError("the local identity system needs a local identity provider")
+            self._local_identity: LocalWebIdentity | None = LocalWebIdentity(
+                local_identity,
+                clock=self._clock,
+            )
+            # The identity application owns the browser session in local mode;
+            # llm-center's own signed cookie and login envelope are not used.
+            self._session_codec: SessionCodec | None = None
+            self._session_cookie: SessionCookie | None = None
+            self._login_signer: SignedCookie | None = None
+        else:
+            self._local_identity = None
+            self._session_codec = SessionCodec(
+                config.web_session_key,
+                max_age_seconds=config.web_session_max_age_seconds,
+                clock=self._clock,
+            )
+            self._session_cookie = SessionCookie(
+                self._session_codec,
+                secure=SessionCookie.secure_for(config.public_base_url),
+            )
+            self._login_signer = SignedCookie(config.web_session_key, clock=self._clock)
         self._secure = SessionCookie.secure_for(config.public_base_url)
-        self._session_cookie = SessionCookie(self._session_codec, secure=self._secure)
-        self._login_signer = SignedCookie(config.web_session_key, clock=self._clock)
         self._read_content = ReadContentAction(content)
 
     # ---- assembly ----------------------------------------------------------
@@ -297,7 +317,7 @@ class WebRoutes:
         """Register the static directories, the pages and the page-level handlers."""
         app.mount(
             self.WEBUI_PREFIX,
-            StaticFiles(directory=str(WebUiAssets.static_directory())),
+            StaticFiles(directory=str(WebUIAssets.static_directory())),
             name="llm-center-webui-static",
         )
         app.mount(
@@ -357,7 +377,7 @@ class WebRoutes:
         """
         if self._delegation is None:
             raise ServiceUnavailable("operational storage is not configured")
-        session = self.session(request)
+        session = await self.session(request)
         try:
             view = await self._delegation.redeem_usage(
                 token,
@@ -407,7 +427,13 @@ class WebRoutes:
         next_path: str = Query(default="/", alias="next"),
         max_age: int | None = None,
     ) -> Response:
-        """Start the OIDC code flow (``max_age=0`` forces a step-up login)."""
+        """Start the OIDC code flow (``max_age=0`` forces a step-up login).
+
+        In ``local`` mode there is no second login flow: the identity
+        application owns sign-in, and this page only explains where to go.
+        """
+        if self._local_identity is not None:
+            return self.local_identity_page(request)
         if self._identity is None:
             return self.error_page(
                 request,
@@ -429,6 +455,7 @@ class WebRoutes:
             max_age=None if max_age is None else max(0, min(max_age, 86_400)),
         )
         response = RedirectResponse(url, status_code=303)
+        assert self._login_signer is not None
         response.headers.append(
             "set-cookie",
             self.cookie(
@@ -439,6 +466,25 @@ class WebRoutes:
         )
         return response
 
+    def local_identity_page(self, request: Request) -> Response:
+        """Explain that the local identity application owns sign-in."""
+        return self.render(
+            request,
+            "error.html",
+            status=401,
+            code="identity_required",
+            message=self.translate(
+                request,
+                "Sign in through the local identity application.",
+            ),
+            action_href=self._config.identity_login_url,
+            action_label=(
+                self.translate(request, "Open the identity application")
+                if self._config.identity_login_url
+                else None
+            ),
+        )
+
     async def callback(
         self,
         request: Request,
@@ -447,6 +493,8 @@ class WebRoutes:
         error: str = "",
     ) -> Response:
         """Verify the login transaction, exchange the code, open the session."""
+        if self._local_identity is not None:
+            return self.local_identity_page(request)
         transaction = self.login_transaction(request)
         if transaction is None:
             return self.error_page(
@@ -478,6 +526,7 @@ class WebRoutes:
         )
         session = self.new_session(identity, language=self.language_tag(request))
         response = RedirectResponse(transaction.next_path, status_code=303)
+        assert self._session_cookie is not None
         response.headers.append("set-cookie", self._session_cookie.set_header(session))
         response.headers.append(
             "set-cookie",
@@ -493,7 +542,7 @@ class WebRoutes:
 
     async def logout(self, request: Request) -> Response:
         """Close the session; every state-changing request checks CSRF first."""
-        session = self.session(request)
+        session = await self.session(request)
         form = await request.form()
         CsrfProtector.require(
             session,
@@ -501,6 +550,16 @@ class WebRoutes:
             header_token=request.headers.get(CsrfProtector.HEADER),
         )
         response = RedirectResponse("/", status_code=303)
+        if self._local_identity is not None:
+            # The identity application owns the session; llm-center can only
+            # clear the shared cookie in the browser. Server-side revocation
+            # stays available in the identity application itself.
+            response.headers.append(
+                "set-cookie",
+                self.cookie(self._local_identity.session_cookie, "", max_age=0),
+            )
+            return response
+        assert self._session_cookie is not None
         response.headers.append("set-cookie", self._session_cookie.clear_header())
         return response
 
@@ -536,6 +595,8 @@ class WebRoutes:
         )
 
     def login_transaction(self, request: Request) -> LoginTransaction | None:
+        if self._login_signer is None:
+            return None
         raw = self._login_signer.verify(
             request.cookies.get(self.LOGIN_COOKIE),
             max_age_seconds=self.LOGIN_MAX_AGE_SECONDS,
@@ -550,7 +611,7 @@ class WebRoutes:
     # ---- developer pages ---------------------------------------------------
 
     async def index(self, request: Request) -> Response:
-        session = self.require_session(self.session(request), next_path=request.url.path)
+        session = self.require_session(await self.session(request), next_path=request.url.path)
         usage = None
         if self._usage is not None and session.has_scope(Scopes.USAGE_READ):
             usage = await self._usage.summarize(
@@ -563,13 +624,13 @@ class WebRoutes:
 
     async def models(self, request: Request) -> Response:
         session = self.require_scope(
-            self.session(request), Scopes.MODELS_READ, next_path=request.url.path
+            await self.session(request), Scopes.MODELS_READ, next_path=request.url.path
         )
         listing = self._service.list_models()
         return self.render(request, "models.html", session=session, models=listing.models)
 
     async def docs(self, request: Request) -> Response:
-        session = self.require_session(self.session(request), next_path=request.url.path)
+        session = self.require_session(await self.session(request), next_path=request.url.path)
         return self.render(
             request,
             "docs.html",
@@ -579,7 +640,7 @@ class WebRoutes:
 
     async def requests(self, request: Request) -> Response:
         """The request log: own rows only, unless the caller may read usage."""
-        session = self.require_session(self.session(request), next_path=request.url.path)
+        session = self.require_session(await self.session(request), next_path=request.url.path)
         repository = self.require_usage()
         query = RequestLogQuery.from_protocol_data(self.query_values(request, self.REQUEST_FILTERS))
         if not session.has_scope(Scopes.USAGE_READ):
@@ -602,7 +663,7 @@ class WebRoutes:
 
     async def request_detail(self, request: Request, request_id: int) -> Response:
         """One request's metadata; a developer only sees their own rows."""
-        session = self.require_session(self.session(request), next_path=request.url.path)
+        session = self.require_session(await self.session(request), next_path=request.url.path)
         repository = self.require_usage()
         entry = await repository.get_request(request_id)
         if entry is None:
@@ -623,13 +684,13 @@ class WebRoutes:
 
     async def playground(self, request: Request) -> Response:
         session = self.require_scope(
-            self.session(request), Scopes.CHAT_INVOKE, next_path=request.url.path
+            await self.session(request), Scopes.CHAT_INVOKE, next_path=request.url.path
         )
         return self.playground_page(request, session)
 
     async def playground_chat(self, request: Request) -> Response:
         session = self.require_scope(
-            self.session(request), Scopes.CHAT_INVOKE, next_path="/playground"
+            await self.session(request), Scopes.CHAT_INVOKE, next_path="/playground"
         )
         form = await request.form()
         CsrfProtector.require(
@@ -696,7 +757,7 @@ class WebRoutes:
 
     async def admin(self, request: Request) -> Response:
         session = self.require_any_scope(
-            self.session(request), self.ADMIN_SCOPES, next_path=request.url.path
+            await self.session(request), self.ADMIN_SCOPES, next_path=request.url.path
         )
         sections: list[AdminSection] = []
         if session.has_scope(Scopes.USAGE_READ):
@@ -720,7 +781,7 @@ class WebRoutes:
     async def admin_usage(self, request: Request) -> Response:
         """The usage aggregate: buckets, totals, charts and per-model/status tables."""
         session = self.require_scope(
-            self.session(request), Scopes.USAGE_READ, next_path=request.url.path
+            await self.session(request), Scopes.USAGE_READ, next_path=request.url.path
         )
         repository = self.require_usage()
         query = UsageBucketQuery.from_protocol_data(self.query_values(request, self.USAGE_FILTERS))
@@ -741,7 +802,7 @@ class WebRoutes:
 
     async def admin_providers(self, request: Request) -> Response:
         session = self.require_scope(
-            self.session(request), Scopes.PROVIDERS_READ, next_path=request.url.path
+            await self.session(request), Scopes.PROVIDERS_READ, next_path=request.url.path
         )
         if self._catalog is None:
             raise ServiceUnavailable("operational storage is not configured")
@@ -755,13 +816,17 @@ class WebRoutes:
 
     async def admin_content_lookup(self, request: Request, request_id: int) -> Response:
         """Turn the id form into the canonical ``/admin/content/{id}`` path."""
-        self.require_scope(self.session(request), Scopes.CONTENT_READ, next_path="/admin/content")
+        self.require_scope(
+            await self.session(request),
+            Scopes.CONTENT_READ,
+            next_path="/admin/content",
+        )
         return RedirectResponse(f"/admin/content/{request_id}", status_code=303)
 
     async def admin_content(self, request: Request, request_id: int) -> Response:
         """A step-up, audited content read reusing the REST action and repository."""
         session = self.require_scope(
-            self.session(request),
+            await self.session(request),
             Scopes.CONTENT_READ,
             next_path=f"/admin/content/{request_id}",
         )
@@ -839,11 +904,16 @@ class WebRoutes:
         action_href: str | None = None,
         action_label: str | None = None,
     ) -> Response:
+        """Render the error page; it never resolves a session itself.
+
+        Anonymous errors stay anonymous (no identity lookup, no cookie read),
+        and a caller that already holds a session may pass it for the nav.
+        """
         return self.render(
             request,
             "error.html",
             status=status,
-            session=session if session is not None else self.session(request),
+            session=session,
             code=code,
             message=message,
             action_href=action_href,
@@ -874,12 +944,17 @@ class WebRoutes:
 
     async def step_up_required(self, request: Request, exc: Exception) -> Response:
         assert isinstance(exc, StepUpRequiredError)
+        local = self._local_identity is not None
         return self.error_page(
             request,
             status=403,
             code="step_up_required",
             message=self.translate(request, "Step-up authentication is required for this page."),
-            action_href=f"/login?max_age=0&next={quote(exc.next_path, safe='')}",
+            action_href=(
+                self._config.identity_login_url
+                if local
+                else f"/login?max_age=0&next={quote(exc.next_path, safe='')}"
+            ),
             action_label=self.translate(request, "Sign in again"),
         )
 
@@ -916,7 +991,11 @@ class WebRoutes:
 
     # ---- request helpers ---------------------------------------------------
 
-    def session(self, request: Request) -> WebSession | None:
+    async def session(self, request: Request) -> WebSession | None:
+        """The browser session of the deployment's one identity system."""
+        if self._local_identity is not None:
+            return await self._local_identity.session(request)
+        assert self._session_codec is not None
         return self._session_codec.verify(request.cookies.get(SessionCookie.NAME))
 
     def language_tag(self, request: Request) -> str:

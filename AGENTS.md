@@ -24,7 +24,9 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   same services and repositories: server-rendered Jinja pages mounted on the FastAPI app
   when `LLM_CENTER_WEB_ENABLED` is set. It never calls the center's own REST surface over
   HTTP, and it changes nothing for REST/MCP when disabled. Its login is an OIDC code flow
-  against Keycloak, its session is one HMAC-signed HttpOnly cookie, every POST is
+  against Keycloak in `agentplane` mode and simply the identity application's validated
+  session in `local` mode, its session is one HMAC-signed HttpOnly cookie (agentplane) or
+  the identity application's cookie (local), every POST is
   CSRF-checked, and retained-content reads need step-up and reuse `ReadContentAction`.
   The request log pages show metadata only (the caller's own principal unless
   `llm.usage:read`), and `/admin/usage` aggregates the same rows into UTC buckets with
@@ -57,14 +59,44 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   ignored, never a 400) and records `caller_app_id` / `parent_request_id` on the request
   row; REST and SSE responses echo `X-Request-Id` and our `traceparent`.
 - The center is the only counter owner for usage/quota/rate: never add a second RBAC, never
-  store user profile/roles/groups, never query console or `python-user` tables. Console
+  store user profile/roles/groups, never query console or `python-user` tables directly
+  (local mode goes through rhosocial-user's public helpers, see below). Console
   consumes typed interfaces, never `llm` tables directly.
+- Identity is deployment state, never request state: `LLM_CENTER_IDENTITY_SYSTEM` is
+  `agentplane` (Keycloak JWT, the default) or `local` (the bundled rhosocial-user
+  application). Exactly one is configured; startup refuses Keycloak coordinates together
+  with local settings (and local settings together with `agentplane`), and no header or
+  argument can switch it. Both modes produce the same agentplane `Principal`, so actions,
+  storage and accounting never branch on the mode.
+- REST/MCP/SSE share one resolver seam (`AccessConfig.resolver`): in `agentplane` mode
+  `AsyncKeycloakResolver` verifies Keycloak JWTs against JWKS (deny-all when no issuer is
+  configured); in `local` mode `LocalAccessTokenResolver` validates an opaque bearer
+  access token through rhosocial-user's `authenticate_access_token_async` and takes its
+  scopes from the token row. The canonical subject is `str(local user id)` under the
+  fixed issuer `local:llm`; `(issuer, subject, principal_type)` rows keep their shape.
+  The MCP transport's SDK token verifier must delegate to that same resolver (as the
+  Keycloak verifier does), so MCP never grows a second credential check.
+- In `local` mode the Web surface runs no second login flow: it trusts the
+  `RHOSOCIAL_SESSION` cookie validated by `authenticate_session_async` (only SHA-256
+  digests are stored; revoked sessions and disabled accounts are refused). Step-up reads
+  the session's `elevated_until`, CSRF compares the identity application's `csrf_token`
+  cookie with the digest stored on the session, and Web scopes are the user's live
+  access-token scopes -- one grant vocabulary, no second RBAC. `agentplane` mode keeps the
+  OIDC code+PKCE flow and its signed `LLM_CENTER_WEB_SESSION` cookie.
+- `local` mode reads the identity database only through rhosocial-user's public helpers,
+  over a dedicated identity connection (`LLM_CENTER_IDENTITY_CONNECTION` or
+  `LLM_CENTER_IDENTITY_DB_*`, defaulting to the app database), binding only `AsyncUser`,
+  `AsyncUserInfo`, `AsyncUserSession` and `AsyncUserAccessToken`. The center never
+  creates, migrates or writes identity tables; the helpers themselves may touch the
+  session's last-seen and a token's last-used timestamps, as the identity application
+  does on its own request path.
 - Single-tenant premise: no `tenant_id` fields, no tenant claim. Principal keys are opaque:
   users `(issuer, subject)`, services `(issuer, client_id)`; principal types `user | service`.
 - Local users are identifiers, not profiles: `llm_users` stores the opaque key, the
   presenting client id, a status and timestamps; `llm_user_audit` records provisioned /
-  seen / disabled with the actor key. JIT provisioning is idempotent and race-safe under
-  the unique key; a disabled user is never re-enabled by a request.
+  seen / disabled with the actor key. JIT provisioning works in both identity modes,
+  keyed by the canonical subject above (`local` or Keycloak `sub`). It is idempotent and
+  race-safe under the unique key; a disabled user is never re-enabled by a request.
 - Trace context is W3C Trace Context: continue a valid `traceparent` (new span, inbound
   span as parent), ignore an invalid one, fill the request id from `X-Request-Id` or
   generate it. The response `trace_id` keeps the earlier semantics (W3C trace id >
@@ -181,8 +213,11 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   valid key is configured. The configuration code is derived (HOTP over 30-second windows)
   from a random secret; the database keeps only that secret's ciphertext and no code is
   ever logged.
-- Keycloak JWT verification is local via JWKS (`AsyncKeycloakResolver`). No credential or
-  user token is forwarded to downstream services; no app-to-app token forwarding design.
+- Identity verification is local in both modes and no credential is forwarded downstream:
+  `agentplane` mode verifies Keycloak JWTs via JWKS (`AsyncKeycloakResolver`);
+  `local` mode validates opaque rhosocial-user sessions/tokens through that
+  application's public helpers over a dedicated identity connection. No app-to-app token
+  forwarding design.
 - Tests must never call real provider endpoints or require real Keycloak; use fakes and
   `httpx.MockTransport`.
 - Content, when retained, is the most sensitive data this service holds: only the owning
@@ -197,6 +232,11 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   listing, error, log or template never carries one. Delegated scopes exclude every
   `llm.content:*` scope and `llm.delegated:create`, and every redemption is audited in
   `llm_delegated_uses` without the token.
+- A delegated link token is a capability token, not an end-user session credential: it is
+  never accepted as a user identity for other tools. It may be bound to MCP only when the
+  action carries a scope requirement, the token is single-use or expiring, and the output
+  is bounded (`delegated.usage` is that surface: `credential="none"`, the body token is
+  the capability).
 
 ## Code style (project-specific summary; full rules in `.claude/rules/`)
 

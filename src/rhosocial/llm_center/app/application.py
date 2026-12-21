@@ -81,6 +81,7 @@ from ..contracts.evaluation import (
     EvalSummary,
     EvalSummaryQuery,
 )
+from ..contracts.identity import LocalIdentityProvider
 from ..contracts.models import (
     ChatRequest,
     ChatResponse,
@@ -147,6 +148,11 @@ from .actions import (
 )
 from .config import LlmCenterConfig
 from .identity import LocalUserGate
+from .local_identity import (
+    LocalAccessTokenResolver,
+    LocalIdentityConnection,
+    RhosocialUserIdentityProvider,
+)
 from .manifest import LlmCenterManifest
 from .tracing import HttpTrace
 
@@ -173,6 +179,8 @@ class LlmCenterApp:
         delegation: AsyncDelegatedAccessService | None = None,
         user_gate: LocalUserGate | None = None,
         web_identity: Any = None,
+        local_identity: LocalIdentityProvider | None = None,
+        local_identity_connection: LocalIdentityConnection | None = None,
         settings_repository: AsyncSettingsRepository | None = None,
         config_sessions: AsyncConfigSessionRepository | None = None,
     ) -> None:
@@ -192,6 +200,8 @@ class LlmCenterApp:
         self._delegation = delegation
         self._user_gate = user_gate or LocalUserGate()
         self._web_identity = web_identity
+        self._local_identity = local_identity
+        self._local_identity_connection = local_identity_connection
         self._settings_repository = settings_repository
         self._config_sessions = config_sessions
         self._manifest = LlmCenterManifest.build(
@@ -252,6 +262,16 @@ class LlmCenterApp:
         return self._user_gate
 
     @property
+    def local_identity(self) -> LocalIdentityProvider | None:
+        """The local identity provider of this deployment, if it selected one."""
+        return self._local_identity
+
+    async def close(self) -> None:
+        """Release the identity connection pool this deployment opened, if any."""
+        if self._local_identity_connection is not None:
+            await self._local_identity_connection.close()
+
+    @property
     def settings_repository(self) -> AsyncSettingsRepository | None:
         return self._settings_repository
 
@@ -264,8 +284,21 @@ class LlmCenterApp:
         return self._manifest
 
     @classmethod
-    def default_resolver(cls, config: LlmCenterConfig) -> Any:
-        """Keycloak JWKS verification when configured, else a deny-all resolver."""
+    def default_resolver(
+        cls,
+        config: LlmCenterConfig,
+        local_identity: LocalIdentityProvider | None = None,
+    ) -> Any:
+        """The credential resolver of the deployment's one identity system.
+
+        ``local`` verifies opaque rhosocial-user access tokens; ``agentplane``
+        verifies Keycloak JWTs locally against JWKS when configured, else
+        denies every credential. Nothing is chosen per request.
+        """
+        if config.identity_system == "local":
+            if local_identity is None:
+                raise ValueError("the local identity system needs a local identity provider")
+            return LocalAccessTokenResolver(local_identity)
         if config.keycloak_issuer:
             keycloak = KeycloakConfig(
                 issuer=config.keycloak_issuer,
@@ -287,6 +320,7 @@ class LlmCenterApp:
         storage: LlmStorageModule | None = None,
         metrics: MetricsPort | None = None,
         web_identity: Any = None,
+        local_identity: LocalIdentityProvider | None = None,
         settings_overrides: Mapping[str, str] | StoredSettings | None = None,
     ) -> LlmCenterApp:
         """Assemble the application. Sync callers supply their own async provider for tests.
@@ -296,6 +330,9 @@ class LlmCenterApp:
         in-memory registry when the metrics route is enabled and to a no-op
         port otherwise, so nothing is collected unless a deployment asks.
         ``web_identity`` is the Web OIDC provider; tests inject a fake one.
+        ``local_identity`` is the local identity provider; when omitted in
+        ``local`` mode it is built over a dedicated rhosocial-user connection,
+        and it is refused when the deployment selected ``agentplane``.
         ``settings_overrides`` are rows read from ``llm_system_settings`` (the
         caller reads them, see :meth:`stored_settings`): they are validated and
         applied over the environment configuration, which stays the fallback.
@@ -370,7 +407,24 @@ class LlmCenterApp:
             embedding_provider,
             embeddings_accounting,
         )
-        principal_resolver = resolver if resolver is not None else cls.default_resolver(settings)
+        local_identity_provider = local_identity
+        local_identity_connection: LocalIdentityConnection | None = None
+        if settings.identity_system == "local":
+            if local_identity_provider is None:
+                local_identity_connection = LocalIdentityConnection.from_settings(
+                    settings.identity_database_settings()
+                )
+                local_identity_provider = RhosocialUserIdentityProvider(local_identity_connection)
+        elif local_identity_provider is not None:
+            raise ValueError(
+                "a local identity provider cannot be injected when "
+                "LLM_CENTER_IDENTITY_SYSTEM=agentplane"
+            )
+        principal_resolver = (
+            resolver
+            if resolver is not None
+            else cls.default_resolver(settings, local_identity_provider)
+        )
         user_repository = AsyncUserRepository(storage) if storage is not None else None
         user_gate = LocalUserGate(user_repository)
         list_models = ListModelsAction(service)
@@ -482,6 +536,8 @@ class LlmCenterApp:
             delegation=delegated_service,
             user_gate=user_gate,
             web_identity=web_identity,
+            local_identity=local_identity_provider,
+            local_identity_connection=local_identity_connection,
             settings_repository=settings_repository,
             config_sessions=config_sessions,
         )
@@ -1094,16 +1150,22 @@ class LlmCenterApp:
         from ..web.routes import WebRoutes
 
         identity: Any = None
-        redirect_uri = self._config.web_redirect_uri_value()
-        if self._web_identity is not None:
-            identity = self._web_identity
-        elif self._config.keycloak_issuer and redirect_uri:
-            identity = KeycloakIdentityProvider(
-                issuer=self._config.keycloak_issuer,
-                client_id=self._config.web_client_id,
-                client_secret=self._config.web_client_secret,
-                redirect_uri=redirect_uri,
-            )
+        local_identity = None
+        if self._config.identity_system == "local":
+            # The browser is already signed in at the identity application;
+            # llm-center only validates that session.
+            local_identity = self._local_identity
+        else:
+            redirect_uri = self._config.web_redirect_uri_value()
+            if self._web_identity is not None:
+                identity = self._web_identity
+            elif self._config.keycloak_issuer and redirect_uri:
+                identity = KeycloakIdentityProvider(
+                    issuer=self._config.keycloak_issuer,
+                    client_id=self._config.web_client_id,
+                    client_secret=self._config.web_client_secret,
+                    redirect_uri=redirect_uri,
+                )
         routes = WebRoutes(
             config=self._config,
             identity=identity,
@@ -1112,16 +1174,21 @@ class LlmCenterApp:
             catalog=self._catalog_repository,
             usage=self._usage_repository,
             delegation=self._delegation,
+            local_identity=local_identity,
         )
         routes.mount(app)
         from ..web.config_session import ConfigSessionRoutes
 
-        ConfigSessionRoutes(
-            config=self._config,
-            web=routes,
-            settings=self._settings_repository,
-            sessions=self._config_sessions,
-        ).mount(app)
+        # The configuration page signs its own short-lived cookie, so it needs
+        # the Web session key even when the identity system owns the browser
+        # session; without a key the page is simply not mounted.
+        if self._config.web_session_key.get_secret_value():
+            ConfigSessionRoutes(
+                config=self._config,
+                web=routes,
+                settings=self._settings_repository,
+                sessions=self._config_sessions,
+            ).mount(app)
 
     @classmethod
     async def stored_settings(

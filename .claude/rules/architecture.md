@@ -49,8 +49,13 @@ cli/        (standalone lightweight CLI; sync track only)
 - It is an adapter over the same services and repositories: pages read in-process, never
   through an HTTP round trip to the center's own REST surface. No core module imports it
   except the lazy import in `mount_web`.
-- Identity: OIDC authorization code + PKCE against Keycloak; the ID token is verified
-  locally against JWKS and reduced to a `WebIdentity`. The session is one compact
+- Identity is the deployment's one system (`LLM_CENTER_IDENTITY_SYSTEM`, immutable per
+  deployment): in `agentplane` mode the Web login is OIDC authorization code + PKCE
+  against Keycloak, and the ID token is verified locally against JWKS and reduced to a
+  `WebIdentity`; in `local` mode there is no second login flow, the `RHOSOCIAL_SESSION`
+  cookie of the rhosocial-user application is validated through its public helper, and
+  the page session is projected from that session (step-up from `elevated_until`, CSRF
+  from its `csrf_token` cookie). In `agentplane` mode the session is one compact
   HMAC-SHA256-signed cookie (`SecretStr` key, HttpOnly, SameSite=Lax, Secure under https,
   bounded max age) holding the principal key, scopes, `issued_at`, `auth_time`, CSRF token
   and language. No access token is stored or forwarded.
@@ -115,13 +120,26 @@ cli/        (standalone lightweight CLI; sync track only)
   `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`,
   `llm.quota:admin`, `llm.content:read`, `llm.content:admin`, `llm.evals:admin`,
   `llm.evals:read`, `llm.metrics:read`, `llm.delegated:create`.
-- Auth: Keycloak-issued short-lived JWTs verified locally via JWKS
-  (`AsyncKeycloakResolver`). Without issuer config, an empty in-memory directory rejects
-  every token.
+- Auth: exactly one identity system per deployment, chosen at startup and never per
+  request. `agentplane` (default) verifies Keycloak-issued short-lived JWTs locally via
+  JWKS (`AsyncKeycloakResolver`); without issuer config, an empty in-memory directory
+  rejects every token. `local` verifies opaque rhosocial-user access tokens via
+  `authenticate_access_token_async` (scopes from the token row) and browser sessions via
+  `authenticate_session_async`, over a dedicated identity connection. Both yield the same
+  agentplane `Principal`; the canonical local subject is `str(local user id)` under the
+  fixed issuer `local:llm`.
+- A delegated link token is a capability token, not an end-user session credential. It
+  is bound to exactly the action it was issued for and is never accepted as a user
+  identity for other tools. Mounting such an action on MCP requires all three of: the
+  action carries a scope requirement, the token is single-use or expiring, and the output
+  is bounded. `delegated.usage` is the one action of that shape (`credential="none"`, the
+  body token is the capability); every other MCP tool keeps the normal principal check.
 - The center owns model catalog/versions, price versions, usage/cost accounting and (later)
   quota/rate policies. It never implements its own RBAC or stores user profiles; console
   manages roles/scopes and reads center data only through typed interfaces, never `llm`
-  tables.
+  tables. In `local` mode `llm.*` scopes are the ones carried by the identity system's
+  access tokens (the browser session projects the user's live token scopes); no role
+  model is added here.
 - Single-tenant: no `tenant_id` fields or tenant claims. Principal keys are opaque:
   user `(issuer, subject)`, service `(issuer, client_id)`; types `user | service`.
 - No cross-project imports of internal modules; no shared table writes.

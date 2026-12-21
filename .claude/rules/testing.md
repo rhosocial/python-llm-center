@@ -95,6 +95,14 @@
     provisioning and `local_user_id` / `caller_app_id` / `parent_request_id` request
     columns, the disabled principal refusal on REST and SSE, and the
     `X-Request-Id` / `traceparent` echo.
+  - `tests/test_identity_system.py`: identity-system selection (agentplane by default,
+    local with its own database block or the app database, Keycloak/local exclusivity in
+    both directions, mixed connection styles refused, unknown names refused, immutable
+    deployment state), the local access-token resolver and the one REST/MCP/SSE seam,
+    the canonical local subject with JIT provisioning, the local Web session (trusted
+    identity cookie, no second login flow, CSRF from the identity cookie, step-up from
+    `elevated_until`) and the mode-dependent manifest identity descriptor. The local
+    system is a fake provider; no real rhosocial-user or Keycloak is required.
   - `tests/test_config_session.py`: the rotating code (current and previous window
     accepted, outside refused, malformed refused), the IP allowlist (loopback default,
     CIDR, invalid entries), the typed settings registry (unknown keys and invalid values
