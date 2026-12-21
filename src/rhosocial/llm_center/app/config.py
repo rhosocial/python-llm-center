@@ -8,12 +8,13 @@ import os
 from collections.abc import Mapping
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from rhosocial.agentplane.security.base import RateLimit
 
 from ..contracts.catalog import ModelCatalog
 from ..contracts.config import StoredSettings
 from ..contracts.content import ContentPolicy, RetentionMode
+from ..contracts.identity import IdentitySystem
 from ..contracts.models import (
     InputModality,
     ModelCapabilities,
@@ -31,6 +32,7 @@ from ..providers.registry import (
     ProviderRegistry,
     ProviderSettings,
 )
+from ..storage.settings import IdentityDatabaseSettings, PostgresSettings
 
 
 class LlmCenterConfig(BaseModel):
@@ -98,6 +100,12 @@ class LlmCenterConfig(BaseModel):
     keycloak_issuer: str | None = None
     keycloak_audience: str = Field(default="llm-center", min_length=1, max_length=200)
     keycloak_jwks_uri: str | None = None
+    #: The one identity system of this deployment: never switched per request.
+    identity_system: IdentitySystem = "agentplane"
+    #: Where the local identity system lives (only meaningful for ``local``).
+    identity_database: IdentityDatabaseSettings | None = None
+    #: Sign-in / step-up page of the local identity application, when known.
+    identity_login_url: str | None = None
     public_base_url: str | None = None
     #: Mount the server-rendered Web surface (developer portal + admin console).
     web_enabled: bool = False
@@ -167,6 +175,51 @@ class LlmCenterConfig(BaseModel):
             raise ValueError("app_url must start with http:// or https://")
         return normalized
 
+    @model_validator(mode="after")
+    def validate_identity_system(self) -> LlmCenterConfig:
+        """Refuse a deployment that configured both identity systems.
+
+        The choice is immutable deployment state: Keycloak coordinates never
+        mix with local identity settings, so no request can be tempted to
+        switch (and none could -- nothing here is read per request).
+        """
+        identity_database = self.identity_database
+        has_identity_database = identity_database is not None and identity_database.explicit
+        if self.identity_system == "local":
+            conflicting = [
+                name
+                for name, configured in (
+                    ("LLM_CENTER_KEYCLOAK_ISSUER", bool(self.keycloak_issuer)),
+                    ("LLM_CENTER_KEYCLOAK_JWKS_URI", bool(self.keycloak_jwks_uri)),
+                )
+                if configured
+            ]
+            if conflicting:
+                raise ValueError(
+                    f"{', '.join(conflicting)} cannot be set when "
+                    "LLM_CENTER_IDENTITY_SYSTEM=local"
+                )
+        else:
+            conflicting = []
+            if has_identity_database:
+                conflicting.append("LLM_CENTER_IDENTITY_CONNECTION / LLM_CENTER_IDENTITY_DB_*")
+            if self.identity_login_url:
+                conflicting.append("LLM_CENTER_IDENTITY_LOGIN_URL")
+            if conflicting:
+                raise ValueError(
+                    f"{', '.join(conflicting)} belong to LLM_CENTER_IDENTITY_SYSTEM=local"
+                )
+        return self
+
+    def identity_database_settings(self) -> IdentityDatabaseSettings:
+        """The identity database coordinates, defaulting to this app's database."""
+        if self.identity_database is not None:
+            return self.identity_database
+        return IdentityDatabaseSettings(
+            postgres=PostgresSettings.from_env(),
+            explicit=False,
+        )
+
     @staticmethod
     def csv(value: str) -> tuple[str, ...]:
         """Split a comma-separated declaration, dropping blanks."""
@@ -225,6 +278,9 @@ class LlmCenterConfig(BaseModel):
             "keycloak_issuer": source.get("LLM_CENTER_KEYCLOAK_ISSUER") or None,
             "keycloak_audience": source.get("LLM_CENTER_KEYCLOAK_AUDIENCE", "llm-center"),
             "keycloak_jwks_uri": source.get("LLM_CENTER_KEYCLOAK_JWKS_URI") or None,
+            "identity_system": source.get("LLM_CENTER_IDENTITY_SYSTEM", "agentplane"),
+            "identity_database": IdentityDatabaseSettings.from_env(source),
+            "identity_login_url": source.get("LLM_CENTER_IDENTITY_LOGIN_URL") or None,
             "public_base_url": source.get("LLM_CENTER_PUBLIC_BASE_URL") or None,
             "web_enabled": source.get("LLM_CENTER_WEB_ENABLED", "false"),
             "web_session_key": source.get("LLM_CENTER_WEB_SESSION_KEY", ""),

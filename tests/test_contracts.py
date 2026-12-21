@@ -421,11 +421,23 @@ def test_principal_key_from_identity() -> None:
         frozenset(),
         issuer="https://id.example",
         client_id="billing-client",
-        claims={"principal_type": "service"},
+        kind="service",
     )
     service_key = PrincipalKey.from_identity(service)
     assert service_key.principal_type == "service"
     assert service_key.subject == "billing-client"
+    assert service_key.client_id == "billing-client"
+
+    # A claim alone never reclassifies the presenter: the verified kind decides.
+    claimed = Principal(
+        "user-2",
+        frozenset(),
+        issuer="https://id.example",
+        claims={"principal_type": "service"},
+    )
+    claimed_key = PrincipalKey.from_identity(claimed)
+    assert claimed_key.principal_type == "user"
+    assert claimed_key.subject == "user-2"
 
 
 def test_sampling_parameter_validation() -> None:

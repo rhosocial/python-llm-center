@@ -39,20 +39,21 @@ class PrincipalKey(BaseModel):
     def from_identity(cls, identity: Any) -> PrincipalKey:
         """Project an agentplane principal onto the opaque stored key.
 
-        ``issuer`` is the credential issuer; ``subject`` is the token's
-        ``sub`` (for service accounts Keycloak sets it to the service account
-        user, while ``client_id`` names the client). The principal type comes
-        from an explicit ``principal_type`` claim when the issuer provides one
-        and defaults to ``user``.
+        ``issuer`` is the credential issuer. ``principal_type`` mirrors the
+        verified ``Principal.kind``: whether the presenter is a user or a
+        service is decided while verifying the credential, never taken from a
+        token claim. The key is the principal's ``effective_subject`` --
+        ``subject`` for a user, ``client_id`` for a service, because a service
+        token's ``sub`` names the service-account user that the client owns
+        while the client is the party that acts.
         """
         claims = dict(getattr(identity, "claims", {}) or {})
-        declared = claims.get("principal_type")
-        principal_type: PrincipalType = "service" if declared == "service" else "user"
-        subject = str(getattr(identity, "subject", "") or "")
-        if principal_type == "service":
-            # A service principal is keyed by its client, not by the service
-            # account's user id that Keycloak puts in ``sub``.
-            subject = str(getattr(identity, "client_id", "") or "") or subject
+        principal_type: PrincipalType = (
+            "service" if getattr(identity, "kind", "user") == "service" else "user"
+        )
+        subject = str(getattr(identity, "effective_subject", "") or "")
+        if not subject:
+            subject = str(getattr(identity, "subject", "") or "")
         return cls(
             issuer=str(getattr(identity, "issuer", "") or claims.get("iss", "") or "unknown"),
             subject=subject,
