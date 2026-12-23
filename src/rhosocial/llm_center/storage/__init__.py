@@ -18,6 +18,7 @@ from .content import (
 from .kms import ContentKeyClient, KmsContentKeyProvider
 from .migrations import LlmMigrator, Migration
 from .module import LlmStorageModule
+from .playground import AsyncPlaygroundRepository
 from .quota import AsyncQuotaPolicyRepository, QuotaPolicyResolver
 from .records import (
     AsyncConfigAuditRecord,
@@ -31,6 +32,8 @@ from .records import (
     AsyncLocalUserAuditRecord,
     AsyncLocalUserRecord,
     AsyncModelVersionRecord,
+    AsyncPlaygroundMessageRecord,
+    AsyncPlaygroundSessionRecord,
     AsyncPriceVersionRecord,
     AsyncProviderAccountRecord,
     AsyncProviderKeyVersionRecord,
@@ -72,6 +75,9 @@ __all__ = [
     "AsyncLocalUserAuditRecord",
     "AsyncLocalUserRecord",
     "AsyncModelVersionRecord",
+    "AsyncPlaygroundMessageRecord",
+    "AsyncPlaygroundRepository",
+    "AsyncPlaygroundSessionRecord",
     "AsyncPriceVersionRecord",
     "AsyncProviderAccountRecord",
     "AsyncProviderKeyRepository",

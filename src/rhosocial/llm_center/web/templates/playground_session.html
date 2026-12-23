@@ -1,0 +1,386 @@
+{% extends "base.html" %}
+{% from "_model_picker.html" import model_options, model_cards %}
+{% block title %}{{ page.session.title or _("Untitled session") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ page.session.title or _("Untitled session") }}</h1>
+{% if notice %}
+<p class="notice" role="status">{{ _(notice.label) }}</p>
+{% endif %}
+<p class="muted">
+  {% if page.session.mode.value == "simulate" %}<span class="badge">{{ _("Simulation") }}</span>{% else %}<span class="badge">{{ _("Chat") }}</span>{% endif %}
+  {{ _("Model: %(model)s · revision %(revision)s", model=(_("Scripted model") if page.session.mode.value == "simulate" else page.session.model or _("Default model")), revision=page.session.revision) }}
+  {% if page.session.archived %}<span class="badge">{{ _("Archived") }}</span>{% endif %}
+</p>
+
+<div class="actions">
+  <a class="link-button" href="/playground/sessions">{{ _("All sessions") }}</a>
+  {% if not page.session.archived %}
+  <details class="inline">
+    <summary class="link-button">{{ _("Rename") }}</summary>
+    <form method="post" action="/playground/sessions/{{ page.session.id }}/title" class="form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="session-title">{{ _("Session title") }}</label>
+      <input id="session-title" name="title" type="text" maxlength="200" value="{{ page.session.title }}" required>
+      <button type="submit">{{ _("Save title") }}</button>
+    </form>
+  </details>
+  <form method="post" action="/playground/sessions/{{ page.session.id }}/archive" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="link-button">{{ _("Archive") }}</button>
+  </form>
+  {% endif %}
+  <details class="inline">
+    <summary class="link-button">{{ _("Delete") }}</summary>
+    <p class="hint">{{ _("This deletes the session and every message in it. It cannot be undone.") }}</p>
+    <form method="post" action="/playground/sessions/{{ page.session.id }}/delete" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit">{{ _("Delete permanently") }}</button>
+    </form>
+  </details>
+</div>
+
+{% if error %}
+<section class="card error" role="alert">
+  <h2>{{ _("The request failed") }}</h2>
+  <p><code>{{ error.code }}</code> {{ error.message }}</p>
+</section>
+{% endif %}
+
+{% if page.session.context_summary %}
+<section class="card">
+  <h2>{{ _("Summary") }}</h2>
+  <p class="muted">{{ _("Older messages are compressed into this summary before the model reads them.") }}</p>
+  {% if summarized_seq is not none %}<p class="muted">{{ _("Summarized through #%(seq)s", seq=summarized_seq) }}</p>{% endif %}
+  <p class="answer">{{ page.session.context_summary }}</p>
+</section>
+{% endif %}
+
+{% if not page.session.archived and messages %}
+<section class="card">
+  <h2>{{ _("Context operations") }}</h2>
+  {% if summarized_seq is not none %}
+  <p class="muted">{{ _("Summarized through #%(seq)s", seq=summarized_seq) }}</p>
+  {% endif %}
+  <details>
+    <summary class="link-button">{{ _("Compress now") }}</summary>
+    <p class="hint">{{ _("Older messages are folded into the summary up to the chosen boundary; the boundary itself stays visible.") }}</p>
+    <form method="post" action="/playground/sessions/{{ page.session.id }}/compress" class="form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="boundary">{{ _("Compress before") }}</label>
+      <select id="boundary" name="boundary">
+        <option value="" {% if not last_pinned %}disabled{% endif %}>{{ _("Last pinned message") }}</option>
+        {% for option in boundaries %}
+        <option value="{{ option.id }}">#{{ option.seq }} {{ _(option.role_label) }}{% if option.pinned %} · {{ _("Pinned") }}{% endif %}{% if option.snippet %} · {{ option.snippet }}{% endif %}</option>
+        {% endfor %}
+      </select>
+      <button type="submit">{{ _("Compress now") }}</button>
+    </form>
+  </details>
+  <details>
+    <summary class="link-button">{{ _("Discard tool results") }}</summary>
+    <p class="hint">{{ _("Tool result bodies are omitted and recorded; text messages are never touched. Omitted results can be restored.") }}</p>
+    <form method="post" action="/playground/sessions/{{ page.session.id }}/tool-results/discard" class="form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="discard-mode">{{ _("What to discard") }}</label>
+      <select id="discard-mode" name="mode">
+        <option value="recent">{{ _("All but the most recent tool results") }}</option>
+        <option value="range">{{ _("A sequence range") }}</option>
+      </select>
+      <label for="keep-recent">{{ _("Keep the most recent") }}</label>
+      <input id="keep-recent" name="keep_recent" type="number" min="0" max="100" value="{{ discard_keep_default }}">
+      <label for="from-seq">{{ _("From sequence") }}</label>
+      <input id="from-seq" name="from_seq" type="number" min="0">
+      <label for="to-seq">{{ _("To sequence") }}</label>
+      <input id="to-seq" name="to_seq" type="number" min="0">
+      <button type="submit">{{ _("Discard tool results") }}</button>
+    </form>
+    {% if elided_count %}
+    <form method="post" action="/playground/sessions/{{ page.session.id }}/tool-results/restore" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="link-button">{{ _("Restore omitted tool results") }}</button>
+    </form>
+    {% endif %}
+  </details>
+</section>
+{% endif %}
+
+{% if not page.session.archived %}
+<section class="card">
+  <h2>{{ _("Session tools") }}</h2>
+  {% if tools.configured %}
+  <p class="muted">{{ _("Enabled MCP servers offer their tools to the model in this session. Every call still needs the server's scope and whitelist.") }}</p>
+  <form method="post" action="/playground/sessions/{{ page.session.id }}/tools" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% for server in tools.servers %}
+    <label class="check">
+      <input type="checkbox" name="server" value="{{ server.name }}" {% if server.selected %}checked{% endif %} {% if not server.enabled %}disabled{% endif %}>
+      <code>{{ server.name }}</code>
+      <span class="badge">{{ server.transport }}</span>
+      {% if not server.enabled %}<span class="badge">{{ _("Disabled") }}</span>{% endif %}
+      {% if server.unavailable %}
+      <span class="badge">{{ _("Unavailable") }}</span>
+      <span class="muted">{{ server.error }}</span>
+      {% elif server.tools %}
+      <span class="muted">{{ _("%(count)s tools", count=server.tool_count) }}</span>
+      {% endif %}
+    </label>
+    {% if server.tools %}
+    <details class="inline">
+      <summary class="link-button">{{ _("Discovered tools of %(server)s", server=server.name) }}</summary>
+      <ul>
+        {% for tool in server.tools %}<li><code>{{ tool }}</code></li>{% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+    {% endfor %}
+    <button type="submit">{{ _("Save tools") }}</button>
+  </form>
+  {% else %}
+  <p class="muted">{{ _("No MCP server is registered in this deployment.") }}</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>{{ _("Skills") }}</h2>
+  {% if skills.configured %}
+  <p class="muted">{{ _("Skills are instruction packs owned by the deployment. Enable one here; the model loads it on demand, or you run it yourself.") }}</p>
+  <form method="post" action="/playground/sessions/{{ page.session.id }}/skills" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% for skill in skills.skills %}
+    <label class="check">
+      <input type="checkbox" name="skill" value="{{ skill.id }}" {% if skill.selected %}checked{% endif %}>
+      <code>{{ skill.id }}</code>
+      <span>{{ _(skill.label) }}</span>
+      <span class="muted">{{ _(skill.description) }}</span>
+      {% if skill.tools %}<span class="badge">{{ _("%(count)s tools", count=skill.tools|length) }}</span>{% endif %}
+      {% if skill.has_schema %}<span class="badge">{{ _("Structured output") }}</span>{% endif %}
+    </label>
+    {% endfor %}
+    <button type="submit">{{ _("Save skills") }}</button>
+  </form>
+  {% if skills.selected_count %}
+  <h3>{{ _("Run a skill") }}</h3>
+  {% for skill in skills.skills if skill.selected %}
+  <form method="post" action="/playground/sessions/{{ page.session.id }}/skills/{{ skill.id }}/run" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="skill-input-{{ skill.id }}">{{ _(skill.label) }}</label>
+    <input id="skill-input-{{ skill.id }}" name="input" maxlength="4000" placeholder="{{ _('Optional request or article') }}">
+    <button type="submit">{{ _("Run %(skill)s", skill=_(skill.label)) }}</button>
+  </form>
+  {% endfor %}
+  {% endif %}
+  {% else %}
+  <p class="muted">{{ _("No skill is offered by this deployment.") }}</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if messages %}
+<ol class="assist-thread" role="log" aria-live="polite">
+  {% for message in messages %}
+  <li class="assist-message assist-message--{{ message.role }}">
+    <header class="assist-message__header">
+      <span class="badge">#{{ message.seq }}</span>
+      <strong>{{ _(message.role_label) }}</strong>
+      {% if message.pinned %}<span class="badge">{{ _("Pinned") }}</span>{% endif %}
+      {% if not page.session.archived %}
+      <form method="post" action="/playground/sessions/{{ page.session.id }}/messages/{{ message.id }}/{{ 'unpin' if message.pinned else 'pin' }}" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="link-button">{{ _("Unpin") if message.pinned else _("Pin") }}</button>
+      </form>
+      {% endif %}
+      {% if message.provider %}<span class="muted">{{ message.provider }}</span>{% endif %}
+      {% if message.role == "assistant" %}
+        {% if message.model and message.upstream_model %}
+        <span class="muted">{{ _("Requested: %(model)s → served: %(upstream)s", model=message.model, upstream=message.upstream_model) }}</span>
+        {% elif message.model %}
+        <span class="muted">{{ _("Requested: %(model)s", model=message.model) }}</span>
+        {% elif message.upstream_model %}
+        <span class="muted">{{ _("Served: %(upstream)s", upstream=message.upstream_model) }}</span>
+        {% endif %}
+      {% elif message.model %}
+      <span class="muted">{{ message.model }}</span>
+      {% endif %}
+      {% if message.reasoning_effort %}<span class="badge">{{ _("Reasoning") }}: {{ _(message.reasoning_effort_label) }}</span>{% endif %}
+      {% if message.token_count %}<span class="muted">{{ message.token_count }} {{ _("tokens") }}</span>{% endif %}
+      {% if message.cached_tokens %}<span class="muted">{{ message.cached_tokens }} {{ _("cached tokens") }}</span>{% endif %}
+      {% if message.cost_amount %}<span class="muted">{{ message.cost_amount }} {{ message.cost_currency }}</span>{% endif %}
+      <span class="muted">{{ message.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</span>
+    </header>
+    <div class="assist-message__parts">
+      {% for part in message.parts %}
+        {% if part.tool %}
+        <details class="assist-part assist-tool" data-part="tool_call" data-state="{{ part.tool.state }}">
+          <summary class="assist-tool__summary">
+            <span class="assist-tool__title">{{ part.tool.title or part.tool.name }}</span>
+            <span class="assist-tool__hint">{{ part.tool.name }} · {{ part.tool.call_id }}</span>
+            <span class="assist-tool__state">{{ _(part.tool.state_label) }}</span>
+          </summary>
+          {% if part.tool.preview %}<div class="assist-tool__body"><code class="assist-tool__preview">{{ part.tool.preview }}</code></div>{% endif %}
+        </details>
+        {% elif part.media %}
+        <figure class="assist-part assist-media assist-media--{{ part.media.kind }}" data-part="{{ part.kind }}">
+          {% if part.media.kind == "image" and part.media.src %}
+          <img class="assist-media__thumb" src="{{ part.media.src }}" alt="{{ part.media.alt }}" loading="lazy" referrerpolicy="no-referrer">
+          {% endif %}
+          <figcaption class="assist-media__caption">
+            {% if part.media.linkable %}<a href="{{ part.media.href }}" rel="noopener noreferrer" target="_blank">{{ part.media.alt }}</a>{% else %}<span>{{ part.media.alt }}</span>{% endif %}
+            {% if part.media.media_type %}<span class="muted">{{ part.media.media_type }}</span>{% endif %}
+            {% if part.media.detail != "auto" %}<span class="badge">{{ _("Detail") }}: {{ part.media.detail }}</span>{% endif %}
+            {% if part.media.deletable %}
+            <form method="post" action="/playground/sessions/{{ page.session.id }}/attachments/{{ part.media.reference }}/delete" class="inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="link-button">{{ _("Delete attachment") }}</button>
+            </form>
+            {% endif %}
+          </figcaption>
+        </figure>
+        {% elif part.kind == "reasoning" %}
+        <details class="assist-part assist-part--reasoning" data-part="reasoning">
+          <summary class="assist-part__summary">{{ _("Reasoning") }}</summary>
+          {% if part.text %}<div class="assist-part__body"><p>{{ part.text }}</p></div>{% endif %}
+        </details>
+        {% elif part.kind == "tool_result" %}
+        <div class="assist-part assist-part--tool-result" data-part="tool_result"{% if part.elided %} data-elided="true"{% endif %}>
+          <div class="assist-part__body">
+            {% if part.elided %}
+            <span class="badge">{{ _("Omitted") }}</span>
+            <span class="muted">{{ _("The tool result body was omitted; the call and its outcome are kept.") }}</span>
+            {% else %}
+            <span class="badge">{{ part.kind }}</span> <code>{{ part.label }}</code>
+            {% endif %}
+          </div>
+        </div>
+        {% elif part.text %}
+        <div class="assist-part assist-part--{{ part.kind }}" data-part="{{ part.kind }}">
+          <div class="assist-part__body"><p>{{ part.text }}</p></div>
+        </div>
+        {% else %}
+        <div class="assist-part" data-part="{{ part.kind }}">
+          <div class="assist-part__body"><span class="badge">{{ part.kind }}</span> <code>{{ part.label }}</code></div>
+        </div>
+        {% endif %}
+      {% endfor %}
+    </div>
+    {% if message.context %}
+    {% set context = message.context %}
+    {# The assist-context markup follows rhosocial-webui's context meter
+       component. The installed webui build may not ship its styles yet; the
+       semantic classes and data attributes are emitted regardless, with the
+       base card/muted/badge classes carrying the readable layout. #}
+    <details class="card assist-context" data-context-meter>
+      <summary class="assist-context__head">
+        <span class="assist-context__title">{{ _("Context") }}</span>
+        <span class="assist-context__total">{{ context.prompt_tokens }} / {{ context.budget }} {{ _("tokens") }}</span>
+        <span class="assist-context__cache">{{ _("Cache hit") }}: {{ context.cache_hit_percent }}%</span>
+        {% if context.actual %}<span class="badge">{{ _("Provider-reported usage") }}</span>{% else %}<span class="badge">{{ _("Estimated usage") }}</span>{% endif %}
+      </summary>
+      <div class="assist-context__bar" role="img" aria-label="{{ _('Context composition by source') }}">
+        {% for segment in context.segments %}
+        <span class="assist-context__segment" data-source="{{ segment.kind }}" data-tone="{{ segment.tone }}" data-stable="{{ 'true' if segment.stable else 'false' }}" style="--share: {{ segment.tokens }}"></span>
+        {% endfor %}
+      </div>
+      <ul class="assist-context__sources">
+        {% for source in context.sources %}
+        <li class="assist-context__source" data-context-source data-source="{{ source.kind }}" data-tone="{{ source.tone }}" tabindex="0">
+          <span class="assist-context__swatch" aria-hidden="true"></span>
+          <span class="assist-context__name">{{ _(source.label) }}</span>
+          <span class="assist-context__tokens">{{ source.tokens }}</span>
+          <span class="assist-context__percent">{{ source.percent }}%</span>
+          {% if source.stable %}<span class="badge">{{ _("Stable prefix") }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="hint">
+        {{ _("Turn increment") }}:
+        {% if context.has_delta %}{{ "%+d"|format(context.delta) }} {{ _("tokens compared to the previous turn") }}{% else %}{{ _("No previous turn to compare.") }}{% endif %}
+      </p>
+      {% if context.turns %}
+      <div class="assist-context__chart" role="img" aria-label="{{ _('Prompt tokens per turn') }}">
+        {% for turn in context.turns %}
+        <div class="assist-context__turn{% if turn.active %} is-active{% endif %}" style="--total: {{ turn.height }}%" title="#{{ turn.seq }}: {{ turn.prompt_tokens }} {{ _("tokens") }}{% if turn.delta %} ({{ "%+d"|format(turn.delta) }}){% endif %}">
+          <span class="assist-context__tick" data-source="{{ 'current' if turn.active else 'history' }}" data-tone="{{ 'accent' if turn.active else 'muted' }}" style="--share: {{ turn.prompt_tokens }}"></span>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </details>
+    {% endif %}
+    {% if next_steps and loop.last and message.role == "assistant" %}
+    <section class="assist-next-steps" aria-label="{{ _('Next steps') }}">
+      {% for suggestion in next_steps.suggestions %}
+      <form method="post" action="/playground/sessions/{{ page.session.id }}/messages" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="message" value="{{ suggestion.prompt }}">
+        <button type="submit" class="assist-next-steps__chip">{{ _(suggestion.label) }}</button>
+      </form>
+      {% endfor %}
+    </section>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% else %}
+<p class="muted">{{ _("No message yet. Send the first one below.") }}</p>
+{% endif %}
+
+{% if page.session.archived %}
+<p class="muted">{{ _("Archived sessions are read-only. Delete it or start a new one.") }}</p>
+{% elif page.session.mode.value == "simulate" %}
+<p class="muted">{{ _("This is a recorded simulation. A replay starts a new run and never overwrites this one.") }}</p>
+{% if replay %}
+<div class="actions">
+  <form method="post" action="/playground/simulate" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="message" value="{{ replay.message }}">
+    <input type="hidden" name="script" value="{{ replay.script.value }}">
+    <button type="submit" class="link-button">{{ _("Replay this run") }}</button>
+  </form>
+</div>
+{% endif %}
+{% else %}
+<form class="card form" method="post" enctype="multipart/form-data" action="/playground/sessions/{{ page.session.id }}/messages">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label for="model">{{ _("Model") }}</label>
+  <select id="model" name="model">
+    <option value="">{{ _("Session model") if page.session.model else _("Default model") }}</option>
+    {{ model_options(picker, form.model) }}
+  </select>
+  <fieldset class="card media-input" {% if not media.supports_url and not media.supports_upload %}disabled{% endif %}>
+    <legend>{{ _("Image") }}</legend>
+    <label for="image_url">{{ _("Image URL") }}</label>
+    {% if media.url_reason %}<p class="hint">{{ _(media.url_reason) }}</p>{% endif %}
+    <input id="image_url" name="image_url" type="url" maxlength="2048" inputmode="url" placeholder="https://…" value="{{ form.image_url }}" {% if not media.supports_url %}disabled{% endif %}>
+    <label for="image_file">{{ _("Upload an image") }}</label>
+    {% if media.upload_reason %}<p class="hint">{{ _(media.upload_reason) }}</p>{% endif %}
+    <input id="image_file" name="image_file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" {% if not media.supports_upload %}disabled{% endif %}>
+    <label for="image_alt">{{ _("Image description (alt text)") }}</label>
+    <input id="image_alt" name="image_alt" type="text" maxlength="500" value="{{ form.image_alt }}" {% if not media.supports_url and not media.supports_upload %}disabled{% endif %}>
+    {% if media.supports_detail %}
+    <label for="image_detail">{{ _("Image detail") }}</label>
+    <select id="image_detail" name="image_detail">
+      <option value="auto" {% if form.image_detail in ("", "auto") %}selected{% endif %}>{{ _("Auto") }}</option>
+      <option value="low" {% if form.image_detail == "low" %}selected{% endif %}>{{ _("Low") }}</option>
+      <option value="high" {% if form.image_detail == "high" %}selected{% endif %}>{{ _("High") }}</option>
+    </select>
+    {% elif media.detail_reason %}
+    <p class="hint">{{ _(media.detail_reason) }}</p>
+    {% endif %}
+    <p class="hint">{{ _("An image is stored as a reference in your session; the alt text is required.") }}</p>
+  </fieldset>
+  <label for="message">{{ _("Message") }}</label>
+  <textarea id="message" name="message" rows="4" maxlength="8000" required>{{ form.message }}</textarea>
+  <label for="reasoning_effort">{{ _("Reasoning effort") }}</label>
+  <select id="reasoning_effort" name="reasoning_effort">
+    <option value="">{{ _("Not specified") }}</option>
+    {% for effort in efforts %}
+      <option value="{{ effort.value }}" {% if form.reasoning_effort == effort.value %}selected{% endif %}>{{ _(effort.label) }}</option>
+    {% endfor %}
+  </select>
+  <p class="hint">{{ _("Sending again is a new request; the previous answer is never reused.") }}</p>
+  <button type="submit">{{ _("Send") }}</button>
+</form>
+{% endif %}
+
+{{ model_cards(picker, selected_model) }}
+{% endblock %}

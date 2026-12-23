@@ -474,9 +474,27 @@ async def test_migrator_applies_once(tmp_path: Path) -> None:
     )
     try:
         assert await module.migration_versions() == set()
-        assert await module.migrate() == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+        assert await module.migrate() == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
         assert await module.migrate() == ()
-        assert await module.migration_versions() == {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+        assert await module.migration_versions() == {
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+        }
         state = await module.inspect_schema()
         assert state.missing_tables == ()
     finally:
@@ -528,7 +546,25 @@ async def test_database_cli_migrates_and_drops_sqlite(
         schema="main",
     )
     try:
-        assert await module.migration_versions() == {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+        assert await module.migration_versions() == {
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+        }
         assert (await module.inspect_schema()).missing_tables == ()
     finally:
         await module.close()

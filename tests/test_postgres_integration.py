@@ -193,7 +193,7 @@ class PostgresRoundTrip:
 
 def test_postgres_operational_state_round_trip() -> None:
     facts = PostgresRoundTrip.execute()
-    assert facts["first_migration"] == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+    assert facts["first_migration"] == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
     assert facts["second_migration"] == ()
     assert facts["missing_tables"] == ()
     assert facts["catalog"] == ["default"]

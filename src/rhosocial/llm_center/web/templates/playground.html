@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_model_picker.html" import model_options, model_cards %}
 {% block title %}{{ _("Playground") }} · {{ app_name }}{% endblock %}
 {% block content %}
 <h1>{{ _("Chat playground") }}</h1>
@@ -9,14 +10,14 @@
   <label for="model">{{ _("Model") }}</label>
   <select id="model" name="model">
     <option value="">{{ _("Default model") }}</option>
-    {% for model in models %}
-      <option value="{{ model.id }}" {% if form.model == model.id %}selected{% endif %}>{{ model.display_name or model.id }}</option>
-    {% endfor %}
+    {{ model_options(picker, form.model) }}
   </select>
   <label for="message">{{ _("Message") }}</label>
   <textarea id="message" name="message" rows="5" required>{{ form.message }}</textarea>
   <button type="submit">{{ _("Send") }}</button>
 </form>
+
+{{ model_cards(picker, form.model) }}
 
 {% if error %}
 <section class="card error" role="alert">

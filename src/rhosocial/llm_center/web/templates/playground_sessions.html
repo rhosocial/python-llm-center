@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% from "_model_picker.html" import model_options, model_cards %}
+{% block title %}{{ _("Playground sessions") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Playground sessions") }}</h1>
+<p class="muted">{{ _("Your saved conversations with the chat service. Only you can see them; you can delete them at any time.") }}</p>
+
+<form class="card form" method="post" action="/playground/sessions">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <h2>{{ _("New session") }}</h2>
+  <label for="title">{{ _("Title") }}</label>
+  <input id="title" name="title" type="text" maxlength="200" placeholder="{{ _('Optional: named after your first message') }}">
+  <label for="model">{{ _("Model") }}</label>
+  <select id="model" name="model">
+    <option value="">{{ _("Default model") }}</option>
+    {{ model_options(picker, "") }}
+  </select>
+  <button type="submit">{{ _("Start session") }}</button>
+</form>
+
+{{ model_cards(picker, "") }}
+
+<form class="card form" method="get" action="/playground/sessions">
+  {% if filters.include_archived %}<input type="hidden" name="archived" value="1">{% endif %}
+  <label for="mode">{{ _("Mode") }}</label>
+  <select id="mode" name="mode">
+    <option value="">{{ _("All modes") }}</option>
+    <option value="chat" {% if filters.mode and filters.mode.value == "chat" %}selected{% endif %}>{{ _("Chat") }}</option>
+    <option value="simulate" {% if filters.mode and filters.mode.value == "simulate" %}selected{% endif %}>{{ _("Simulation") }}</option>
+  </select>
+  <button type="submit">{{ _("Filter") }}</button>
+</form>
+
+{% if listing.sessions %}
+<table class="data">
+  <thead>
+    <tr>
+      <th>{{ _("Title") }}</th>
+      <th>{{ _("Mode") }}</th>
+      <th>{{ _("Model") }}</th>
+      <th>{{ _("Messages") }}</th>
+      <th>{{ _("Updated") }}</th>
+      <th>{{ _("State") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for item in listing.sessions %}
+    <tr>
+      <td><a href="/playground/sessions/{{ item.id }}">{{ item.title or _("Untitled session") }}</a></td>
+      <td>{% if item.mode.value == "simulate" %}<span class="badge">{{ _("Simulation") }}</span>{% else %}<span class="badge">{{ _("Chat") }}</span>{% endif %}</td>
+      <td>{% if item.mode.value == "simulate" %}{{ _("Scripted model") }}{% else %}{{ item.model or _("Default model") }}{% endif %}</td>
+      <td>{{ item.message_count }}</td>
+      <td>{{ item.updated_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+      <td>{% if item.archived %}<span class="badge">{{ _("Archived") }}</span>{% else %}<span class="badge status-succeeded">{{ _("Active") }}</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="muted">{{ _("Showing") }} {{ listing.sessions | length }} / {{ listing.total }}</p>
+{% else %}
+<p class="muted">{{ _("No playground session yet.") }}</p>
+{% endif %}
+
+{% if pagination.previous_href or pagination.next_href %}
+<nav class="pagination" aria-label="{{ _('Pagination') }}">
+  {% if pagination.previous_href %}<a class="button" href="{{ pagination.previous_href }}">{{ _("Previous") }}</a>{% endif %}
+  {% if pagination.next_href %}<a class="button" href="{{ pagination.next_href }}">{{ _("Next") }}</a>{% endif %}
+</nav>
+{% endif %}
+
+<p class="actions">
+  {% set mode_suffix = ("&mode=" ~ filters.mode.value) if filters.mode else "" %}
+  {% if filters.include_archived %}
+    <a class="link-button" href="/playground/sessions{{ ('?mode=' ~ filters.mode.value) if filters.mode else '' }}">{{ _("Hide archived sessions") }}</a>
+  {% else %}
+    <a class="link-button" href="/playground/sessions?archived=1{{ mode_suffix }}">{{ _("Show archived sessions") }}</a>
+  {% endif %}
+</p>
+{% endblock %}

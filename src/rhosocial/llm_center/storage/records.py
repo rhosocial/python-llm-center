@@ -16,23 +16,28 @@ deployment keeps in its secret store.
 
 from __future__ import annotations
 
+from dataclasses import field
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, ClassVar
 
 from rhosocial.activerecord.backend.expression.types import (
+    BigIntType,
     DateTimeType,
     DecimalType,
+    JsonBType,
     JsonType,
     TextType,
     VarCharType,
 )
+from rhosocial.activerecord.backend.type_adapter import JSONAdapter
 from rhosocial.activerecord.base import (
     FieldProxy,
     IdentityAttribute,
     UseColumnAttributes,
     UseSqlType,
 )
+from rhosocial.activerecord.base.fields import UseAdapter
 from rhosocial.activerecord.field import (
     CompositePKMixin,
     DefaultTimestampMixin,
@@ -700,6 +705,246 @@ class AsyncConfigSessionRecord(UtcTimestampMixin, AsyncActiveRecord):
     ip_allowlist: Annotated[str, UseSqlType(VarCharType(length=500))] = ""
     expires_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
     completed_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncPlaygroundSessionRecord(UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord):
+    """One Playground conversation: its owner, summary state and revision.
+
+    The owner is an opaque principal key ``(issuer, subject)`` -- never a
+    profile. ``document_id`` is the application's own optional association
+    (the center has no documents; the column is part of the agreed shape).
+    ``summarized_through`` is the id of the last message the summary covers
+    and ``revision`` is the optimistic lock of appends. ``mode`` tells a live
+    chat (``chat``) from a recorded simulation run (``simulate``); migration
+    14 adds it and carries the database CHECK of those two values.
+    ``title_source`` says who owns the title: the derived fallback of the
+    first user line (``derived``), the model's generated name (``generated``)
+    or the user's own edit (``user``); migration 19 adds it with a
+    ``derived`` default, so pre-existing rows upgrade as fallback titles. No
+    foreign key ties this table to ``llm_requests``: a session outlives
+    request-copy TTLs.
+    """
+
+    __table_name__ = "llm_playground_sessions"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
+    owner_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    owner_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    document_id: Annotated[str | None, UseSqlType(VarCharType(length=36))] = None
+    title: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    #: Who owns the title: derived | generated | user (migration 19).
+    title_source: Annotated[str, UseSqlType(VarCharType(length=20))] = "derived"
+    model: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    mode: Annotated[str, UseSqlType(VarCharType(length=20))] = "chat"
+    context_summary: Annotated[str, UseSqlType(TextType())] = ""
+    summarized_through: Annotated[str | None, UseSqlType(VarCharType(length=36))] = None
+    revision: Annotated[int, UseSqlType(BigIntType())] = 0
+    archived_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncPlaygroundMessageRecord(UtcTimestampMixin, AsyncActiveRecord):
+    """One Playground turn: server-assigned sequence, role and typed parts.
+
+    ``parts`` is the JSONB array of assist part JSON (each with its
+    ``schema_version``); ``token_count`` is what the turn cost or produced.
+    ``provider``, ``upstream_model``, ``reasoning_effort``, ``cached_tokens``
+    and ``cost`` are the per-turn facts of the answer: the serving provider, the
+    provider-side model behind the catalog route, the composer's effort choice
+    (recorded, never sent -- the chat contract has no such field), the cached
+    input tokens the provider reported and the ``Cost`` JSON.
+    ``context_usage`` is the turn's prompt accounting as JSONB (estimated
+    composition plus actual usage), nullable because not every message is
+    accounted. ``pinned`` marks a message the owner pinned: the context budget
+    never trims it (migration 17 adds the column with a ``FALSE`` default).
+    ``(session_id, seq)`` is unique, so a duplicated sequence is
+    refused by the database even under concurrency. The sequence is assigned
+    inside the session's revision-locked append, never by the client.
+    """
+
+    __table_name__ = "llm_playground_messages"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
+    session_id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
+    seq: int = 0
+    role: Annotated[str, UseSqlType(VarCharType(length=20))] = "user"
+    # The driver must receive JSON text, not a Python list: PostgreSQL's JSONB
+    # adapter only claims dicts, so a list would reach psycopg unadapted
+    # ("cannot adapt type 'dict'"). JSONAdapter serializes on write and parses
+    # back on read, on every backend; the column stays JSONB.
+    parts: Annotated[
+        list[Any],
+        UseAdapter(JSONAdapter(), str),
+        UseSqlType(JsonBType()),
+    ] = []
+    model: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    provider: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    upstream_model: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    reasoning_effort: Annotated[str, UseSqlType(VarCharType(length=20))] = ""
+    cached_tokens: int = 0
+    cost: Annotated[str, UseSqlType(VarCharType(length=512))] = ""
+    # The turn's context accounting (estimated segments + actual usage), or
+    # NULL for a message that was never accounted (older rows, simulations).
+    # Same JSON-text-in-JSONB handling as parts: the driver gets text.
+    context_usage: Annotated[
+        dict[str, Any] | None,
+        UseAdapter(JSONAdapter(), str),
+        UseSqlType(JsonBType()),
+    ] = None
+    trace_id: Annotated[str, UseSqlType(VarCharType(length=100))] = ""
+    token_count: int = 0
+    #: The owner pinned this message: the context budget never trims it.
+    pinned: bool = False
+    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncPlaygroundAttachmentRecord(UtcTimestampMixin, AsyncActiveRecord):
+    """One stored media attachment: metadata plus the media-store key.
+
+    The bytes never live in this row: ``storage_key`` addresses one file in the
+    deployment's local media store, ``sha256`` and ``byte_size`` describe it and
+    ``mime`` is the sniffed type. ``session_id`` is the owning session (the
+    repository deletes attachment rows with their session, like messages --
+    this schema declares no database foreign keys), ``message_id`` is optional
+    because a reference is kept in the message parts themselves, and the
+    creator's opaque principal key scopes every read. ``alt`` is the required
+    accessible description stored with the reference.
+    """
+
+    __table_name__ = "llm_playground_attachments"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
+    session_id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
+    message_id: Annotated[str | None, UseSqlType(VarCharType(length=36))] = None
+    kind: Annotated[str, UseSqlType(VarCharType(length=20))] = "image"
+    mime: Annotated[str, UseSqlType(VarCharType(length=100))] = ""
+    byte_size: int = 0
+    sha256: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    storage_key: Annotated[str, UseSqlType(VarCharType(length=100))] = ""
+    alt: Annotated[str, UseSqlType(VarCharType(length=500))] = ""
+    created_by_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    created_by_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncPlaygroundSessionToolRecord(UtcTimestampMixin, AsyncActiveRecord):
+    """One tool enabled in one Playground session (migration 18).
+
+    ``kind`` is ``mcp`` (``tool_id`` is a registered MCP server name) or
+    ``skill`` (reserved for the skill phase). The owner columns repeat the
+    session's owner so every read and write is scoped without a join, and
+    ``(session_id, kind, tool_id)`` is unique: enabling a server twice is one
+    row, not two. The row is deleted with its session, like its messages and
+    attachments.
+    """
+
+    __table_name__ = "llm_playground_session_tools"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
+    session_id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
+    kind: Annotated[str, UseSqlType(VarCharType(length=20))] = "mcp"
+    tool_id: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    owner_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    owner_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncPlaygroundTurnRecord(UtcTimestampMixin, AsyncActiveRecord):
+    """One resumable assistant turn: its executor, lease and last stored seq.
+
+    A turn outlives the HTTP connection that started it: an executor holds it
+    with a lease that it renews while working, ``state`` is the lifecycle
+    (``running`` until the executor decides ``completed`` / ``failed`` /
+    ``cancelled``, or the store reaps a lapsed lease as ``interrupted``) and
+    ``last_seq`` is the seq of the last stored event, 0 before the first.
+    ``owner`` is the executor's opaque identity, stored verbatim.
+    ``session_id`` repeats the owning Playground session so a reader can check
+    a turn belongs to the page it was opened from; migration 20 adds both this
+    table and the event stream.
+    """
+
+    __table_name__ = "llm_playground_turns"
+    __primary_key__ = "turn_id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    turn_id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
+    session_id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
+    owner: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    state: Annotated[str, UseSqlType(VarCharType(length=20))] = "running"
+    started_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+    updated_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+    lease_expires_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+    last_seq: Annotated[int, UseSqlType(BigIntType())] = 0
+
+    @classmethod
+    def table_name(cls) -> str:
+        """The table this model maps (declared on the class)."""
+        return cls.__table_name__
+
+
+class AsyncPlaygroundTurnEventRecord(CompositePKMixin, AsyncActiveRecord):
+    """One stored assistant event of a turn (migration 20).
+
+    ``(turn_id, seq)`` is the primary key: seqs are contiguous from 1 per turn
+    and assigned by the store, never by a client. ``event`` is the JSONB form
+    of an assist ``AssistantEvent`` (kept as data, so a new event kind stays
+    readable), and ``session_id`` repeats the owning session for a
+    session-scoped read without joining the turn row.
+    """
+
+    __table_name__ = "llm_playground_turn_events"
+    __primary_key__ = ("turn_id", "seq")
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    turn_id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
+    session_id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
+    seq: int = 0
+    # Same JSON-text-in-JSONB handling as the message parts: PostgreSQL's
+    # adapter only claims dicts, so JSONAdapter serializes on write.
+    event: Annotated[
+        dict[str, Any],
+        UseAdapter(JSONAdapter(), str),
+        UseSqlType(JsonBType()),
+    ] = field(default_factory=dict)
     created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
 
     @classmethod
