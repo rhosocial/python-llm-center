@@ -594,3 +594,609 @@ msgstr "代码无效。请查看 CLI 获取当前代码。"
 
 msgid "Invalid value for: %(key)s"
 msgstr "值无效：%(key)s"
+
+msgid "Simulator"
+msgstr "模拟器"
+
+msgid "Playground simulator"
+msgstr "演练场模拟器"
+
+msgid "Run a built-in demo script through the assist playground: no provider, no network. Runs are saved in your sessions by default; you can delete them, and archived sessions can be purged after their retention period."
+msgstr "用内置演示脚本运行 assist 演练场：不调用供应商、不联网。运行默认保存在您的会话中；您可以删除它们，已归档的会话在保留期后可能被清理。"
+
+msgid "Demo script"
+msgstr "演示脚本"
+
+msgid "Plain answer"
+msgstr "普通回答"
+
+msgid "Tool call"
+msgstr "工具调用"
+
+msgid "Error"
+msgstr "错误"
+
+msgid "A text answer with no tool calls."
+msgstr "纯文本回答，不包含工具调用。"
+
+msgid "A tool call that runs and completes, then a closing answer."
+msgstr "一次运行并完成的工具调用，随后是收尾回答。"
+
+msgid "A failed turn: the reply carries an error and the finish reason is error."
+msgstr "失败的回合：回答带有错误，结束原因为 error。"
+
+msgid "The scripted model answers from a fixed script: the tool script shows a tool call, the error script a failed turn."
+msgstr "脚本模型按固定脚本作答：工具脚本展示一次工具调用，错误脚本展示一次失败的回合。"
+
+msgid "Run the simulation"
+msgstr "运行模拟"
+
+msgid "Simulated answer"
+msgstr "模拟回答"
+
+msgid "Script: %(script)s"
+msgstr "脚本：%(script)s"
+
+msgid "Finish reason: %(reason)s"
+msgstr "结束原因：%(reason)s"
+
+msgid "Pending"
+msgstr "等待中"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Completed"
+msgstr "已完成"
+
+msgid "Refused"
+msgstr "已拒绝"
+
+msgid "Hello! This answer comes from a scripted model: no provider was called."
+msgstr "你好！这个回答来自脚本模型：没有调用任何供应商。"
+
+msgid "Let me check the weather."
+msgstr "我来查一下天气。"
+
+msgid "Weather lookup"
+msgstr "天气查询"
+
+msgid "Paris: 21 °C, clear sky"
+msgstr "巴黎：21 °C，晴"
+
+msgid "It is 21 °C and clear in Paris."
+msgstr "巴黎现在 21 °C，天气晴朗。"
+
+msgid "Trying to reach the model…"
+msgstr "正在尝试连接模型……"
+
+msgid "The scripted model failed: upstream unavailable."
+msgstr "脚本模型失败了：上游不可用。"
+
+msgid "Enter a message and choose one of the demo scripts."
+msgstr "请输入消息并选择一个演示脚本。"
+
+msgid "Sessions"
+msgstr "会话"
+
+msgid "Playground sessions"
+msgstr "演练场会话"
+
+msgid "Your saved conversations with the chat service. Only you can see them; you can delete them at any time."
+msgstr "您与聊天服务保存的对话。只有您本人可以看到，且可随时删除。"
+
+msgid "New session"
+msgstr "新建会话"
+
+msgid "Title"
+msgstr "标题"
+
+msgid "Optional: named after your first message"
+msgstr "可选：默认以第一条消息命名"
+
+msgid "Start session"
+msgstr "开始会话"
+
+msgid "Messages"
+msgstr "消息"
+
+msgid "Updated"
+msgstr "更新时间"
+
+msgid "State"
+msgstr "状态"
+
+msgid "Untitled session"
+msgstr "未命名会话"
+
+msgid "Archived"
+msgstr "已归档"
+
+msgid "No playground session yet."
+msgstr "尚无演练场会话。"
+
+msgid "Hide archived sessions"
+msgstr "隐藏已归档会话"
+
+msgid "Show archived sessions"
+msgstr "显示已归档会话"
+
+msgid "Model: %(model)s · revision %(revision)s"
+msgstr "模型：%(model)s · 修订 %(revision)s"
+
+msgid "All sessions"
+msgstr "全部会话"
+
+msgid "Archive"
+msgstr "归档"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "This deletes the session and every message in it. It cannot be undone."
+msgstr "这将删除该会话及其全部消息，且无法撤销。"
+
+msgid "Delete permanently"
+msgstr "永久删除"
+
+msgid "Older messages are compressed into this summary before the model reads them."
+msgstr "模型读取之前，较早的消息会被压缩进这份摘要。"
+
+msgid "tokens"
+msgstr "个令牌"
+
+msgid "No message yet. Send the first one below."
+msgstr "尚无消息。在下方发送第一条。"
+
+msgid "Archived sessions are read-only. Delete it or start a new one."
+msgstr "已归档会话只读。请删除它或新建会话。"
+
+msgid "Session model"
+msgstr "会话模型"
+
+msgid "User"
+msgstr "用户"
+
+msgid "Assistant"
+msgstr "助手"
+
+msgid "Tool"
+msgstr "工具"
+
+msgid "Enter a message to send."
+msgstr "请输入要发送的消息。"
+
+msgid "The session title is too long."
+msgstr "会话标题过长。"
+
+msgid "Back to the sessions"
+msgstr "返回会话列表"
+
+msgid "Reasoning"
+msgstr "推理"
+
+msgid "Reasoning effort"
+msgstr "推理强度"
+
+msgid "Low"
+msgstr "低"
+
+msgid "Medium"
+msgstr "中"
+
+msgid "High"
+msgstr "高"
+
+msgid "Not specified"
+msgstr "未指定"
+
+msgid "cached tokens"
+msgstr "缓存令牌"
+
+msgid "Choose one of the offered reasoning efforts."
+msgstr "请选择一种提供的推理强度。"
+
+msgid "Model parameters"
+msgstr "模型参数"
+
+msgid "Prices are per million tokens. Expand a model to see its capabilities."
+msgstr "价格为每百万令牌计价。展开模型可查看其能力。"
+
+msgid "Tool calling"
+msgstr "工具调用"
+
+msgid "Input modalities"
+msgstr "输入模态"
+
+msgid "Image sources"
+msgstr "图片来源"
+
+msgid "Image detail"
+msgstr "图片细节"
+
+msgid "Sampling parameters"
+msgstr "采样参数"
+
+msgid "Structured output"
+msgstr "结构化输出"
+
+msgid "Cached input price"
+msgstr "缓存输入价格"
+
+msgid "None"
+msgstr "无"
+
+msgid "No model is available in the catalog."
+msgstr "目录中没有可用模型。"
+
+msgid "Requested: %(model)s → served: %(upstream)s"
+msgstr "请求：%(model)s → 实际：%(upstream)s"
+
+msgid "Requested: %(model)s"
+msgstr "请求：%(model)s"
+
+msgid "Served: %(upstream)s"
+msgstr "实际：%(upstream)s"
+
+msgid "Do not save this run"
+msgstr "不保存本次运行"
+
+msgid "Saved in your sessions."
+msgstr "已保存在您的会话中。"
+
+msgid "View the stored run"
+msgstr "查看已保存的运行"
+
+msgid "This run was not saved."
+msgstr "本次运行未保存。"
+
+msgid "Replay this run"
+msgstr "重放本次运行"
+
+msgid "This is a recorded simulation. A replay starts a new run and never overwrites this one."
+msgstr "这是一次已记录的模拟。重放会创建新的运行，绝不会覆盖这一条。"
+
+msgid "Sending again is a new request; the previous answer is never reused."
+msgstr "再次发送就是一次新请求，之前的回答不会被复用。"
+
+msgid "Mode"
+msgstr "模式"
+
+msgid "All modes"
+msgstr "全部模式"
+
+msgid "Chat"
+msgstr "对话"
+
+msgid "Simulation"
+msgstr "模拟"
+
+msgid "Filter"
+msgstr "筛选"
+
+msgid "Scripted model"
+msgstr "脚本模型"
+
+msgid "Image"
+msgstr "图片"
+
+msgid "Image URL"
+msgstr "图片 URL"
+
+msgid "Image description (alt text)"
+msgstr "图片描述（替代文本）"
+
+msgid "Image detail"
+msgstr "图片细节"
+
+msgid "Auto"
+msgstr "自动"
+
+msgid "Detail"
+msgstr "细节"
+
+msgid "No model is available, so no image can be sent."
+msgstr "没有可用的模型，因此无法发送图片。"
+
+msgid "The selected model does not accept image input."
+msgstr "所选模型不接受图片输入。"
+
+msgid "The selected model does not accept image URLs."
+msgstr "所选模型不接受图片 URL。"
+
+msgid "The selected model does not accept uploaded images."
+msgstr "所选模型不接受上传的图片。"
+
+msgid "The selected model accepts no image source this page can send."
+msgstr "所选模型不接受本页面可发送的图片来源。"
+
+msgid "The selected model does not accept an image detail hint."
+msgstr "所选模型不接受图片细节提示。"
+
+msgid "Enter an http(s) image URL with an alt text, or leave the image empty."
+msgstr "请输入带替代文本的 http(s) 图片 URL，或留空图片。"
+
+msgid "Upload an image"
+msgstr "上传图片"
+
+msgid "Uploads are not configured in this deployment."
+msgstr "此部署未配置上传。"
+
+msgid "Attach either an image URL or an uploaded image, not both."
+msgstr "请只附加图片 URL 或上传的图片，不要同时提供两者。"
+
+msgid "The uploaded file is not a supported image within the size limit."
+msgstr "上传的文件不是受支持的图片，或超出了大小限制。"
+
+msgid "An image is stored as a reference in your session; the alt text is required."
+msgstr "图片在会话中只保存引用；替代文本为必填项。"
+
+msgid "Delete attachment"
+msgstr "删除附件"
+
+msgid "The attachment is no longer available."
+msgstr "附件已不可用。"
+
+msgid "Enter an alt text for the uploaded image."
+msgstr "请输入上传图片的替代文本。"
+
+msgid "Storage is not configured, so runs are not saved."
+msgstr "未配置存储，因此运行不会被保存。"
+
+msgid "Context"
+msgstr "上下文"
+
+msgid "Tools"
+msgstr "工具"
+
+msgid "History"
+msgstr "历史消息"
+
+msgid "System"
+msgstr "系统"
+
+msgid "Current message"
+msgstr "当前消息"
+
+msgid "Cache hit"
+msgstr "缓存命中"
+
+msgid "Turn increment"
+msgstr "本轮增量"
+
+msgid "Provider-reported usage"
+msgstr "供应商报告用量"
+
+msgid "Estimated usage"
+msgstr "估算用量"
+
+msgid "Context composition by source"
+msgstr "按来源的上下文构成"
+
+msgid "Stable prefix"
+msgstr "稳定前缀"
+
+msgid "tokens compared to the previous turn"
+msgstr "个 token（与上一轮相比）"
+
+msgid "No previous turn to compare."
+msgstr "没有可比较的上一轮。"
+
+msgid "Prompt tokens per turn"
+msgstr "每轮提示 token"
+
+msgid "Pinned"
+msgstr "已固定"
+
+msgid "Unpin"
+msgstr "取消固定"
+
+msgid "Pin"
+msgstr "固定"
+
+msgid "Context operations"
+msgstr "上下文操作"
+
+msgid "Compress now"
+msgstr "立即压缩"
+
+msgid "Compress before"
+msgstr "压缩至（不含该消息）"
+
+msgid "Last pinned message"
+msgstr "最后一条已固定的消息"
+
+msgid "Discard tool results"
+msgstr "丢弃工具结果"
+
+msgid "What to discard"
+msgstr "丢弃范围"
+
+msgid "All but the most recent tool results"
+msgstr "除最近几条以外的工具结果"
+
+msgid "A sequence range"
+msgstr "指定序号区间"
+
+msgid "Keep the most recent"
+msgstr "保留最近条数"
+
+msgid "From sequence"
+msgstr "起始序号"
+
+msgid "To sequence"
+msgstr "结束序号"
+
+msgid "Restore omitted tool results"
+msgstr "恢复已省略的工具结果"
+
+msgid "Omitted"
+msgstr "已省略"
+
+msgid "The tool result body was omitted; the call and its outcome are kept."
+msgstr "工具结果正文已省略；调用与结果状态仍然保留。"
+
+msgid "Summarized through #%(seq)s"
+msgstr "已摘要至 #%(seq)s"
+
+msgid "Older messages are folded into the summary up to the chosen boundary; the boundary itself stays visible."
+msgstr "边界之前的旧消息会折叠进摘要；边界消息本身保持可见。"
+
+msgid "Tool result bodies are omitted and recorded; text messages are never touched. Omitted results can be restored."
+msgstr "只省略并记录工具结果正文，绝不动文本消息。已省略的结果可以恢复。"
+
+msgid "The message was pinned."
+msgstr "消息已固定。"
+
+msgid "The message was unpinned."
+msgstr "已取消固定。"
+
+msgid "Old tool results were omitted."
+msgstr "旧的工具结果已省略。"
+
+msgid "Omitted tool results were restored."
+msgstr "已恢复被省略的工具结果。"
+
+msgid "The conversation was compressed."
+msgstr "会话已压缩。"
+
+msgid "Enter a valid range: the first sequence must not exceed the last."
+msgstr "请输入有效区间：起始序号不得大于结束序号。"
+
+msgid "Choose a boundary to compress up to."
+msgstr "请选择压缩边界。"
+
+msgid "MCP servers"
+msgstr "MCP 服务器"
+
+msgid "Registered MCP servers of this deployment. The list is deployment configuration and read-only here."
+msgstr "本部署注册的 MCP 服务器。此列表属于部署配置，在此只读。"
+
+msgid "Transport"
+msgstr "传输方式"
+
+msgid "Allowed tools"
+msgstr "允许的工具"
+
+msgid "Required scope"
+msgstr "所需权限范围"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Disabled"
+msgstr "已停用"
+
+msgid "Session tools"
+msgstr "会话工具"
+
+msgid "Enabled MCP servers offer their tools to the model in this session. Every call still needs the server's scope and whitelist."
+msgstr "已启用的 MCP 服务器会在本会话中把工具提供给模型。每次调用仍需服务器的权限范围与白名单。"
+
+msgid "Unavailable"
+msgstr "不可用"
+
+msgid "Save tools"
+msgstr "保存工具"
+
+msgid "The session tools were updated."
+msgstr "会话工具已更新。"
+
+msgid "%(count)s tools"
+msgstr "%(count)s 个工具"
+
+msgid "Discovered tools of %(server)s"
+msgstr "%(server)s 发现的工具"
+
+msgid "Skills"
+msgstr "技能"
+
+msgid "Skills are instruction packs owned by the deployment. Enable one here; the model loads it on demand, or you run it yourself."
+msgstr "技能是由部署方提供的指令包。在此启用一项；模型会按需加载它，你也可以自己运行。"
+
+msgid "Save skills"
+msgstr "保存技能"
+
+msgid "Run a skill"
+msgstr "运行技能"
+
+msgid "Optional request or article"
+msgstr "可选的请求或文章"
+
+msgid "Run %(skill)s"
+msgstr "运行 %(skill)s"
+
+msgid "No skill is offered by this deployment."
+msgstr "此部署未提供任何技能。"
+
+msgid "Skill declarations of this deployment. The catalog is server-owned and read-only here; a user can only enable or disable a skill in a session."
+msgstr "此部署的技能声明。目录归服务端所有，此处只读；用户只能在会话中启用或禁用技能。"
+
+msgid "Description"
+msgstr "描述"
+
+msgid "Output schema"
+msgstr "输出 schema"
+
+msgid "Declared"
+msgstr "已声明"
+
+msgid "No skill is declared."
+msgstr "未声明任何技能。"
+
+msgid "The session skills were updated."
+msgstr "会话技能已更新。"
+
+msgid "The skill finished and its answer was stored."
+msgstr "技能已完成，其回答已保存。"
+
+msgid "Enter a shorter request for the skill."
+msgstr "请输入更短的技能请求。"
+
+msgid "Summarize"
+msgstr "总结"
+
+msgid "Outline"
+msgstr "提纲"
+
+msgid "Fold the conversation or an article into a short summary."
+msgstr "把对话或文章归纳为简短摘要。"
+
+msgid "Shape the conversation or an article into a titled outline."
+msgstr "把对话或文章整理成带标题的提纲。"
+
+msgid "No MCP server is registered in this deployment."
+msgstr "此部署未注册任何 MCP 服务器。"
+
+msgid "No MCP server is registered."
+msgstr "未注册任何 MCP 服务器。"
+
+msgid "Secrets are referenced by environment variable; no secret value is stored or shown."
+msgstr "密钥通过环境变量引用；不存储也不显示任何密钥值。"
+
+msgid "Rename"
+msgstr "重命名"
+
+msgid "Session title"
+msgstr "会话标题"
+
+msgid "Save title"
+msgstr "保存标题"
+
+msgid "The session title was updated."
+msgstr "会话标题已更新。"
+
+msgid "Enter a title of at most 200 characters."
+msgstr "请输入不超过 200 个字符的标题。"
+
+msgid "Next steps"
+msgstr "下一步"
+
+msgid "Continue expanding"
+msgstr "继续扩写"
+
+msgid "Tighten"
+msgstr "精简"
+
+msgid "Check accessibility"
+msgstr "检查无障碍"

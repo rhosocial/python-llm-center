@@ -341,8 +341,19 @@ REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session k
   latency. No JavaScript chart library is involved; bucketing and aggregation are done
   in Python so PostgreSQL and SQLite behave alike.
 - **Playground**: `/playground/chat` posts one message through the async chat service with
-  the session principal (`llm.chat:invoke`); errors keep their normalized code. A streaming
-  variant is a later slice.
+  the session principal (`llm.chat:invoke`); errors keep their normalized code. Stored
+  sessions (`/playground/sessions`) add per-turn parameters: the composer can switch the
+  model for one turn (the answer row records the model that actually served it) and pick a
+  reasoning effort, which is recorded on the answer row together with the serving
+  provider, the upstream model behind the catalog route, the cached input tokens and the
+  computed cost. The model dropdown is a provider → model tree (native `<optgroup>`, no
+  JavaScript) with a parameter card per model: capabilities, context window, output limit,
+  per-million prices with currency and price version, and revision. An assistant message
+  shows requested → served only when the upstream model is known, and just the requested
+  model otherwise. The effort is not forwarded to
+  the provider: this build's `ChatRequest` has no reasoning-effort field (reasoning is an
+  output channel), so the center records the choice instead of inventing a vendor
+  parameter. Reasoning parts of an answer are shown collapsed under the message.
 - **i18n**: the six UN working languages, `en` as source. Chinese is only simplified
   (`zh_CN`, every `zh` variant normalizes there), close languages map explicitly
   (`pt`/`gl`/`ca` → `es`, `uk`/`be` → `ru`, `fa`/`ur` → `ar`) and everything else falls

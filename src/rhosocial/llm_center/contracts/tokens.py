@@ -115,3 +115,18 @@ class TokenEstimator:
     def estimate_rerank_usage(cls, request: RerankRequest) -> InputUsage:
         """The input-only usage of a rerank call when none is reported."""
         return InputUsage(input_tokens=cls.estimate_rerank_input(request), source="estimated")
+
+
+class TokenCounter:
+    """The assist ``TokenCounter`` protocol over this center's estimate.
+
+    The framework's context budget counts text through a structural protocol
+    (``count(text) -> int``) and refuses to guess a tokenizer. This class is the
+    center's answer: the same conservative character estimate used when a
+    provider reports no usage, so a budget never promises more than the
+    accounting does. It does not import the assist package -- the protocol is
+    satisfied structurally.
+    """
+
+    def count(self, text: str) -> int:
+        return TokenEstimator.from_chars(len(text))

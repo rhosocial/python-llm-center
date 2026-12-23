@@ -602,3 +602,609 @@ msgstr "الرمز غير صالح. راجع واجهة سطر الأوامر ل
 
 msgid "Invalid value for: %(key)s"
 msgstr "قيمة غير صالحة: %(key)s"
+
+msgid "Simulator"
+msgstr "المحاكي"
+
+msgid "Playground simulator"
+msgstr "محاكي ساحة التجربة"
+
+msgid "Run a built-in demo script through the assist playground: no provider, no network. Runs are saved in your sessions by default; you can delete them, and archived sessions can be purged after their retention period."
+msgstr "شغّل نصًّا تجريبيًّا مدمجًا عبر ساحة تجربة assist: دون مزوّد ودون شبكة. تُحفظ التشغيلات في جلساتك افتراضيًا؛ يمكنك حذفها، وقد تُحذف الجلسات المؤرشفة بعد مدة الاحتفاظ."
+
+msgid "Demo script"
+msgstr "النص التجريبي"
+
+msgid "Plain answer"
+msgstr "إجابة عادية"
+
+msgid "Tool call"
+msgstr "استدعاء أداة"
+
+msgid "Error"
+msgstr "خطأ"
+
+msgid "A text answer with no tool calls."
+msgstr "إجابة نصية دون أي استدعاء أداة."
+
+msgid "A tool call that runs and completes, then a closing answer."
+msgstr "استدعاء أداة يعمل ويكتمل، ثم إجابة ختامية."
+
+msgid "A failed turn: the reply carries an error and the finish reason is error."
+msgstr "جولة فاشلة: تحمل الإجابة خطأً وسبب الانتهاء هو error."
+
+msgid "The scripted model answers from a fixed script: the tool script shows a tool call, the error script a failed turn."
+msgstr "يجيب النموذج المبرمج وفق نص ثابت: نص الأداة يعرض استدعاء أداة، ونص الخطأ يعرض جولة فاشلة."
+
+msgid "Run the simulation"
+msgstr "تشغيل المحاكاة"
+
+msgid "Simulated answer"
+msgstr "الإجابة المحاكاة"
+
+msgid "Script: %(script)s"
+msgstr "النص: %(script)s"
+
+msgid "Finish reason: %(reason)s"
+msgstr "سبب الانتهاء: %(reason)s"
+
+msgid "Pending"
+msgstr "قيد الانتظار"
+
+msgid "Running"
+msgstr "قيد التشغيل"
+
+msgid "Completed"
+msgstr "مكتمل"
+
+msgid "Refused"
+msgstr "مرفوض"
+
+msgid "Hello! This answer comes from a scripted model: no provider was called."
+msgstr "مرحبًا! هذه الإجابة من نموذج مبرمج: لم يُستدعَ أي مزوّد."
+
+msgid "Let me check the weather."
+msgstr "دعني أتحقق من الطقس."
+
+msgid "Weather lookup"
+msgstr "الاستعلام عن الطقس"
+
+msgid "Paris: 21 °C, clear sky"
+msgstr "باريس: 21 °C، سماء صافية"
+
+msgid "It is 21 °C and clear in Paris."
+msgstr "الحرارة 21 °C والسماء صافية في باريس."
+
+msgid "Trying to reach the model…"
+msgstr "جارٍ محاولة الوصول إلى النموذج…"
+
+msgid "The scripted model failed: upstream unavailable."
+msgstr "فشل النموذج المبرمج: الخدمة upstream غير متاحة."
+
+msgid "Enter a message and choose one of the demo scripts."
+msgstr "أدخل رسالة واختر أحد النصوص التجريبية."
+
+msgid "Sessions"
+msgstr "الجلسات"
+
+msgid "Playground sessions"
+msgstr "جلسات الملعب"
+
+msgid "Your saved conversations with the chat service. Only you can see them; you can delete them at any time."
+msgstr "محادثاتك المحفوظة مع خدمة الدردشة. لا يراها غيرك، ويمكنك حذفها في أي وقت."
+
+msgid "New session"
+msgstr "جلسة جديدة"
+
+msgid "Title"
+msgstr "العنوان"
+
+msgid "Optional: named after your first message"
+msgstr "اختياري: تُسمّى برسالتك الأولى"
+
+msgid "Start session"
+msgstr "بدء الجلسة"
+
+msgid "Messages"
+msgstr "الرسائل"
+
+msgid "Updated"
+msgstr "آخر تحديث"
+
+msgid "State"
+msgstr "الحالة"
+
+msgid "Untitled session"
+msgstr "جلسة بلا عنوان"
+
+msgid "Archived"
+msgstr "مؤرشفة"
+
+msgid "No playground session yet."
+msgstr "لا توجد جلسة ملعب بعد."
+
+msgid "Hide archived sessions"
+msgstr "إخفاء الجلسات المؤرشفة"
+
+msgid "Show archived sessions"
+msgstr "إظهار الجلسات المؤرشفة"
+
+msgid "Model: %(model)s · revision %(revision)s"
+msgstr "النموذج: %(model)s · المراجعة %(revision)s"
+
+msgid "All sessions"
+msgstr "كل الجلسات"
+
+msgid "Archive"
+msgstr "أرشفة"
+
+msgid "Delete"
+msgstr "حذف"
+
+msgid "This deletes the session and every message in it. It cannot be undone."
+msgstr "يؤدي هذا إلى حذف الجلسة وكل رسائلها، ولا يمكن التراجع عنه."
+
+msgid "Delete permanently"
+msgstr "حذف نهائي"
+
+msgid "Older messages are compressed into this summary before the model reads them."
+msgstr "تُضغط الرسائل الأقدم في هذا الملخص قبل أن يقرأها النموذج."
+
+msgid "tokens"
+msgstr "رموز"
+
+msgid "No message yet. Send the first one below."
+msgstr "لا رسائل بعد. أرسل الأولى أدناه."
+
+msgid "Archived sessions are read-only. Delete it or start a new one."
+msgstr "الجلسات المؤرشفة للقراءة فقط. احذفها أو ابدأ جلسة جديدة."
+
+msgid "Session model"
+msgstr "نموذج الجلسة"
+
+msgid "User"
+msgstr "المستخدم"
+
+msgid "Assistant"
+msgstr "المساعد"
+
+msgid "Tool"
+msgstr "الأداة"
+
+msgid "Enter a message to send."
+msgstr "أدخل رسالة للإرسال."
+
+msgid "The session title is too long."
+msgstr "عنوان الجلسة طويل جدًا."
+
+msgid "Back to the sessions"
+msgstr "العودة إلى الجلسات"
+
+msgid "Reasoning"
+msgstr "التفكير"
+
+msgid "Reasoning effort"
+msgstr "شدة التفكير"
+
+msgid "Low"
+msgstr "منخفض"
+
+msgid "Medium"
+msgstr "متوسط"
+
+msgid "High"
+msgstr "مرتفع"
+
+msgid "Not specified"
+msgstr "غير محدد"
+
+msgid "cached tokens"
+msgstr "رموز مخزّنة مؤقتًا"
+
+msgid "Choose one of the offered reasoning efforts."
+msgstr "اختر إحدى شدّات التفكير المعروضة."
+
+msgid "Model parameters"
+msgstr "معاملات النموذج"
+
+msgid "Prices are per million tokens. Expand a model to see its capabilities."
+msgstr "الأسعار لكل مليون رمز. وسّع النموذج لعرض قدراته."
+
+msgid "Tool calling"
+msgstr "استدعاء الأدوات"
+
+msgid "Input modalities"
+msgstr "أنماط الإدخال"
+
+msgid "Image sources"
+msgstr "مصادر الصور"
+
+msgid "Image detail"
+msgstr "تفاصيل الصورة"
+
+msgid "Sampling parameters"
+msgstr "معاملات أخذ العينات"
+
+msgid "Structured output"
+msgstr "المخرجات المهيكلة"
+
+msgid "Cached input price"
+msgstr "سعر الإدخال المخزّن مؤقتًا"
+
+msgid "None"
+msgstr "لا شيء"
+
+msgid "No model is available in the catalog."
+msgstr "لا يوجد نموذج متاح في الكتالوج."
+
+msgid "Requested: %(model)s → served: %(upstream)s"
+msgstr "المطلوب: %(model)s → الفعلي: %(upstream)s"
+
+msgid "Requested: %(model)s"
+msgstr "المطلوب: %(model)s"
+
+msgid "Served: %(upstream)s"
+msgstr "الفعلي: %(upstream)s"
+
+msgid "Do not save this run"
+msgstr "لا تحفظ هذا التشغيل"
+
+msgid "Saved in your sessions."
+msgstr "حُفظ في جلساتك."
+
+msgid "View the stored run"
+msgstr "عرض التشغيل المحفوظ"
+
+msgid "This run was not saved."
+msgstr "لم يُحفظ هذا التشغيل."
+
+msgid "Replay this run"
+msgstr "أعد هذا التشغيل"
+
+msgid "This is a recorded simulation. A replay starts a new run and never overwrites this one."
+msgstr "هذه محاكاة مسجلة. إعادة التشغيل تبدأ تشغيلًا جديدًا ولا تستبدل هذا أبدًا."
+
+msgid "Sending again is a new request; the previous answer is never reused."
+msgstr "الإرسال مجددًا طلب جديد؛ لا تُعاد الاستجابة السابقة أبدًا."
+
+msgid "Mode"
+msgstr "الوضع"
+
+msgid "All modes"
+msgstr "كل الأوضاع"
+
+msgid "Chat"
+msgstr "محادثة"
+
+msgid "Simulation"
+msgstr "محاكاة"
+
+msgid "Filter"
+msgstr "تصفية"
+
+msgid "Scripted model"
+msgstr "نموذج مبرمج"
+
+msgid "Image"
+msgstr "صورة"
+
+msgid "Image URL"
+msgstr "رابط الصورة"
+
+msgid "Image description (alt text)"
+msgstr "وصف الصورة (النص البديل)"
+
+msgid "Image detail"
+msgstr "تفصيل الصورة"
+
+msgid "Auto"
+msgstr "تلقائي"
+
+msgid "Detail"
+msgstr "التفصيل"
+
+msgid "No model is available, so no image can be sent."
+msgstr "لا يوجد نموذج متاح، لذا لا يمكن إرسال صورة."
+
+msgid "The selected model does not accept image input."
+msgstr "النموذج المحدد لا يقبل إدخال الصور."
+
+msgid "The selected model does not accept image URLs."
+msgstr "النموذج المحدد لا يقبل روابط الصور."
+
+msgid "The selected model does not accept uploaded images."
+msgstr "النموذج المحدد لا يقبل الصور المرفوعة."
+
+msgid "The selected model accepts no image source this page can send."
+msgstr "النموذج المحدد لا يقبل أي مصدر صور يمكن لهذه الصفحة إرساله."
+
+msgid "The selected model does not accept an image detail hint."
+msgstr "النموذج المحدد لا يقبل تلميح تفصيل الصورة."
+
+msgid "Enter an http(s) image URL with an alt text, or leave the image empty."
+msgstr "أدخل رابط صورة http(s) مع نص بديل، أو اترك الصورة فارغة."
+
+msgid "Upload an image"
+msgstr "رفع صورة"
+
+msgid "Uploads are not configured in this deployment."
+msgstr "الرفع غير مهيأ في هذا النشر."
+
+msgid "Attach either an image URL or an uploaded image, not both."
+msgstr "أرفق رابط صورة أو صورة مرفوعة، وليس كليهما."
+
+msgid "The uploaded file is not a supported image within the size limit."
+msgstr "الملف المرفوع ليس صورة مدعومة ضمن حد الحجم."
+
+msgid "An image is stored as a reference in your session; the alt text is required."
+msgstr "تُحفظ الصورة كمرجع في جلستك؛ النص البديل مطلوب."
+
+msgid "Delete attachment"
+msgstr "حذف المرفق"
+
+msgid "The attachment is no longer available."
+msgstr "المرفق لم يعد متاحًا."
+
+msgid "Enter an alt text for the uploaded image."
+msgstr "أدخل نصًا بديلًا للصورة المرفوعة."
+
+msgid "Storage is not configured, so runs are not saved."
+msgstr "التخزين غير مهيأ، لذا لا تُحفظ التشغيلات."
+
+msgid "Context"
+msgstr "السياق"
+
+msgid "Tools"
+msgstr "الأدوات"
+
+msgid "History"
+msgstr "السجل"
+
+msgid "System"
+msgstr "النظام"
+
+msgid "Current message"
+msgstr "الرسالة الحالية"
+
+msgid "Cache hit"
+msgstr "إصابة الذاكرة المؤقتة"
+
+msgid "Turn increment"
+msgstr "زيادة الجولة"
+
+msgid "Provider-reported usage"
+msgstr "الاستخدام المبلغ عنه من المزود"
+
+msgid "Estimated usage"
+msgstr "الاستخدام المقدر"
+
+msgid "Context composition by source"
+msgstr "تركيب السياق حسب المصدر"
+
+msgid "Stable prefix"
+msgstr "البادئة الثابتة"
+
+msgid "tokens compared to the previous turn"
+msgstr "رمزًا مقارنة بالجولة السابقة"
+
+msgid "No previous turn to compare."
+msgstr "لا توجد جولة سابقة للمقارنة."
+
+msgid "Prompt tokens per turn"
+msgstr "رموز التلقين لكل جولة"
+
+msgid "Pinned"
+msgstr "مثبّتة"
+
+msgid "Unpin"
+msgstr "إلغاء التثبيت"
+
+msgid "Pin"
+msgstr "تثبيت"
+
+msgid "Context operations"
+msgstr "عمليات السياق"
+
+msgid "Compress now"
+msgstr "اضغط الآن"
+
+msgid "Compress before"
+msgstr "اضغط قبل"
+
+msgid "Last pinned message"
+msgstr "آخر رسالة مثبّتة"
+
+msgid "Discard tool results"
+msgstr "تجاهل نتائج الأدوات"
+
+msgid "What to discard"
+msgstr "ما الذي يتم تجاهله"
+
+msgid "All but the most recent tool results"
+msgstr "كل نتائج الأدوات عدا الأحدث"
+
+msgid "A sequence range"
+msgstr "نطاق تسلسلي"
+
+msgid "Keep the most recent"
+msgstr "الاحتفاظ بأحدث"
+
+msgid "From sequence"
+msgstr "من التسلسل"
+
+msgid "To sequence"
+msgstr "إلى التسلسل"
+
+msgid "Restore omitted tool results"
+msgstr "استعادة نتائج الأدوات المحذوفة"
+
+msgid "Omitted"
+msgstr "محذوفة"
+
+msgid "The tool result body was omitted; the call and its outcome are kept."
+msgstr "تم حذف نص نتيجة الأداة؛ ويبقى الاستدعاء ونتيجته محفوظين."
+
+msgid "Summarized through #%(seq)s"
+msgstr "تم التلخيص حتى #%(seq)s"
+
+msgid "Older messages are folded into the summary up to the chosen boundary; the boundary itself stays visible."
+msgstr "تُدمج الرسائل الأقدم في الملخص حتى الحد المختار؛ وتبقى رسالة الحد نفسها ظاهرة."
+
+msgid "Tool result bodies are omitted and recorded; text messages are never touched. Omitted results can be restored."
+msgstr "يتم حذف نصوص نتائج الأدوات وتسجيلها؛ ولا تُمس الرسائل النصية أبدًا. ويمكن استعادة النتائج المحذوفة."
+
+msgid "The message was pinned."
+msgstr "تم تثبيت الرسالة."
+
+msgid "The message was unpinned."
+msgstr "تم إلغاء تثبيت الرسالة."
+
+msgid "Old tool results were omitted."
+msgstr "تم حذف نتائج الأدوات القديمة."
+
+msgid "Omitted tool results were restored."
+msgstr "تمت استعادة نتائج الأدوات المحذوفة."
+
+msgid "The conversation was compressed."
+msgstr "تم ضغط المحادثة."
+
+msgid "Enter a valid range: the first sequence must not exceed the last."
+msgstr "أدخل نطاقًا صالحًا: يجب ألا يتجاوز التسلسل الأول الأخير."
+
+msgid "Choose a boundary to compress up to."
+msgstr "اختر حدًا للضغط حتى."
+
+msgid "MCP servers"
+msgstr "خوادم MCP"
+
+msgid "Registered MCP servers of this deployment. The list is deployment configuration and read-only here."
+msgstr "خوادم MCP المسجّلة في هذا النشر. القائمة إعداد نشر وهي للقراءة فقط هنا."
+
+msgid "Transport"
+msgstr "النقل"
+
+msgid "Allowed tools"
+msgstr "الأدوات المسموح بها"
+
+msgid "Required scope"
+msgstr "النطاق المطلوب"
+
+msgid "Enabled"
+msgstr "ممكّن"
+
+msgid "Disabled"
+msgstr "معطّل"
+
+msgid "Session tools"
+msgstr "أدوات الجلسة"
+
+msgid "Enabled MCP servers offer their tools to the model in this session. Every call still needs the server's scope and whitelist."
+msgstr "تقدّم خوادم MCP الممكّنة أدواتها إلى النموذج في هذه الجلسة. لا يزال كل استدعاء يحتاج إلى نطاق الخادم وقائمة الأدوات المسموح بها."
+
+msgid "Unavailable"
+msgstr "غير متاح"
+
+msgid "Save tools"
+msgstr "حفظ الأدوات"
+
+msgid "The session tools were updated."
+msgstr "تم تحديث أدوات الجلسة."
+
+msgid "%(count)s tools"
+msgstr "%(count)s أدوات"
+
+msgid "Discovered tools of %(server)s"
+msgstr "الأدوات المكتشفة في %(server)s"
+
+msgid "Skills"
+msgstr "المهارات"
+
+msgid "Skills are instruction packs owned by the deployment. Enable one here; the model loads it on demand, or you run it yourself."
+msgstr "المهارات حزم تعليمات يوفّرها النشر. فعّل واحدة هنا؛ يحمّلها النموذج عند الحاجة، أو تشغّلها بنفسك."
+
+msgid "Save skills"
+msgstr "حفظ المهارات"
+
+msgid "Run a skill"
+msgstr "تشغيل مهارة"
+
+msgid "Optional request or article"
+msgstr "طلب أو مقال اختياري"
+
+msgid "Run %(skill)s"
+msgstr "تشغيل %(skill)s"
+
+msgid "No skill is offered by this deployment."
+msgstr "لا توفّر عملية النشر هذه أي مهارة."
+
+msgid "Skill declarations of this deployment. The catalog is server-owned and read-only here; a user can only enable or disable a skill in a session."
+msgstr "إعلانات المهارات في عملية النشر هذه. الدليل مملوك للخادم وللقراءة فقط هنا؛ يمكن للمستخدم تفعيل مهارة أو تعطيلها في الجلسة فقط."
+
+msgid "Description"
+msgstr "الوصف"
+
+msgid "Output schema"
+msgstr "مخطط المخرجات"
+
+msgid "Declared"
+msgstr "معلن"
+
+msgid "No skill is declared."
+msgstr "لم يُعلن أي مهارة."
+
+msgid "The session skills were updated."
+msgstr "تم تحديث مهارات الجلسة."
+
+msgid "The skill finished and its answer was stored."
+msgstr "انتهت المهارة وخُزّنت إجابتها."
+
+msgid "Enter a shorter request for the skill."
+msgstr "أدخل طلبًا أقصر للمهارة."
+
+msgid "Summarize"
+msgstr "تلخيص"
+
+msgid "Outline"
+msgstr "مخطط تفصيلي"
+
+msgid "Fold the conversation or an article into a short summary."
+msgstr "اجمع المحادثة أو المقال في ملخص قصير."
+
+msgid "Shape the conversation or an article into a titled outline."
+msgstr "حوّل المحادثة أو المقال إلى مخطط تفصيلي بعنوان."
+
+msgid "No MCP server is registered in this deployment."
+msgstr "لم يُسجَّل أي خادم MCP في عملية النشر هذه."
+
+msgid "No MCP server is registered."
+msgstr "لم يُسجَّل أي خادم MCP."
+
+msgid "Secrets are referenced by environment variable; no secret value is stored or shown."
+msgstr "تُشار إلى الأسرار عبر متغير البيئة؛ لا تُخزَّن أي قيمة سرية ولا تُعرض."
+
+msgid "Rename"
+msgstr "إعادة تسمية"
+
+msgid "Session title"
+msgstr "عنوان الجلسة"
+
+msgid "Save title"
+msgstr "حفظ العنوان"
+
+msgid "The session title was updated."
+msgstr "تم تحديث عنوان الجلسة."
+
+msgid "Enter a title of at most 200 characters."
+msgstr "أدخل عنوانًا لا يتجاوز 200 حرف."
+
+msgid "Next steps"
+msgstr "الخطوات التالية"
+
+msgid "Continue expanding"
+msgstr "تابع التوسيع"
+
+msgid "Tighten"
+msgstr "اختصر"
+
+msgid "Check accessibility"
+msgstr "تحقق من إمكانية الوصول"
