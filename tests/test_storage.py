@@ -584,6 +584,12 @@ async def test_usage_summary_filters_and_totals(storage: LlmStorageModule) -> No
     assert mine.succeeded == 1
     assert mine.failed == 0
 
+    exact = await repository.summarize(
+        UsageQuery(principal_issuer=PRINCIPAL.issuer, principal_subject=PRINCIPAL.subject)
+    )
+    assert exact.requests == 1
+    assert exact.input_tokens == 3
+
 
 async def test_admin_actions_require_storage_and_scopes(storage: LlmStorageModule) -> None:
     app = LlmCenterApp.build(

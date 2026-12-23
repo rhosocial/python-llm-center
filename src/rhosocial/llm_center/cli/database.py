@@ -11,27 +11,38 @@ service uses, so models resolve their connection exactly as in production.
 from __future__ import annotations
 
 import argparse
+import sys
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, TextIO
 
 from ..app.config import LlmCenterConfig
+from ..app.import_env import EnvironmentConfigImporter, ImportEnvResult
 from ..storage.content import AsyncContentRepository, ContentCipher, EnvContentKeyProvider
 from ..storage.module import LlmStorageModule
+from ..storage.repositories import AsyncCatalogRepository, AsyncProviderKeyRepository
 from ..storage.schema import LlmSchema
 from ..storage.settings import PostgresSettings
+from .admin import CatalogAdminCli
 
 
 class DatabaseCli:
-    """Provisioning commands for the operational schema."""
+    """Provisioning and management commands for the operational schema."""
 
     PROG = "llm-center-db"
 
     def __init__(
         self,
         backend_factory: Callable[[PostgresSettings], Any] | None = None,
+        *,
+        out: TextIO | None = None,
+        err: TextIO | None = None,
+        stdin: TextIO | None = None,
     ) -> None:
         self._backend_factory = backend_factory
+        self._out = out or sys.stdout
+        self._err = err or sys.stderr
+        self._admin = CatalogAdminCli(out=self._out, err=self._err, stdin=stdin)
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
@@ -59,6 +70,20 @@ class DatabaseCli:
         )
         sub.add_parser("drop", help="drop every operational table")
 
+        config = sub.add_parser(
+            "config",
+            help="import the environment provider/model configuration into storage",
+        )
+        config_sub = config.add_subparsers(dest="config_command", required=True)
+        config_sub.add_parser(
+            "import-env",
+            help=(
+                "idempotently upsert LLM_CENTER_PROVIDER_* / LLM_CENTER_MODEL_* "
+                "as provider account, key version and model rows (never the secret)"
+            ),
+        )
+
+        self._admin.add_commands(sub)
         return parser
 
     def backend_for(self, settings: PostgresSettings) -> Any:
@@ -100,11 +125,39 @@ class DatabaseCli:
             schema=settings.schema_name,
         )
 
+    async def import_env(self, storage: LlmStorageModule) -> ImportEnvResult:
+        """Upsert the environment configuration; storage must already be migrated."""
+        importer = EnvironmentConfigImporter(
+            AsyncCatalogRepository(storage),
+            AsyncProviderKeyRepository(storage),
+            LlmCenterConfig.from_env(),
+        )
+        return await importer.run()
+
     async def run(self, args: argparse.Namespace) -> int:
-        settings = PostgresSettings.from_env()
-        storage = await self.storage_for(settings)
         try:
-            if args.command == "migrate":
+            settings = PostgresSettings.from_env()
+        except ValueError as exc:
+            print(f"invalid_request: {exc}", file=self._err)
+            return 2
+        try:
+            storage = await self.storage_for(settings)
+        except Exception as exc:  # noqa: BLE001 - a CLI reports, it never prints a traceback
+            print(
+                "service_unavailable: cannot open the operational database "
+                f"({type(exc).__name__}: {exc}); check LLM_CENTER_DB_*",
+                file=self._err,
+            )
+            return 7
+        try:
+            if args.command in CatalogAdminCli.GROUPS:
+                return await self._admin.run(args, storage)
+            if args.command == "config":
+                result = await self.import_env(storage)
+                print(f"provider account: {result.provider} (id {result.account_id})")
+                print(f"key version: {result.key_version} reference {result.key_reference}")
+                print(f"model: {result.model_id} price {result.price_version}")
+            elif args.command == "migrate":
                 if args.create_schema:
                     async with storage.connection() as backend:
                         await LlmSchema.create_schema(backend, settings.schema_name)

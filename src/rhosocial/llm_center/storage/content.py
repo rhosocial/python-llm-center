@@ -37,7 +37,7 @@ from ..contracts.models import (
     TextPart,
     ToolCall,
 )
-from ..contracts.principal import PrincipalKey
+from ..contracts.principal import PrincipalFilter, PrincipalKey
 from .module import LlmStorageModule
 from .records import AsyncContentAuditRecord, AsyncContentRecord
 from .repositories import AsyncRepository
@@ -450,18 +450,30 @@ class AsyncContentRepository(AsyncRepository):
         principal: PrincipalKey,
         *,
         cross_principal: bool = False,
+        principal_filter: PrincipalFilter | None = None,
     ) -> ContentView | None:
         """Decrypt one request's kept payloads for its owner (or an admin).
 
         Expired rows are invisible. A decryption failure is
         ``service_unavailable``: the caller must never mistake it for "absent"
-        and re-run the provider call.
+        and re-run the provider call. ``filter`` optionally narrows the row by
+        its stored principal columns (the indexed ones), so a read can never
+        return content of a principal other than the one asked for.
         """
         try:
             async with self._storage.connection():
                 query = AsyncContentRecord.query().where(
                     AsyncContentRecord.c.request_id == request_id
                 )
+                if principal_filter is not None and not principal_filter.is_empty:
+                    if principal_filter.issuer is not None:
+                        query = query.where(
+                            AsyncContentRecord.c.principal_issuer == principal_filter.issuer
+                        )
+                    if principal_filter.subject is not None:
+                        query = query.where(
+                            AsyncContentRecord.c.principal_subject == principal_filter.subject
+                        )
                 if not cross_principal:
                     query = (
                         query.where(AsyncContentRecord.c.principal_issuer == principal.issuer)

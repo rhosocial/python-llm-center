@@ -14,11 +14,11 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .inputs import ContractInput
 from .models import ChatRequest, ChatResponse
-from .principal import PrincipalKey
+from .principal import PrincipalFilter, PrincipalKey
 
 RetentionMode = Literal["off", "response", "both"]
 
@@ -47,9 +47,26 @@ class ContentPolicy(BaseModel):
 
 
 class ContentReadInput(ContractInput):
-    """One request id to read content for."""
+    """One request id to read content for, optionally narrowed to a principal.
+
+    The principal halves are exact matches (no wildcard) against the stored
+    owner key. Naming a principal other than the caller's own requires
+    ``llm.content:admin`` -- the same cross-principal scope the read itself
+    needs -- and a caller without it is refused, never silently ignored.
+    """
 
     request_id: int = Field(ge=1)
+    principal_issuer: str | None = Field(default=None, min_length=1, max_length=200)
+    principal_subject: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("principal_issuer", "principal_subject")
+    @classmethod
+    def exact_principal_filter(cls, value: str | None) -> str | None:
+        return PrincipalFilter.exact_value(value)
+
+    def principal_filter(self) -> PrincipalFilter:
+        """The exact principal narrowing of this read (empty when omitted)."""
+        return PrincipalFilter(issuer=self.principal_issuer, subject=self.principal_subject)
 
 
 class ContentView(BaseModel):

@@ -32,7 +32,7 @@ from rhosocial.agentplane.context import ActionContext
 from rhosocial.agentplane.errors import AgentplaneError, NotFound, ServiceUnavailable
 from rhosocial.agentplane.shell.rest.errors import status_for
 from rhosocial.agentplane.shell.web.base import Page, environment, render_page
-from rhosocial.webui import WebUiAssets
+from rhosocial.webui import WebUIAssets
 
 from ..app.actions import ReadContentAction
 from ..app.config import LlmCenterConfig
@@ -297,7 +297,7 @@ class WebRoutes:
         """Register the static directories, the pages and the page-level handlers."""
         app.mount(
             self.WEBUI_PREFIX,
-            StaticFiles(directory=str(WebUiAssets.static_directory())),
+            StaticFiles(directory=str(WebUIAssets.static_directory())),
             name="llm-center-webui-static",
         )
         app.mount(
@@ -578,11 +578,18 @@ class WebRoutes:
         )
 
     async def requests(self, request: Request) -> Response:
-        """The request log: own rows only, unless the caller may read usage."""
+        """The request log: own rows only, unless the caller may read usage.
+
+        A caller without ``llm.usage:read`` is narrowed to their own
+        principal; passing a principal filter anyway is refused (403) instead
+        of being silently overridden.
+        """
         session = self.require_session(self.session(request), next_path=request.url.path)
         repository = self.require_usage()
         query = RequestLogQuery.from_protocol_data(self.query_values(request, self.REQUEST_FILTERS))
         if not session.has_scope(Scopes.USAGE_READ):
+            if query.principal_issuer is not None or query.principal_subject is not None:
+                raise ForbiddenPageError(Scopes.USAGE_READ)
             query = query.model_copy(
                 update={
                     "principal_issuer": session.principal.issuer,
@@ -758,8 +765,19 @@ class WebRoutes:
         self.require_scope(self.session(request), Scopes.CONTENT_READ, next_path="/admin/content")
         return RedirectResponse(f"/admin/content/{request_id}", status_code=303)
 
-    async def admin_content(self, request: Request, request_id: int) -> Response:
-        """A step-up, audited content read reusing the REST action and repository."""
+    async def admin_content(
+        self,
+        request: Request,
+        request_id: int,
+        principal_issuer: str | None = None,
+        principal_subject: str | None = None,
+    ) -> Response:
+        """A step-up, audited content read reusing the REST action and repository.
+
+        The optional principal halves narrow the read exactly like the REST
+        query; naming another principal needs ``llm.content:admin`` and is
+        enforced by the action itself.
+        """
         session = self.require_scope(
             self.session(request),
             Scopes.CONTENT_READ,
@@ -768,7 +786,11 @@ class WebRoutes:
         if not session.is_fresh(self._clock.now(), self._config.web_step_up_seconds):
             raise StepUpRequiredError(next_path=f"/admin/content/{request_id}")
         context = ActionContext(
-            input=ContentReadInput(request_id=request_id),
+            input=ContentReadInput(
+                request_id=request_id,
+                principal_issuer=principal_issuer,
+                principal_subject=principal_subject,
+            ),
             identity=session.to_principal(),
             trace_id=request.headers.get("x-request-id", ""),
         )

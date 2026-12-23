@@ -9,6 +9,7 @@ Every model here validates on its own; actions stay thin.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -17,10 +18,40 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .inputs import ContractInput
 from .models import ModelDescriptor, ModelPrice
+from .principal import PrincipalFilter
 from .providers import KnownProviderCatalog, ProviderProtocol, ProviderProtocols
 from .quota import QuotaPolicyScope, WindowKind
 
 ProviderKeyStatus = Literal["active", "retired", "revoked"]
+
+
+class SecretReference:
+    """A pointer into a secret store -- never the secret material itself.
+
+    Provider keys are registered by reference (``env:NAME``, ``kms://...``,
+    ``vault:path``): the center stores where the secret lives plus a
+    fingerprint, so a value that does not name a scheme is refused instead of
+    being stored as if it were a reference.
+    """
+
+    #: Longest reference the storage columns accept.
+    MAX_LENGTH = 500
+    #: ``scheme:rest`` with no whitespace; the scheme is the operator's store.
+    PATTERN = re.compile(r"^[a-z][a-z0-9+.-]*:[^\s]+$")
+    #: Openers of well-known raw credentials: even with a colon inside, refuse.
+    SECRET_PREFIXES = ("sk-", "ghp_", "github_pat_", "xoxb-", "xoxp-", "akia")
+
+    @classmethod
+    def validate(cls, value: str) -> str:
+        """Accept one reference shape or explain what a reference looks like."""
+        if len(value) > cls.MAX_LENGTH:
+            raise ValueError(f"a key reference is at most {cls.MAX_LENGTH} characters")
+        if value.lower().startswith(cls.SECRET_PREFIXES) or not cls.PATTERN.match(value):
+            raise ValueError(
+                "key_reference must name a secret store (for example env:NAME or "
+                "kms://path); the secret itself is never accepted"
+            )
+        return value
 
 
 class ProviderAccountInput(ContractInput):
@@ -42,6 +73,11 @@ class ProviderAccountInput(ContractInput):
     key_fingerprint: str = Field(min_length=1, max_length=64)
     key_version: str = Field(min_length=1, max_length=64)
     region: str = Field(default="", max_length=64)
+
+    @field_validator("key_reference")
+    @classmethod
+    def reference_only(cls, value: str) -> str:
+        return SecretReference.validate(value)
 
     @model_validator(mode="after")
     def validate_known_provider(self) -> ProviderAccountInput:
@@ -140,6 +176,11 @@ class ProviderKeyAddInput(ContractInput):
     key_version: str = Field(min_length=1, max_length=64)
     weight: int = Field(default=100, ge=0)
     activate: bool = True
+
+    @field_validator("key_reference")
+    @classmethod
+    def reference_only(cls, value: str) -> str:
+        return SecretReference.validate(value)
 
 
 class ProviderKeyStatusInput(ContractInput):
@@ -266,13 +307,54 @@ class ModelUpsertInput(ContractInput):
 
 
 class ModelVersionView(BaseModel):
-    """The stored model version plus the rows that back it."""
+    """The stored model version plus the rows that back it.
+
+    ``is_active`` is false for a version a disable took out of the runtime
+    catalog; an upsert always stores it active.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: int
     price_id: int
     model: ModelDescriptor
+    is_active: bool = True
+
+
+class ModelVersionIdInput(ContractInput):
+    """Name one stored model version by ``(model_id, revision)``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str = Field(min_length=1, max_length=200)
+    revision: str = Field(min_length=1, max_length=64)
+
+
+class ModelVersionListInput(ContractInput):
+    """Offset pagination over the stored model versions.
+
+    ``include_inactive`` defaults to true: the operator listing exists to see
+    what a disable left behind, unlike the runtime catalog which only serves
+    active versions.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    include_inactive: bool = True
+    limit: int = Field(default=50, ge=1, le=200)
+    offset: int = Field(default=0, ge=0, le=100_000)
+
+
+class ModelVersionListResponse(BaseModel):
+    """One page of stored model versions with their price rows."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    versions: tuple[ModelVersionView, ...] = ()
+    limit: int = 50
+    offset: int = 0
+    #: Rows matching the filter, independent of the page.
+    total: int = 0
 
 
 class PriceUpsertInput(ContractInput):
@@ -294,14 +376,25 @@ class PriceView(BaseModel):
 
 
 class UsageQuery(ContractInput):
-    """Filters of the usage summary; every field narrows the ledger."""
+    """Filters of the usage summary; every field narrows the ledger.
+
+    ``principal_issuer`` / ``principal_subject`` are exact matches against
+    the stored opaque key (no wildcard), and the surface that reaches this
+    query already requires ``llm.usage:read``: a caller without that scope
+    is refused, never silently narrowed.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    principal_issuer: str | None = Field(default=None, max_length=200)
-    principal_subject: str | None = Field(default=None, max_length=200)
+    principal_issuer: str | None = Field(default=None, min_length=1, max_length=200)
+    principal_subject: str | None = Field(default=None, min_length=1, max_length=200)
     since: datetime | None = None
     until: datetime | None = None
+
+    @field_validator("principal_issuer", "principal_subject")
+    @classmethod
+    def exact_principal_filter(cls, value: str | None) -> str | None:
+        return PrincipalFilter.exact_value(value)
 
 
 class UsageSummary(BaseModel):

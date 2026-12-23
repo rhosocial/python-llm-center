@@ -78,7 +78,7 @@ from .models import (
     UsageSource,
     VideoPart,
 )
-from .principal import PrincipalKey, PrincipalType
+from .principal import PrincipalFilter, PrincipalKey, PrincipalType
 from .providers import (
     KnownProvider,
     KnownProviderCatalog,
@@ -136,6 +136,7 @@ __all__ = [
     "NamedToolChoice",
     "Need",
     "NotEntitled",
+    "PrincipalFilter",
     "PrincipalKey",
     "PrincipalType",
     "ProviderProtocol",

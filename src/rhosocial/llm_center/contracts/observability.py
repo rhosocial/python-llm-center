@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .admin import UsageSummary
 from .errors import InvalidRequest
 from .inputs import ContractInput
+from .principal import PrincipalFilter
 
 RequestStatus = Literal["succeeded", "failed"]
 BucketKind = Literal["hour", "day"]
@@ -31,7 +32,8 @@ class RequestLogQuery(ContractInput):
     ``since``/``until`` are an inclusive UTC window (a naive value is read as
     UTC), every other filter narrows by equality, and ``limit``/``offset``
     follow the REST list conventions (bounded page size, total returned by
-    the repository).
+    the repository). The principal halves are exact matches without wildcard;
+    only a caller holding ``llm.usage:read`` may set them.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -40,10 +42,15 @@ class RequestLogQuery(ContractInput):
     until: datetime | None = None
     model_id: str | None = Field(default=None, max_length=200)
     status: RequestStatus | None = None
-    principal_issuer: str | None = Field(default=None, max_length=200)
-    principal_subject: str | None = Field(default=None, max_length=200)
+    principal_issuer: str | None = Field(default=None, min_length=1, max_length=200)
+    principal_subject: str | None = Field(default=None, min_length=1, max_length=200)
     limit: int = Field(default=50, ge=1, le=200)
     offset: int = Field(default=0, ge=0, le=100_000)
+
+    @field_validator("principal_issuer", "principal_subject")
+    @classmethod
+    def exact_principal_filter(cls, value: str | None) -> str | None:
+        return PrincipalFilter.exact_value(value)
 
     @field_validator("since", "until")
     @classmethod
@@ -133,8 +140,13 @@ class UsageBucketQuery(ContractInput):
     since: datetime | None = None
     until: datetime | None = None
     bucket: BucketKind = "day"
-    principal_issuer: str | None = Field(default=None, max_length=200)
-    principal_subject: str | None = Field(default=None, max_length=200)
+    principal_issuer: str | None = Field(default=None, min_length=1, max_length=200)
+    principal_subject: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("principal_issuer", "principal_subject")
+    @classmethod
+    def exact_principal_filter(cls, value: str | None) -> str | None:
+        return PrincipalFilter.exact_value(value)
 
     @field_validator("since", "until")
     @classmethod

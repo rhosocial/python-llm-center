@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import time
 
-from ..contracts.catalog import ModelCatalog
+from ..contracts.catalog import CatalogPort
 from ..contracts.cost import CostCalculator
 from ..contracts.deadline import Deadline
 from ..contracts.errors import DeadlineExceeded, UpstreamTimeout, UpstreamUnavailable
@@ -30,6 +30,7 @@ from ..providers.base import (
     EmbeddingsProviderReply,
 )
 from .accounting import AsyncEmbeddingsAccounting
+from .ports import AsyncCatalogRefresher
 
 
 class AsyncEmbeddingsService:
@@ -37,16 +38,19 @@ class AsyncEmbeddingsService:
 
     def __init__(
         self,
-        catalog: ModelCatalog,
+        catalog: CatalogPort,
         provider: AsyncEmbeddingsProvider,
         accounting: AsyncEmbeddingsAccounting | None = None,
+        *,
+        refresher: AsyncCatalogRefresher | None = None,
     ) -> None:
         self._catalog = catalog
         self._provider = provider
         self._accounting = accounting or AsyncEmbeddingsAccounting.null()
+        self._refresher = refresher
 
     @property
-    def catalog(self) -> ModelCatalog:
+    def catalog(self) -> CatalogPort:
         return self._catalog
 
     @property
@@ -57,6 +61,11 @@ class AsyncEmbeddingsService:
     def accounting(self) -> AsyncEmbeddingsAccounting:
         return self._accounting
 
+    async def refresh_catalog(self) -> None:
+        """Let a storage-backed catalog catch up before selecting a model."""
+        if self._refresher is not None:
+            await self._refresher.refresh()
+
     async def embed(
         self,
         request: EmbeddingsRequest,
@@ -64,6 +73,7 @@ class AsyncEmbeddingsService:
         trace_id: str = "",
         principal: PrincipalKey | None = None,
     ) -> EmbeddingsResponse:
+        await self.refresh_catalog()
         selection = self._catalog.select_embedding(request)
         deadline = Deadline.start(request.deadline_ms)
         started_at = time.monotonic()

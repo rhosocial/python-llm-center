@@ -63,8 +63,15 @@ cli/        (standalone lightweight CLI; sync track only)
   principal scoping and the audit row are the REST ones.
 - Request log pages are metadata only: `/requests` and `/requests/{request_id}` read
   `AsyncUsageRepository` for the caller's own principal, and a caller with
-  `llm.usage:read` may filter across principals. Content is never rendered there; the
-  step-up content link appears only with `llm.content:read`.
+  `llm.usage:read` may filter across principals. Passing a principal filter without
+  that scope is a 403 page, never a silently overridden query. Content is never
+  rendered there; the step-up content link appears only with `llm.content:read`.
+- Playground sessions are the playground's own conversational state, separate from
+  request copies: `llm_playground_sessions` / `llm_playground_messages` (migration 11)
+  are owner-scoped, advance under a `revision` optimistic lock and are archived or
+  deleted by their owner. `llm_requests` and retained content are immutable per-call
+  records with their own TTL; a session is a user-editable transcript, neither side
+  reads the other's tables, and their retention policies never interact.
 - `/delegated/{token}` is the one page that needs no session: a delegated link is the
   credential, one use is consumed per open, and it renders that principal's usage
   summary and recent request metadata through `AsyncDelegatedAccessService` (the same
@@ -140,6 +147,7 @@ cli/        (standalone lightweight CLI; sync track only)
   `llm_content_records`, `llm_content_audit`, `llm_delegated_links`,
   `llm_delegated_uses`, `llm_request_attempts`, `llm_users`, `llm_user_audit`,
   `llm_system_settings`, `llm_config_audit`, `llm_config_sessions`,
+  `llm_playground_sessions`, `llm_playground_messages`,
   `llm_schema_migrations`. Never store
   plaintext credentials, prompt/response content or user profile data.
 - Stored settings (`llm_system_settings`) are typed by the registry in
@@ -168,7 +176,14 @@ cli/        (standalone lightweight CLI; sync track only)
   `(issuer, *, client_id)` > issuer-wide `(issuer, *, *)` > configured default. Equal
   specificity breaks by `priority`, then newest row; inactive rows never match.
 - Schema changes run through `LlmMigrator`; the `llm-center-db` CLI is the deployment entry
-  (`migrate --create-schema`, `inspect`, `drop`). No ad-hoc DDL in request paths.
+  (`migrate --create-schema`, `inspect`, `partitions`, `purge-content`, `drop`,
+  `config import-env`). No ad-hoc DDL in request paths.
+- Catalog modes: `LLM_CENTER_CATALOG_MODE=env` (development default) builds the catalog
+  from `LLM_CENTER_*`; `db` (deployments) resolves the active provider account, active
+  key version and enabled model versions through `CatalogResolver` with a short TTL and
+  explicit invalidation, and a missing account/key/model is a 503 -- never an env
+  fallback. `config import-env` idempotently imports the environment provider/model
+  configuration into storage (key reference/fingerprint/version only, never the key).
 - Administration is ActionSpec surfaces (`providers.upsert`, `providers.keys.*`,
   `providers.list/get/known/disable/delete`, `models.upsert`, `prices.upsert`,
   `usage.summary`, `quota.policies.*`, `evals.record`, `evals.summary`,
@@ -177,6 +192,12 @@ cli/        (standalone lightweight CLI; sync track only)
   delegated-management actions are REST-only. `delegated.usage` is the deliberate
   exception: anonymous (`credential="none"`, no scopes), mounted on REST and MCP, because
   the delegated token in the request body/arguments is its whole authority.
+- Read-only admin queries accept an exact, bounded principal filter
+  (`principal_issuer` / `principal_subject`, equality only, no wildcard, at most 200
+  characters) on usage summaries, the request log and content reads. The filter narrows
+  rows but grants nothing: usage/request-log filters need `llm.usage:read`, a content
+  filter naming another principal needs `llm.content:admin`, and a caller without the
+  scope is refused (403), never silently narrowed.
 - The storage seam is async-only (async dispatch + async pool; the CLI has no DB). Do not
   add a sync twin for symmetry.
 
@@ -220,6 +241,10 @@ cli/        (standalone lightweight CLI; sync track only)
   `(request_id, content_kind)` uniqueness is the repository's upsert. `LlmSchema` creates
   monthly partitions plus a DEFAULT one, and purge drops expired month partitions. SQLite
   keeps a plain table.
+- Content retention governs request copies only. Playground sessions
+  (`llm_playground_sessions` / `llm_playground_messages`) are separate owner-scoped
+  conversational state with their own lifecycle (owner archive/delete, optional TTL);
+  neither policy reads or purges the other's rows.
 
 ## Invariants
 

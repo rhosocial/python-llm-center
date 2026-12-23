@@ -23,7 +23,11 @@ from rhosocial.agentplane.security.base import Principal
 
 from rhosocial.llm_center.app.application import LlmCenterApp
 from rhosocial.llm_center.app.config import LlmCenterConfig
-from rhosocial.llm_center.contracts.content import ContentPolicy, RetentionMode
+from rhosocial.llm_center.contracts.content import (
+    ContentPolicy,
+    ContentReadInput,
+    RetentionMode,
+)
 from rhosocial.llm_center.contracts.models import (
     AssistantMessage,
     ChatRequest,
@@ -563,6 +567,52 @@ async def test_content_read_action_scoping_and_audit(
     assert ("read", "ok") in outcomes
     assert ("read", "denied") in outcomes
     assert ("read", "missing") in outcomes
+
+
+async def test_content_read_principal_filter_needs_admin_and_matches_exactly(
+    storage: LlmStorageModule,
+) -> None:
+    app = app_with_content(storage)
+    assert app.content is not None
+    request = chat_request()
+    await app.content.store(21, PRINCIPAL, request=request, response=chat_response(request))
+
+    reader = Principal("user-2", frozenset({"llm.content:read"}), issuer="https://id.example")
+    with pytest.raises(PermissionDenied):
+        await app.application.dispatch(
+            "content.read",
+            ActionContext(
+                input={"request_id": 21, "principal_subject": "user-1"},
+                identity=reader,
+            ),
+        )
+
+    admin = Principal(
+        "admin",
+        frozenset({"llm.content:read", "llm.content:admin"}),
+        issuer="https://id.example",
+    )
+    view = await app.application.dispatch(
+        "content.read",
+        ActionContext(
+            input={
+                "request_id": 21,
+                "principal_issuer": "https://id.example",
+                "principal_subject": "user-1",
+            },
+            identity=admin,
+        ),
+    )
+    assert view.request == request
+
+    with pytest.raises(NotFound):
+        await app.application.dispatch(
+            "content.read",
+            ActionContext(input={"request_id": 21, "principal_subject": "user-9"}, identity=admin),
+        )
+
+    with pytest.raises(ValueError):
+        ContentReadInput(request_id=21, principal_subject="user-*")
 
 
 async def test_content_read_without_storage_is_unavailable() -> None:
