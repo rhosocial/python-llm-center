@@ -782,6 +782,35 @@ async def test_content_read_is_principal_scoped(storage: LlmStorageModule) -> No
     assert "secret prompt" in allowed.text
 
 
+async def test_content_read_principal_filter_needs_admin(storage: LlmStorageModule) -> None:
+    config = make_config()
+    owner = PrincipalKey(issuer=ISSUER, subject="user-1")
+    app = build_app(
+        identity_provider=FakeIdentityProvider(make_identity()),
+        storage=storage,
+        config=config,
+    )
+    assert app.content is not None
+    request = chat_request()
+    await app.content.store(13, owner, request=request, response=chat_response(request, config))
+
+    plain = make_identity(subject="user-2", scopes={Scopes.CONTENT_READ})
+    refused = signed_in_client(app, make_session(plain)).get(
+        "/admin/content/13?principal_subject=user-1"
+    )
+    assert refused.status_code == 403
+
+    admin = make_identity(
+        subject="admin-1",
+        scopes={Scopes.CONTENT_READ, Scopes.CONTENT_ADMIN},
+    )
+    client = signed_in_client(app, make_session(admin))
+    allowed = client.get("/admin/content/13?principal_subject=user-1")
+    assert allowed.status_code == 200
+    assert "secret prompt" in allowed.text
+    assert client.get("/admin/content/13?principal_subject=user-9").status_code == 404
+
+
 # ---- Keycloak provider over a mock transport --------------------------------
 
 

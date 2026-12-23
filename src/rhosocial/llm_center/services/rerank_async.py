@@ -10,7 +10,7 @@ standardized yet, so no concrete wire adapter ships.
 
 from __future__ import annotations
 
-from ..contracts.catalog import ModelCatalog
+from ..contracts.catalog import CatalogPort
 from ..contracts.deadline import Deadline
 from ..contracts.errors import (
     DeadlineExceeded,
@@ -32,14 +32,14 @@ class AsyncRerankService:
 
     def __init__(
         self,
-        catalog: ModelCatalog,
+        catalog: CatalogPort,
         provider: AsyncRerankProvider | None = None,
     ) -> None:
         self._catalog = catalog
         self._provider = provider
 
     @property
-    def catalog(self) -> ModelCatalog:
+    def catalog(self) -> CatalogPort:
         return self._catalog
 
     @property

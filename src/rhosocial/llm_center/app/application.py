@@ -28,17 +28,22 @@ from rhosocial.agentplane.errors import (
     AgentplaneError,
     PermissionDenied,
     RateLimited,
+    ServiceUnavailable,
     Unauthenticated,
 )
+from rhosocial.agentplane.registry import AppManifest
 from rhosocial.agentplane.security.async_ import AsyncInMemoryUserDirectory
 from rhosocial.agentplane.security.base import Principal, RateLimit
 from rhosocial.agentplane.security.keycloak import AsyncKeycloakResolver, KeycloakConfig
 from rhosocial.agentplane.shell.rest.errors import error_payload, headers_for, status_for
-from rhosocial.agentplane.surfaces.async_ import arest_surface
+from rhosocial.agentplane.surfaces.async_ import acommand_surface, arest_surface
 
 from .. import __version__
 from ..contracts.admin import (
     ModelUpsertInput,
+    ModelVersionIdInput,
+    ModelVersionListInput,
+    ModelVersionListResponse,
     ModelVersionView,
     PriceUpsertInput,
     PriceView,
@@ -61,7 +66,7 @@ from ..contracts.admin import (
     UsageQuery,
     UsageSummary,
 )
-from ..contracts.catalog import ModelCatalog
+from ..contracts.catalog import CatalogPort
 from ..contracts.config import StoredSettings
 from ..contracts.content import ContentReadInput, ContentView
 from ..contracts.delegation import (
@@ -80,6 +85,12 @@ from ..contracts.evaluation import (
     EvalScoreView,
     EvalSummary,
     EvalSummaryQuery,
+)
+from ..contracts.identity import (
+    LocalUserIdInput,
+    LocalUserListInput,
+    LocalUserListResponse,
+    LocalUserView,
 )
 from ..contracts.models import (
     ChatRequest,
@@ -123,16 +134,22 @@ from .actions import (
     CreateDelegatedLinkAction,
     DelegatedUsageAction,
     DeleteProviderAccountAction,
+    DisableLocalUserAction,
+    DisableModelVersionAction,
     DisableProviderAccountAction,
     DisableQuotaPolicyAction,
     EmbeddingsInvokeAction,
     EvalRecordAction,
     EvalSummaryAction,
+    GetLocalUserAction,
+    GetModelVersionAction,
     GetProviderAccountAction,
     ListDelegatedLinksAction,
     ListKnownProvidersAction,
+    ListLocalUsersAction,
     ListModelsAction,
     ListModelsInput,
+    ListModelVersionsAction,
     ListProviderAccountsAction,
     ListProviderKeysAction,
     ListQuotaPoliciesAction,
@@ -144,6 +161,14 @@ from .actions import (
     UpsertProviderAccountAction,
     UpsertQuotaPolicyAction,
     UsageSummaryAction,
+)
+from .catalog_resolver import (
+    CatalogResolver,
+    EnvProviderSecretResolver,
+    LiveModelCatalog,
+    ProviderSecretResolver,
+    ResolvingChatProvider,
+    ResolvingEmbeddingsProvider,
 )
 from .config import LlmCenterConfig
 from .identity import LocalUserGate
@@ -158,7 +183,7 @@ class LlmCenterApp:
         self,
         *,
         config: LlmCenterConfig,
-        catalog: ModelCatalog,
+        catalog: CatalogPort,
         provider: AsyncChatProvider,
         service: AsyncChatService,
         embeddings_service: AsyncEmbeddingsService,
@@ -175,6 +200,7 @@ class LlmCenterApp:
         web_identity: Any = None,
         settings_repository: AsyncSettingsRepository | None = None,
         config_sessions: AsyncConfigSessionRepository | None = None,
+        catalog_resolver: CatalogResolver | None = None,
     ) -> None:
         self._config = config
         self._catalog = catalog
@@ -194,9 +220,12 @@ class LlmCenterApp:
         self._web_identity = web_identity
         self._settings_repository = settings_repository
         self._config_sessions = config_sessions
+        self._catalog_resolver = catalog_resolver
         self._manifest = LlmCenterManifest.build(
             config,
             specs=tuple(mounted.spec for mounted in application.actions),
+            # db mode resolves its catalog lazily: claim nothing until it does.
+            models=() if config.catalog_mode == "db" else None,
         )
 
     @property
@@ -204,7 +233,7 @@ class LlmCenterApp:
         return self._config
 
     @property
-    def catalog(self) -> ModelCatalog:
+    def catalog(self) -> CatalogPort:
         return self._catalog
 
     @property
@@ -260,6 +289,11 @@ class LlmCenterApp:
         return self._config_sessions
 
     @property
+    def catalog_resolver(self) -> CatalogResolver | None:
+        """The database catalog resolver, present only in ``db`` catalog mode."""
+        return self._catalog_resolver
+
+    @property
     def manifest(self) -> Any:
         return self._manifest
 
@@ -280,7 +314,7 @@ class LlmCenterApp:
         cls,
         *,
         config: LlmCenterConfig | None = None,
-        catalog: ModelCatalog | None = None,
+        catalog: CatalogPort | None = None,
         provider: AsyncChatProvider | None = None,
         embeddings_provider: AsyncEmbeddingsProvider | None = None,
         resolver: Any = None,
@@ -288,6 +322,8 @@ class LlmCenterApp:
         metrics: MetricsPort | None = None,
         web_identity: Any = None,
         settings_overrides: Mapping[str, str] | StoredSettings | None = None,
+        secret_resolver: ProviderSecretResolver | None = None,
+        catalog_ttl_seconds: float | None = None,
     ) -> LlmCenterApp:
         """Assemble the application. Sync callers supply their own async provider for tests.
 
@@ -299,26 +335,63 @@ class LlmCenterApp:
         ``settings_overrides`` are rows read from ``llm_system_settings`` (the
         caller reads them, see :meth:`stored_settings`): they are validated and
         applied over the environment configuration, which stays the fallback.
+
+        ``secret_resolver`` resolves a stored key reference into secret
+        material in ``db`` catalog mode (the environment resolver by default);
+        ``catalog_ttl_seconds`` bounds how long a resolved catalog is reused
+        before storage is read again.
         """
         settings = config or LlmCenterConfig.from_env()
         if settings_overrides is not None:
             settings = settings.with_overrides(settings_overrides)
-        models = catalog or settings.catalog()
+        catalog_resolver: CatalogResolver | None = None
+        if settings.catalog_mode == "db":
+            if storage is None:
+                raise ServiceUnavailable(
+                    "catalog mode db requires operational storage",
+                    details={"reason": "catalog_storage_missing"},
+                )
+            catalog_resolver = CatalogResolver(
+                catalog=AsyncCatalogRepository(storage),
+                keys=AsyncProviderKeyRepository(storage),
+                secrets=secret_resolver or EnvProviderSecretResolver(),
+                config=settings,
+                ttl_seconds=(
+                    CatalogResolver.DEFAULT_TTL_SECONDS
+                    if catalog_ttl_seconds is None
+                    else catalog_ttl_seconds
+                ),
+            )
+        models: CatalogPort
+        if catalog is not None:
+            models = catalog
+        elif catalog_resolver is not None:
+            models = LiveModelCatalog(catalog_resolver)
+        else:
+            models = settings.catalog()
         metrics_port = metrics or (InMemoryMetrics() if settings.metrics_enabled else NullMetrics())
         rate_limit = settings.rate_limit_spec()
         limiter = InMemoryRateLimiter() if rate_limit is not None else None
         chat_provider: AsyncChatProvider = (
             provider
             if provider is not None
-            else ProviderRegistry.async_provider(
-                settings.provider_protocol,
-                settings.provider_settings(),
+            else (
+                ResolvingChatProvider(catalog_resolver)
+                if catalog_resolver is not None
+                else ProviderRegistry.async_provider(
+                    settings.provider_protocol,
+                    settings.provider_settings(),
+                )
             )
         )
         embedding_provider: AsyncEmbeddingsProvider = (
             embeddings_provider
             if embeddings_provider is not None
-            else AsyncOpenAICompatibleEmbeddingsProvider(settings.openai_settings())
+            else (
+                ResolvingEmbeddingsProvider(catalog_resolver)
+                if catalog_resolver is not None
+                else AsyncOpenAICompatibleEmbeddingsProvider(settings.openai_settings())
+            )
         )
         content: AsyncContentRepository | None = None
         content_policy = settings.content_policy()
@@ -364,16 +437,18 @@ class LlmCenterApp:
             accounting,
             metrics_port,
             protocol=settings.provider_protocol,
+            refresher=catalog_resolver,
         )
         embeddings_service = AsyncEmbeddingsService(
             models,
             embedding_provider,
             embeddings_accounting,
+            refresher=catalog_resolver,
         )
         principal_resolver = resolver if resolver is not None else cls.default_resolver(settings)
         user_repository = AsyncUserRepository(storage) if storage is not None else None
         user_gate = LocalUserGate(user_repository)
-        list_models = ListModelsAction(service)
+        list_models = ListModelsAction(service, catalog_resolver)
         chat_complete = ChatCompleteAction(service, user_gate)
         embeddings_invoke = EmbeddingsInvokeAction(embeddings_service)
         catalog_repository = AsyncCatalogRepository(storage) if storage is not None else None
@@ -398,12 +473,18 @@ class LlmCenterApp:
         disable_provider = DisableProviderAccountAction(catalog=catalog_repository)
         delete_provider = DeleteProviderAccountAction(catalog=catalog_repository)
         upsert_model = UpsertModelAction(catalog=catalog_repository)
+        list_model_versions = ListModelVersionsAction(catalog=catalog_repository)
+        get_model_version = GetModelVersionAction(catalog=catalog_repository)
+        disable_model_version = DisableModelVersionAction(catalog=catalog_repository)
         upsert_price = UpsertPriceAction(catalog=catalog_repository)
         usage_summary = UsageSummaryAction(usage=usage_repository)
         list_keys = ListProviderKeysAction(keys=key_repository)
         add_key = AddProviderKeyAction(keys=key_repository)
         activate_key = ActivateProviderKeyAction(keys=key_repository)
         retire_key = RetireProviderKeyAction(keys=key_repository)
+        list_users = ListLocalUsersAction(users=user_repository)
+        get_user = GetLocalUserAction(users=user_repository)
+        disable_user = DisableLocalUserAction(users=user_repository)
         list_policies = ListQuotaPoliciesAction(policies=quota_policies)
         upsert_policy = UpsertQuotaPolicyAction(policies=quota_policies)
         disable_policy = DisableQuotaPolicyAction(policies=quota_policies)
@@ -440,6 +521,18 @@ class LlmCenterApp:
                 AsyncMountedAction(spec=cls.model_spec(upsert_model), surface="api"),
                 AsyncMountedAction(spec=cls.price_spec(upsert_price), surface="api"),
                 AsyncMountedAction(spec=cls.usage_spec(usage_summary), surface="api"),
+                AsyncMountedAction(
+                    spec=cls.model_admin_list_spec(list_model_versions), surface="command"
+                ),
+                AsyncMountedAction(
+                    spec=cls.model_admin_get_spec(get_model_version), surface="command"
+                ),
+                AsyncMountedAction(
+                    spec=cls.model_admin_disable_spec(disable_model_version), surface="command"
+                ),
+                AsyncMountedAction(spec=cls.user_list_spec(list_users), surface="command"),
+                AsyncMountedAction(spec=cls.user_get_spec(get_user), surface="command"),
+                AsyncMountedAction(spec=cls.user_disable_spec(disable_user), surface="command"),
                 AsyncMountedAction(spec=cls.quota_policy_list_spec(list_policies), surface="api"),
                 AsyncMountedAction(spec=cls.quota_policy_upsert_spec(upsert_policy), surface="api"),
                 AsyncMountedAction(
@@ -462,7 +555,11 @@ class LlmCenterApp:
                     ),
                     logging=LoggingConfig(),
                     name="api",
-                )
+                ),
+                # Local operator commands of the deployment CLI: they run with
+                # the database credentials already in hand, so no bearer
+                # credential is required (the user actions declare it).
+                "command": acommand_surface(name="command"),
             },
         )
         return cls(
@@ -484,6 +581,7 @@ class LlmCenterApp:
             web_identity=web_identity,
             settings_repository=settings_repository,
             config_sessions=config_sessions,
+            catalog_resolver=catalog_resolver,
         )
 
     @classmethod
@@ -711,6 +809,52 @@ class LlmCenterApp:
                 description="Register or update a model version with its capabilities and price.",
                 read_only_hint=False,
             ),
+        )
+
+    @classmethod
+    def model_admin_list_spec(cls, action: ListModelVersionsAction) -> ActionSpec:
+        return ActionSpec(
+            id="models.admin.list",
+            action=action,
+            track="async",
+            summary="List stored model versions, inactive ones included",
+            input=ModelVersionListInput,
+            output=ModelVersionListResponse,
+            scopes=frozenset({Scopes.MODELS_ADMIN}),
+            effect="read",
+            surfaces=frozenset({"cli"}),
+            cli=CliBinding(command=("model", "list"), help="list stored model versions"),
+        )
+
+    @classmethod
+    def model_admin_get_spec(cls, action: GetModelVersionAction) -> ActionSpec:
+        return ActionSpec(
+            id="models.get",
+            action=action,
+            track="async",
+            summary="Read one stored model version by (model_id, revision)",
+            input=ModelVersionIdInput,
+            output=ModelVersionView,
+            scopes=frozenset({Scopes.MODELS_ADMIN}),
+            effect="read",
+            surfaces=frozenset({"cli"}),
+            cli=CliBinding(command=("model", "show"), help="show one stored model version"),
+        )
+
+    @classmethod
+    def model_admin_disable_spec(cls, action: DisableModelVersionAction) -> ActionSpec:
+        return ActionSpec(
+            id="models.disable",
+            action=action,
+            track="async",
+            summary="Take one stored model version out of the runtime catalog",
+            input=ModelVersionIdInput,
+            output=ModelVersionView,
+            scopes=frozenset({Scopes.MODELS_ADMIN}),
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"cli"}),
+            cli=CliBinding(command=("model", "disable"), help="disable one model version"),
         )
 
     @classmethod
@@ -1024,6 +1168,53 @@ class LlmCenterApp:
             ),
         )
 
+    @classmethod
+    def user_list_spec(cls, action: ListLocalUsersAction) -> ActionSpec:
+        """Local identifiers are not profiles, and this is a CLI-only listing."""
+        return ActionSpec(
+            id="users.list",
+            action=action,
+            track="async",
+            summary="List local user identifiers",
+            input=LocalUserListInput,
+            output=LocalUserListResponse,
+            credential="none",
+            effect="read",
+            surfaces=frozenset({"cli"}),
+            cli=CliBinding(command=("user", "list"), help="list local users"),
+        )
+
+    @classmethod
+    def user_get_spec(cls, action: GetLocalUserAction) -> ActionSpec:
+        return ActionSpec(
+            id="users.get",
+            action=action,
+            track="async",
+            summary="Read one local user identifier by row id",
+            input=LocalUserIdInput,
+            output=LocalUserView,
+            credential="none",
+            effect="read",
+            surfaces=frozenset({"cli"}),
+            cli=CliBinding(command=("user", "show"), help="show one local user"),
+        )
+
+    @classmethod
+    def user_disable_spec(cls, action: DisableLocalUserAction) -> ActionSpec:
+        return ActionSpec(
+            id="users.disable",
+            action=action,
+            track="async",
+            summary="Disable one local user (operator decision, audited)",
+            input=LocalUserIdInput,
+            output=LocalUserView,
+            credential="none",
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"cli"}),
+            cli=CliBinding(command=("user", "disable"), help="disable one local user"),
+        )
+
     def fastapi(self, *, probes: bool = True) -> FastAPI:
         """The REST app: standard actions, probes, manifest, metrics, SSE and Web."""
         docs = self.docs_urls()
@@ -1142,7 +1333,27 @@ class LlmCenterApp:
         return await AsyncSettingsRepository(storage, cipher).read_all()
 
     async def manifest_response(self) -> JSONResponse:
-        return JSONResponse(self._manifest.to_mapping())
+        return JSONResponse((await self.runtime_manifest()).to_mapping())
+
+    async def runtime_manifest(self) -> AppManifest:
+        """The manifest, rebuilt from the resolved catalog in ``db`` mode.
+
+        The static manifest is built at assembly time with no model claims in
+        ``db`` mode; once the resolver answers, the embedding/rerank model
+        lists reflect storage. An unresolved catalog keeps the static shape
+        instead of advertising environment models that are not served.
+        """
+        if self._catalog_resolver is None:
+            return self._manifest
+        try:
+            snapshot = await self._catalog_resolver.refresh()
+        except AgentplaneError:
+            return self._manifest
+        return LlmCenterManifest.build(
+            self._config,
+            specs=tuple(mounted.spec for mounted in self._application.actions),
+            models=snapshot.catalog.models,
+        )
 
     async def metrics_response(self, request: Request) -> Response:
         """Prometheus text snapshot; protected unless the deployment made it public."""

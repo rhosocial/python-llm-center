@@ -21,6 +21,8 @@ from typing import Any, cast
 from rhosocial.agentplane.errors import NotFound, ServiceUnavailable
 
 from ..contracts.admin import (
+    ModelVersionListResponse,
+    ModelVersionView,
     ProviderAccountInput,
     ProviderAccountListResponse,
     ProviderAccountView,
@@ -204,6 +206,26 @@ class AsyncCatalogRepository(AsyncRepository):
             total=int(total),
         )
 
+    async def active_provider_accounts(self) -> tuple[ProviderAccountView, ...]:
+        """Every active account in stored id order, references only.
+
+        The runtime catalog resolver picks the first entry, so the order is
+        part of the contract: the lowest-id active account serves the process.
+        """
+        try:
+            async with self._storage.connection():
+                records = (
+                    await AsyncProviderAccountRecord.query()
+                    .where(
+                        AsyncProviderAccountRecord.c.is_active == True  # noqa: E712 - SQL predicate
+                    )
+                    .order_by(AsyncProviderAccountRecord.c.id)
+                    .all()
+                )
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("catalog storage unavailable", exc) from exc
+        return tuple(self.provider_view(record) for record in records)
+
     async def get_provider_account(self, account_id: int) -> ProviderAccountView | None:
         """One account by id, or ``None`` when it does not exist."""
         try:
@@ -357,6 +379,51 @@ class AsyncCatalogRepository(AsyncRepository):
             cached_input_per_million=record.cached_input_per_million,
         )
 
+    @classmethod
+    def descriptor_for(
+        cls,
+        record: AsyncModelVersionRecord,
+        price: AsyncPriceVersionRecord,
+    ) -> ModelDescriptor:
+        """Project one stored model row and its price row onto the descriptor."""
+        return ModelDescriptor(
+            id=record.model_id,
+            provider=record.provider,
+            upstream_model=record.upstream_model,
+            revision=record.revision,
+            display_name=record.display_name,
+            capabilities=ModelCapabilities.model_validate(record.capabilities),
+            price=ModelPrice(
+                version=price.version,
+                currency=price.currency,
+                input_per_million=price.input_per_million,
+                output_per_million=price.output_per_million,
+                cached_input_per_million=price.cached_input_per_million,
+            ),
+        )
+
+    @classmethod
+    def model_version_view(
+        cls,
+        record: AsyncModelVersionRecord,
+        price: AsyncPriceVersionRecord,
+    ) -> ModelVersionView:
+        """The stored model version plus the ids of the rows that back it."""
+        return ModelVersionView(
+            id=int(record.id or 0),
+            price_id=int(price.id or 0),
+            model=cls.descriptor_for(record, price),
+            is_active=bool(record.is_active),
+        )
+
+    @classmethod
+    def missing_price(cls, record: AsyncModelVersionRecord) -> ServiceUnavailable:
+        """One normalized refusal for a model row whose price row vanished."""
+        return ServiceUnavailable(
+            "catalog model references an unknown price version",
+            details={"model_id": record.model_id, "price_version": record.price_version},
+        )
+
     async def list_models(self) -> ModelCatalogResponse:
         """Every active model version, with the price its descriptor captured."""
         try:
@@ -377,31 +444,116 @@ class AsyncCatalogRepository(AsyncRepository):
                         .one()
                     )
                     if price is None:
-                        raise ServiceUnavailable(
-                            "catalog model references an unknown price version",
-                            details={
-                                "model_id": record.model_id,
-                                "price_version": record.price_version,
-                            },
-                        )
-                    descriptors.append(
-                        ModelDescriptor(
-                            id=record.model_id,
-                            provider=record.provider,
-                            upstream_model=record.upstream_model,
-                            revision=record.revision,
-                            display_name=record.display_name,
-                            capabilities=ModelCapabilities.model_validate(record.capabilities),
-                            price=ModelPrice(
-                                version=price.version,
-                                currency=price.currency,
-                                input_per_million=price.input_per_million,
-                                output_per_million=price.output_per_million,
-                                cached_input_per_million=price.cached_input_per_million,
-                            ),
-                        )
-                    )
+                        raise self.missing_price(record)
+                    descriptors.append(self.descriptor_for(record, price))
                 return ModelCatalogResponse(models=tuple(descriptors))
+        except ServiceUnavailable:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("catalog storage unavailable", exc) from exc
+
+    async def list_model_versions(
+        self,
+        *,
+        include_inactive: bool = True,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ModelVersionListResponse:
+        """One page of stored model versions in ``(model_id, revision)`` order.
+
+        Unlike :meth:`list_models` (the runtime catalog) this is the operator
+        listing: inactive versions stay visible unless the caller filters them.
+        """
+        try:
+            async with self._storage.connection():
+                count_query = AsyncModelVersionRecord.query()
+                page_query = AsyncModelVersionRecord.query()
+                if not include_inactive:
+                    predicate = (
+                        AsyncModelVersionRecord.c.is_active == True  # noqa: E712 - SQL predicate
+                    )
+                    count_query = count_query.where(predicate)
+                    page_query = page_query.where(predicate)
+                total = await count_query.count()
+                records = (
+                    await page_query.order_by(
+                        AsyncModelVersionRecord.c.model_id,
+                        AsyncModelVersionRecord.c.revision,
+                    )
+                    .limit(limit)
+                    .offset(offset)
+                    .all()
+                )
+                versions: list[ModelVersionView] = []
+                for record in records:
+                    price = (
+                        await AsyncPriceVersionRecord.query()
+                        .where(AsyncPriceVersionRecord.c.version == record.price_version)
+                        .one()
+                    )
+                    if price is None:
+                        raise self.missing_price(record)
+                    versions.append(self.model_version_view(record, price))
+        except ServiceUnavailable:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("catalog storage unavailable", exc) from exc
+        return ModelVersionListResponse(
+            versions=tuple(versions), limit=limit, offset=offset, total=int(total)
+        )
+
+    async def get_model_version(self, model_id: str, revision: str) -> ModelVersionView | None:
+        """One stored model version by ``(model_id, revision)``, active or not."""
+        try:
+            async with self._storage.connection():
+                record = (
+                    await AsyncModelVersionRecord.query()
+                    .where(AsyncModelVersionRecord.c.model_id == model_id)
+                    .where(AsyncModelVersionRecord.c.revision == revision)
+                    .one()
+                )
+                if record is None:
+                    return None
+                price = (
+                    await AsyncPriceVersionRecord.query()
+                    .where(AsyncPriceVersionRecord.c.version == record.price_version)
+                    .one()
+                )
+                if price is None:
+                    raise self.missing_price(record)
+                return self.model_version_view(record, price)
+        except ServiceUnavailable:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("catalog storage unavailable", exc) from exc
+
+    async def disable_model_version(
+        self,
+        model_id: str,
+        revision: str,
+    ) -> ModelVersionView | None:
+        """Mark one model version inactive; ``None`` when it does not exist."""
+        try:
+            async with self._storage.connection():
+                async with AsyncModelVersionRecord.transaction():
+                    query = (
+                        AsyncModelVersionRecord.query()
+                        .where(AsyncModelVersionRecord.c.model_id == model_id)
+                        .where(AsyncModelVersionRecord.c.revision == revision)
+                    )
+                    record = await self.locked(query).one()
+                    if record is None:
+                        return None
+                    record.is_active = False
+                    await record.save()
+                    price = (
+                        await AsyncPriceVersionRecord.query()
+                        .where(AsyncPriceVersionRecord.c.version == record.price_version)
+                        .one()
+                    )
+                    if price is None:
+                        raise self.missing_price(record)
+                    return self.model_version_view(record, price)
         except ServiceUnavailable:
             raise
         except Exception as exc:  # noqa: BLE001

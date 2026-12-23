@@ -31,6 +31,19 @@ from ..contracts.tracing import RequestProvenance
 
 
 @runtime_checkable
+class AsyncCatalogRefresher(Protocol):
+    """Refresh the runtime catalog before a service call.
+
+    A deployment that resolves its catalog from storage implements this; the
+    no-database deployment passes nothing and every service keeps its fixed
+    in-memory catalog. The return value is deliberately opaque: services only
+    care that the refresh happened, not what was resolved.
+    """
+
+    async def refresh(self) -> object: ...
+
+
+@runtime_checkable
 class AsyncQuotaPort(Protocol):
     """Reserve before a provider call, then settle or release it."""
 

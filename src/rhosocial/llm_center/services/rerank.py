@@ -11,7 +11,7 @@ against a real specification) enables the same path unchanged.
 
 from __future__ import annotations
 
-from ..contracts.catalog import ModelCatalog
+from ..contracts.catalog import CatalogPort
 from ..contracts.deadline import Deadline
 from ..contracts.errors import (
     DeadlineExceeded,
@@ -33,14 +33,14 @@ class RerankService:
 
     def __init__(
         self,
-        catalog: ModelCatalog,
+        catalog: CatalogPort,
         provider: RerankProvider | None = None,
     ) -> None:
         self._catalog = catalog
         self._provider = provider
 
     @property
-    def catalog(self) -> ModelCatalog:
+    def catalog(self) -> CatalogPort:
         return self._catalog
 
     @property

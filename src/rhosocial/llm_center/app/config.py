@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from rhosocial.agentplane.security.base import RateLimit
@@ -31,6 +32,9 @@ from ..providers.registry import (
     ProviderRegistry,
     ProviderSettings,
 )
+
+#: Where the runtime catalog comes from: the environment or the database.
+CatalogMode = Literal["env", "db"]
 
 
 class LlmCenterConfig(BaseModel):
@@ -123,6 +127,24 @@ class LlmCenterConfig(BaseModel):
     sse_heartbeat_seconds: float = Field(default=15.0, ge=0.0, le=120.0)
     #: Mount FastAPI's ``/docs``, ``/redoc`` and ``/openapi.json``.
     docs_enabled: bool = True
+    #: Where the runtime catalog comes from. ``env`` is the development default;
+    #: a deployment that manages providers/models in storage sets ``db``.
+    catalog_mode: CatalogMode = "env"
+    #: Known-provider id used when importing the environment into storage.
+    provider_id: str = Field(default="", max_length=64)
+    #: Where the provider secret lives (a reference, never the key itself).
+    provider_key_reference: str = Field(default="", max_length=500)
+    #: Label of the imported key version.
+    provider_key_version: str = Field(default="1", min_length=1, max_length=64)
+
+    @field_validator("catalog_mode", mode="before")
+    @classmethod
+    def normalize_catalog_mode(cls, value: object) -> object:
+        """Accept the documented spellings; an empty value means the default."""
+        if not isinstance(value, str):
+            return value
+        normalized = value.strip().lower()
+        return normalized or "env"
 
     @field_validator("base_url")
     @classmethod
@@ -241,6 +263,10 @@ class LlmCenterConfig(BaseModel):
             "rate_limit": source.get("LLM_CENTER_RATE_LIMIT", ""),
             "sse_heartbeat_seconds": source.get("LLM_CENTER_SSE_HEARTBEAT_SECONDS", "15"),
             "docs_enabled": source.get("LLM_CENTER_DOCS_ENABLED", "true"),
+            "catalog_mode": source.get("LLM_CENTER_CATALOG_MODE", "env"),
+            "provider_id": source.get("LLM_CENTER_PROVIDER_ID", ""),
+            "provider_key_reference": source.get("LLM_CENTER_PROVIDER_KEY_REFERENCE", ""),
+            "provider_key_version": source.get("LLM_CENTER_PROVIDER_KEY_VERSION", "1"),
         }
         return cls.model_validate(raw)
 
