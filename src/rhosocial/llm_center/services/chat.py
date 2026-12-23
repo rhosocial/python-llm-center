@@ -54,6 +54,11 @@ class ChatService:
     ``stream()`` returns an iterator of normalized events. Both may try the
     next eligible catalog model only while no output exists; a
     ``content_filtered`` or post-output failure is never silently bypassed.
+
+    The sync twin has no ``accounting`` / ``refresh_catalog`` / ``settle`` /
+    ``fail`` because the storage seam is async-only: the lightweight CLI runs
+    without a center database, auth, quota or audit path. The async service
+    owns those seams; this class never imports it.
     """
 
     def __init__(

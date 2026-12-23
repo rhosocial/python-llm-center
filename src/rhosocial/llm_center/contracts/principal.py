@@ -9,9 +9,10 @@ roles, groups or credentials -- only this key and the principal type.
 
 from __future__ import annotations
 
-from typing import Any, ClassVar, Literal
+from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from rhosocial.agentplane.security.base import Principal
 
 PrincipalType = Literal["user", "service"]
 
@@ -36,7 +37,7 @@ class PrincipalKey(BaseModel):
         )
 
     @classmethod
-    def from_identity(cls, identity: Any) -> PrincipalKey:
+    def from_identity(cls, identity: Principal) -> PrincipalKey:
         """Project an agentplane principal onto the opaque stored key.
 
         ``issuer`` is the credential issuer; ``subject`` is the token's
@@ -45,19 +46,18 @@ class PrincipalKey(BaseModel):
         from an explicit ``principal_type`` claim when the issuer provides one
         and defaults to ``user``.
         """
-        claims = dict(getattr(identity, "claims", {}) or {})
-        declared = claims.get("principal_type")
+        declared = identity.claims.get("principal_type")
         principal_type: PrincipalType = "service" if declared == "service" else "user"
-        subject = str(getattr(identity, "subject", "") or "")
+        subject = identity.subject
         if principal_type == "service":
             # A service principal is keyed by its client, not by the service
             # account's user id that Keycloak puts in ``sub``.
-            subject = str(getattr(identity, "client_id", "") or "") or subject
+            subject = identity.client_id or subject
         return cls(
-            issuer=str(getattr(identity, "issuer", "") or claims.get("iss", "") or "unknown"),
+            issuer=identity.issuer or str(identity.claims.get("iss", "")) or "unknown",
             subject=subject,
             principal_type=principal_type,
-            client_id=str(getattr(identity, "client_id", "") or "")[:200],
+            client_id=identity.client_id[:200],
         )
 
 
