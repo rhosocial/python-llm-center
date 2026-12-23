@@ -6,29 +6,23 @@
 
 <form class="card form filters" method="get" action="/requests">
   <h2>{{ _("Filters") }}</h2>
-  <div class="field-row">
-    <label for="since">{{ _("Since") }}</label>
-    <input id="since" name="since" type="datetime-local" value="{{ filters.since.strftime('%Y-%m-%dT%H:%M') if filters.since else '' }}">
-    <label for="until">{{ _("Until") }}</label>
-    <input id="until" name="until" type="datetime-local" value="{{ filters.until.strftime('%Y-%m-%dT%H:%M') if filters.until else '' }}">
-  </div>
-  <div class="field-row">
-    <label for="model_id">{{ _("Model") }}</label>
-    <input id="model_id" name="model_id" type="text" value="{{ filters.model_id or '' }}">
-    <label for="status">{{ _("Status") }}</label>
-    <select id="status" name="status">
-      <option value="">{{ _("All") }}</option>
-      <option value="succeeded" {% if filters.status == 'succeeded' %}selected{% endif %}>{{ _("Succeeded") }}</option>
-      <option value="failed" {% if filters.status == 'failed' %}selected{% endif %}>{{ _("Failed") }}</option>
-    </select>
-  </div>
+  <label for="since">{{ _("Since") }}</label>
+  <input id="since" name="since" type="datetime-local" value="{{ filters.since.strftime('%Y-%m-%dT%H:%M') if filters.since else '' }}">
+  <label for="until">{{ _("Until") }}</label>
+  <input id="until" name="until" type="datetime-local" value="{{ filters.until.strftime('%Y-%m-%dT%H:%M') if filters.until else '' }}">
+  <label for="model_id">{{ _("Model") }}</label>
+  <input id="model_id" name="model_id" type="text" value="{{ filters.model_id or '' }}">
+  <label for="status">{{ _("Status") }}</label>
+  <select id="status" name="status">
+    <option value="">{{ _("All") }}</option>
+    <option value="succeeded" {% if filters.status == 'succeeded' %}selected{% endif %}>{{ _("Succeeded") }}</option>
+    <option value="failed" {% if filters.status == 'failed' %}selected{% endif %}>{{ _("Failed") }}</option>
+  </select>
   {% if can_filter_principals %}
-  <div class="field-row">
-    <label for="principal_issuer">{{ _("Principal issuer") }}</label>
-    <input id="principal_issuer" name="principal_issuer" type="text" value="{{ filters.principal_issuer or '' }}">
-    <label for="principal_subject">{{ _("Principal subject") }}</label>
-    <input id="principal_subject" name="principal_subject" type="text" value="{{ filters.principal_subject or '' }}">
-  </div>
+  <label for="principal_issuer">{{ _("Principal issuer") }}</label>
+  <input id="principal_issuer" name="principal_issuer" type="text" value="{{ filters.principal_issuer or '' }}">
+  <label for="principal_subject">{{ _("Principal subject") }}</label>
+  <input id="principal_subject" name="principal_subject" type="text" value="{{ filters.principal_subject or '' }}">
   {% endif %}
   <div class="actions">
     <button type="submit">{{ _("Filter") }}</button>

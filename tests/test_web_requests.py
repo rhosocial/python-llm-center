@@ -708,6 +708,87 @@ def test_arabic_usage_page_is_right_to_left_with_ltr_charts() -> None:
     assert 'dir="ltr"' in body
 
 
+class TestFilterFormLayout:
+    """The shared filter form is one aligned grid in every language."""
+
+    LANGUAGES = ("en", "zh-CN", "ar", "fr", "ru", "es")
+
+    @staticmethod
+    def form(body: str) -> str:
+        start = body.index('class="card form filters"')
+        return body[start : body.index("</form>", start)]
+
+    @pytest.mark.parametrize("tag", LANGUAGES)
+    def test_the_requests_filter_keeps_one_pair_per_field(self, tag: str) -> None:
+        body = render_template(
+            tag,
+            "requests.html",
+            page=make_page(()),
+            filters=RequestLogQuery(),
+            pagination=Pagination.of(RequestLogQuery(), 0),
+            can_filter_principals=True,
+        )
+        form = self.form(body)
+        labels = re.findall(r'<label for="([^"]+)">', form)
+        assert labels == [
+            "since",
+            "until",
+            "model_id",
+            "status",
+            "principal_issuer",
+            "principal_subject",
+        ]
+        for name in labels:
+            assert f'id="{name}"' in form
+        # One flat grid: no per-row wrapper can create its own columns.
+        assert "field-row" not in form
+        assert 'class="actions"' in form
+
+    @pytest.mark.parametrize("tag", ["en", "ar"])
+    def test_the_usage_filter_keeps_one_pair_per_field(self, tag: str) -> None:
+        series = make_series()
+        body = render_template(
+            tag,
+            "admin_usage.html",
+            session=session_for({Scopes.USAGE_READ}),
+            series=series,
+            filters=UsageBucketQuery(),
+            charts=UsageCharts.of(series),
+        )
+        form = self.form(body)
+        labels = re.findall(r'<label for="([^"]+)">', form)
+        assert labels == [
+            "since",
+            "until",
+            "bucket",
+            "principal_issuer",
+            "principal_subject",
+        ]
+        for name in labels:
+            assert f'id="{name}"' in form
+        assert "field-row" not in form
+
+    def test_the_filter_form_is_uncapped_and_uses_shared_tracks(self) -> None:
+        css = (
+            Path(__file__).resolve().parent.parent / "src/rhosocial/llm_center/web/static/app.css"
+        ).read_text(encoding="utf-8")
+
+        rule = css[css.index(".filters {") :]
+        rule = rule[: rule.index("}")]
+        assert "display: grid" in rule
+        assert (
+            "grid-template-columns: max-content minmax(12rem, 1fr) max-content "
+            "minmax(12rem, 1fr)" in rule
+        )
+        assert "max-inline-size: none" in rule
+        assert ".filters .field-row" not in css
+
+        controls = css[css.index('.filters input:not([type="checkbox"])') :]
+        controls = controls[: controls.index("}")]
+        assert "inline-size: 100%" in controls
+        assert "min-inline-size: 0" in controls
+
+
 def test_empty_usage_page_renders_the_empty_state() -> None:
     series = UsageSeries(since=DAY, until=DAY + timedelta(days=1))
     body = render_template(
