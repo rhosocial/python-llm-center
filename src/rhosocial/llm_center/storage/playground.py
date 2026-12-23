@@ -43,8 +43,10 @@ from typing import Any, cast
 
 from rhosocial.agentplane.assist import (
     Clock,
+    ReasoningPart,
     Role,
     SystemClock,
+    TextPart,
     ToolResultPart,
     TurnAppend,
     TurnConflict,
@@ -198,9 +200,8 @@ class AsyncPlaygroundRepository(AsyncRepository):
             if draft.role.value != "user":
                 continue
             for part in draft.parts:
-                text = getattr(part, "text", "")
-                if text:
-                    return " ".join(text.split())[: cls.TITLE_CHARS]
+                if isinstance(part, (TextPart, ReasoningPart)) and part.text:
+                    return " ".join(part.text.split())[: cls.TITLE_CHARS]
         return ""
 
     async def create(
