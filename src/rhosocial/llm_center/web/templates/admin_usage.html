@@ -25,23 +25,19 @@
 
 <form class="card form filters" method="get" action="/admin/usage">
   <h2>{{ _("Filters") }}</h2>
-  <div class="field-row">
-    <label for="since">{{ _("Since") }}</label>
-    <input id="since" name="since" type="datetime-local" value="{{ filters.since.strftime('%Y-%m-%dT%H:%M') if filters.since else '' }}">
-    <label for="until">{{ _("Until") }}</label>
-    <input id="until" name="until" type="datetime-local" value="{{ filters.until.strftime('%Y-%m-%dT%H:%M') if filters.until else '' }}">
-    <label for="bucket">{{ _("Bucket") }}</label>
-    <select id="bucket" name="bucket">
-      <option value="day" {% if filters.bucket == 'day' %}selected{% endif %}>{{ _("Day") }}</option>
-      <option value="hour" {% if filters.bucket == 'hour' %}selected{% endif %}>{{ _("Hour") }}</option>
-    </select>
-  </div>
-  <div class="field-row">
-    <label for="principal_issuer">{{ _("Principal issuer") }}</label>
-    <input id="principal_issuer" name="principal_issuer" type="text" value="{{ filters.principal_issuer or '' }}">
-    <label for="principal_subject">{{ _("Principal subject") }}</label>
-    <input id="principal_subject" name="principal_subject" type="text" value="{{ filters.principal_subject or '' }}">
-  </div>
+  <label for="since">{{ _("Since") }}</label>
+  <input id="since" name="since" type="datetime-local" value="{{ filters.since.strftime('%Y-%m-%dT%H:%M') if filters.since else '' }}">
+  <label for="until">{{ _("Until") }}</label>
+  <input id="until" name="until" type="datetime-local" value="{{ filters.until.strftime('%Y-%m-%dT%H:%M') if filters.until else '' }}">
+  <label for="bucket">{{ _("Bucket") }}</label>
+  <select id="bucket" name="bucket">
+    <option value="day" {% if filters.bucket == 'day' %}selected{% endif %}>{{ _("Day") }}</option>
+    <option value="hour" {% if filters.bucket == 'hour' %}selected{% endif %}>{{ _("Hour") }}</option>
+  </select>
+  <label for="principal_issuer">{{ _("Principal issuer") }}</label>
+  <input id="principal_issuer" name="principal_issuer" type="text" value="{{ filters.principal_issuer or '' }}">
+  <label for="principal_subject">{{ _("Principal subject") }}</label>
+  <input id="principal_subject" name="principal_subject" type="text" value="{{ filters.principal_subject or '' }}">
   <div class="actions">
     <button type="submit">{{ _("Filter") }}</button>
     <a class="link-button" href="/admin/usage">{{ _("Reset") }}</a>
