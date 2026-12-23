@@ -1034,9 +1034,8 @@ class PlaygroundSummaryPrompt:
             if PlaygroundElision.is_elided(part):
                 body = "(body omitted)"
             return f"[tool result {part.call_id} {part.outcome.state.value}] {body}".rstrip()
-        text = getattr(part, "text", "")
-        if text:
-            return text
+        if isinstance(part, (TextPart, ReasoningPart)) and part.text:
+            return part.text
         return f"[{part.kind.value}] {PlaygroundTranscript.part_label(part)}"
 
     @classmethod
