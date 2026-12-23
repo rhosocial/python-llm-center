@@ -17,6 +17,8 @@
       <a href="/models" {% if path == "/models" %}class="active"{% endif %}>{{ _("Models") }}</a>
       <a href="/requests" {% if path.startswith("/requests") %}class="active"{% endif %}>{{ _("Request log") }}</a>
       <a href="/playground" {% if path == "/playground" %}class="active"{% endif %}>{{ _("Playground") }}</a>
+      <a href="/playground/sessions" {% if path.startswith("/playground/sessions") %}class="active"{% endif %}>{{ _("Sessions") }}</a>
+      <a href="/playground/simulate" {% if path.startswith("/playground/simulate") %}class="active"{% endif %}>{{ _("Simulator") }}</a>
       <a href="/docs" {% if path == "/docs" %}class="active"{% endif %}>{{ _("Docs") }}</a>
       {% if session.has_any_scope(admin_scopes) %}
         <a href="/admin" {% if path.startswith("/admin") %}class="active"{% endif %}>{{ _("Admin") }}</a>

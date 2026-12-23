@@ -17,6 +17,71 @@
 <p class="muted">{{ _("No administration section is available for this account.") }}</p>
 {% endif %}
 
+<section class="card">
+  <h2>{{ _("MCP servers") }}</h2>
+  <p class="muted">{{ _("Registered MCP servers of this deployment. The list is deployment configuration and read-only here.") }}</p>
+  {% if mcp_servers %}
+  <table class="data">
+    <thead>
+      <tr>
+        <th>{{ _("Name") }}</th>
+        <th>{{ _("Transport") }}</th>
+        <th>{{ _("Status") }}</th>
+        <th>{{ _("Allowed tools") }}</th>
+        <th>{{ _("Required scope") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for server in mcp_servers %}
+      <tr>
+        <td><code>{{ server.name }}</code></td>
+        <td>{{ server.transport.value }}</td>
+        <td>{% if server.enabled %}{{ _("Enabled") }}{% else %}{{ _("Disabled") }}{% endif %}</td>
+        <td>{% if server.allowed_tools %}{% for tool in server.allowed_tools %}<code>{{ tool }}</code>{% if not loop.last %} {% endif %}{% endfor %}{% else %}{{ _("None") }}{% endif %}</td>
+        <td>{% if server.required_scope %}<code>{{ server.required_scope }}</code>{% else %}–{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">{{ _("No MCP server is registered.") }}</p>
+  {% endif %}
+  <p class="hint">{{ _("Secrets are referenced by environment variable; no secret value is stored or shown.") }}</p>
+</section>
+
+<section class="card">
+  <h2>{{ _("Skills") }}</h2>
+  <p class="muted">{{ _("Skill declarations of this deployment. The catalog is server-owned and read-only here; a user can only enable or disable a skill in a session.") }}</p>
+  {% if skills %}
+  <table class="data">
+    <thead>
+      <tr>
+        <th>{{ _("Id") }}</th>
+        <th>{{ _("Name") }}</th>
+        <th>{{ _("Description") }}</th>
+        <th>{{ _("Allowed tools") }}</th>
+        <th>{{ _("Required scope") }}</th>
+        <th>{{ _("Output schema") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for skill in skills %}
+      <tr>
+        <td><code>{{ skill.id }}</code></td>
+        <td>{{ _(skill.label_key) }}</td>
+        <td>{{ _(skill.description_key) }}</td>
+        <td>{% if skill.allowed_tools %}{% for tool in skill.allowed_tools %}<code>{{ tool }}</code>{% if not loop.last %} {% endif %}{% endfor %}{% else %}{{ _("None") }}{% endif %}</td>
+        <td><code>{{ skill.required_scope }}</code></td>
+        <td>{% if skill.output_schema %}{{ _("Declared") }}{% else %}–{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">{{ _("No skill is declared.") }}</p>
+  {% endif %}
+</section>
+
 {% if 'llm.content:read' in session.scopes %}
 <section class="card">
   <h2>{{ _("Read retained content") }}</h2>

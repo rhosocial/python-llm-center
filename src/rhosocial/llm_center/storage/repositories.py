@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import secrets
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
@@ -93,6 +94,8 @@ from .records import (
     AsyncUsageLedgerRecord,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class AsyncRepository:
     """Shared plumbing: one storage seam, dialect-aware row locking."""
@@ -126,7 +129,13 @@ class AsyncRepository:
 
     @staticmethod
     def unavailable(message: str, exc: BaseException) -> ServiceUnavailable:
-        """One normalized diagnosis for a failed storage operation."""
+        """One normalized diagnosis for a failed storage operation.
+
+        The cause is logged with its traceback so an operator can see what the
+        typed error hides; the returned error keeps only the exception class
+        name, never a driver message that could carry values.
+        """
+        logger.warning("%s (%s)", message, type(exc).__name__, exc_info=exc)
         return ServiceUnavailable(message, details={"error": type(exc).__name__})
 
 

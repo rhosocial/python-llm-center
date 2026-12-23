@@ -1,0 +1,56 @@
+{# src/rhosocial/llm_center/web/templates/_model_picker.html #}
+{# Two-level model dropdown (provider -> model) and the parameter cards behind it.
+   No JavaScript: the dropdown is a native <optgroup> tree and each card is a
+   <details> element, so every model stays inspectable and the selected one is
+   open by default. #}
+
+{% macro model_options(picker, selected) %}
+  {% for group in picker.groups %}
+  <optgroup label="{{ group.provider }}">
+    {% for model in group.models %}
+    <option value="{{ model.id }}" {% if model.id == selected %}selected{% endif %}>{{ model.label }}</option>
+    {% endfor %}
+  </optgroup>
+  {% endfor %}
+{% endmacro %}
+
+{% macro model_cards(picker, selected) %}
+  {% if picker.empty %}
+  <p class="muted">{{ _("No model is available in the catalog.") }}</p>
+  {% else %}
+  <section class="card model-catalog">
+    <h2>{{ _("Model parameters") }}</h2>
+    <p class="muted">{{ _("Prices are per million tokens. Expand a model to see its capabilities.") }}</p>
+    {% for group in picker.groups %}
+    <h3>{{ group.provider }}</h3>
+    {% for model in group.models %}
+    <details class="model-card" {% if model.id == selected %}open{% endif %}>
+      <summary>{{ model.label }}</summary>
+      <dl class="model-parameters">
+        <dt>{{ _("Model id") }}</dt><dd><code>{{ model.id }}</code></dd>
+        {% if model.upstream_model %}
+        <dt>{{ _("Upstream model") }}</dt><dd><code>{{ model.upstream_model }}</code></dd>
+        {% endif %}
+        <dt>{{ _("Provider") }}</dt><dd>{{ model.provider }}</dd>
+        <dt>{{ _("Context window") }}</dt><dd>{{ model.context_window }}</dd>
+        <dt>{{ _("Max output") }}</dt><dd>{{ model.max_output_tokens }}</dd>
+        <dt>{{ _("Tool calling") }}</dt><dd>{{ _("Yes") if model.tool_calling else _("No") }}</dd>
+        <dt>{{ _("Input modalities") }}</dt><dd>{{ model.modalities | join(", ") }}</dd>
+        <dt>{{ _("Image sources") }}</dt><dd>{{ model.image_sources | join(", ") if model.image_sources else _("None") }}</dd>
+        <dt>{{ _("Image detail") }}</dt><dd>{{ _("Yes") if model.image_detail else _("No") }}</dd>
+        <dt>{{ _("Sampling parameters") }}</dt><dd>{{ model.sampling | join(", ") if model.sampling else _("None") }}</dd>
+        <dt>{{ _("Structured output") }}</dt><dd>{{ model.structured_output | join(", ") if model.structured_output else _("None") }}</dd>
+        <dt>{{ _("Input price") }}</dt><dd>{{ model.input_per_million }} {{ model.currency }}</dd>
+        <dt>{{ _("Output price") }}</dt><dd>{{ model.output_per_million }} {{ model.currency }}</dd>
+        {% if model.cached_input_per_million %}
+        <dt>{{ _("Cached input price") }}</dt><dd>{{ model.cached_input_per_million }} {{ model.currency }}</dd>
+        {% endif %}
+        <dt>{{ _("Price version") }}</dt><dd>{{ model.price_version }}</dd>
+        <dt>{{ _("Revision") }}</dt><dd>{{ model.revision }}</dd>
+      </dl>
+    </details>
+    {% endfor %}
+    {% endfor %}
+  </section>
+  {% endif %}
+{% endmacro %}

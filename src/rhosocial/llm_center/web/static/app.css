@@ -144,3 +144,60 @@ button, .button {
 .error-text { color: var(--danger); }
 fieldset.card { border: 1px solid var(--border); min-width: 0; }
 fieldset.card legend { padding-inline: 0.4rem; }
+
+/* Model picker: grouped dropdown and the parameter cards behind it. */
+.model-card { border-block-start: 1px solid var(--border); padding-block: 0.35rem; }
+.model-card summary { cursor: pointer; font-weight: 600; }
+.model-parameters {
+  display: grid;
+  grid-template-columns: minmax(9rem, max-content) 1fr;
+  gap: 0.2rem 1rem;
+  margin: 0.5rem 0 0;
+  font-size: 0.9rem;
+}
+.model-parameters dt { color: var(--muted); }
+.model-parameters dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Media references: a bounded thumbnail (its alt text is the no-js fallback)
+   or a file card. The reference is never read server-side to render it. */
+.assist-media { margin: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.assist-media__thumb {
+  max-width: min(100%, 24rem);
+  max-height: 16rem;
+  object-fit: contain;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.assist-media__caption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  align-items: center;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.assist-media--file .assist-media__caption {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 0.75rem;
+}
+.media-input { display: flex; flex-direction: column; gap: 0.35rem; }
+.media-input:disabled { opacity: 0.75; }
+
+/* Next-step chips: one small submit form per candidate, below the answer.
+   Each chip posts its own prompt to the send route with the CSRF token. */
+.assist-next-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block-start: 0.5rem;
+}
+.assist-next-steps__chip {
+  background: var(--surface);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  padding: 0.25rem 0.75rem;
+  font-size: 0.9rem;
+}

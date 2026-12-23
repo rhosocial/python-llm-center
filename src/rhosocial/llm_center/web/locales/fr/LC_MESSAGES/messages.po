@@ -602,3 +602,609 @@ msgstr "Le code n'est pas valide. Consultez la CLI pour le code actuel."
 
 msgid "Invalid value for: %(key)s"
 msgstr "Valeur invalide pour : %(key)s"
+
+msgid "Simulator"
+msgstr "Simulateur"
+
+msgid "Playground simulator"
+msgstr "Simulateur de playground"
+
+msgid "Run a built-in demo script through the assist playground: no provider, no network. Runs are saved in your sessions by default; you can delete them, and archived sessions can be purged after their retention period."
+msgstr "Exécutez un script de démonstration intégré dans le playground assist : aucun fournisseur, aucun réseau. Les exécutions sont enregistrées dans vos sessions par défaut ; vous pouvez les supprimer, et les sessions archivées peuvent être purgées après leur période de conservation."
+
+msgid "Demo script"
+msgstr "Script de démonstration"
+
+msgid "Plain answer"
+msgstr "Réponse simple"
+
+msgid "Tool call"
+msgstr "Appel d'outil"
+
+msgid "Error"
+msgstr "Erreur"
+
+msgid "A text answer with no tool calls."
+msgstr "Une réponse textuelle sans appel d'outil."
+
+msgid "A tool call that runs and completes, then a closing answer."
+msgstr "Un appel d'outil qui s'exécute et se termine, puis une réponse finale."
+
+msgid "A failed turn: the reply carries an error and the finish reason is error."
+msgstr "Un tour en échec : la réponse porte une erreur et le motif de fin est error."
+
+msgid "The scripted model answers from a fixed script: the tool script shows a tool call, the error script a failed turn."
+msgstr "Le modèle scripté répond selon un script fixe : le script d'outil montre un appel d'outil, le script d'erreur un tour en échec."
+
+msgid "Run the simulation"
+msgstr "Lancer la simulation"
+
+msgid "Simulated answer"
+msgstr "Réponse simulée"
+
+msgid "Script: %(script)s"
+msgstr "Script : %(script)s"
+
+msgid "Finish reason: %(reason)s"
+msgstr "Motif de fin : %(reason)s"
+
+msgid "Pending"
+msgstr "En attente"
+
+msgid "Running"
+msgstr "En cours"
+
+msgid "Completed"
+msgstr "Terminé"
+
+msgid "Refused"
+msgstr "Refusé"
+
+msgid "Hello! This answer comes from a scripted model: no provider was called."
+msgstr "Bonjour ! Cette réponse vient d'un modèle scripté : aucun fournisseur n'a été appelé."
+
+msgid "Let me check the weather."
+msgstr "Je vérifie la météo."
+
+msgid "Weather lookup"
+msgstr "Consultation météo"
+
+msgid "Paris: 21 °C, clear sky"
+msgstr "Paris : 21 °C, ciel dégagé"
+
+msgid "It is 21 °C and clear in Paris."
+msgstr "Il fait 21 °C et le ciel est dégagé à Paris."
+
+msgid "Trying to reach the model…"
+msgstr "Tentative de contact avec le modèle…"
+
+msgid "The scripted model failed: upstream unavailable."
+msgstr "Le modèle scripté a échoué : amont indisponible."
+
+msgid "Enter a message and choose one of the demo scripts."
+msgstr "Saisissez un message et choisissez un script de démonstration."
+
+msgid "Sessions"
+msgstr "Sessions"
+
+msgid "Playground sessions"
+msgstr "Sessions du terrain de jeu"
+
+msgid "Your saved conversations with the chat service. Only you can see them; you can delete them at any time."
+msgstr "Vos conversations enregistrées avec le service de chat. Vous seul pouvez les voir, et vous pouvez les supprimer à tout moment."
+
+msgid "New session"
+msgstr "Nouvelle session"
+
+msgid "Title"
+msgstr "Titre"
+
+msgid "Optional: named after your first message"
+msgstr "Facultatif : nommée d'après votre premier message"
+
+msgid "Start session"
+msgstr "Démarrer la session"
+
+msgid "Messages"
+msgstr "Messages"
+
+msgid "Updated"
+msgstr "Mis à jour"
+
+msgid "State"
+msgstr "État"
+
+msgid "Untitled session"
+msgstr "Session sans titre"
+
+msgid "Archived"
+msgstr "Archivée"
+
+msgid "No playground session yet."
+msgstr "Aucune session de terrain de jeu pour l'instant."
+
+msgid "Hide archived sessions"
+msgstr "Masquer les sessions archivées"
+
+msgid "Show archived sessions"
+msgstr "Afficher les sessions archivées"
+
+msgid "Model: %(model)s · revision %(revision)s"
+msgstr "Modèle : %(model)s · révision %(revision)s"
+
+msgid "All sessions"
+msgstr "Toutes les sessions"
+
+msgid "Archive"
+msgstr "Archiver"
+
+msgid "Delete"
+msgstr "Supprimer"
+
+msgid "This deletes the session and every message in it. It cannot be undone."
+msgstr "Ceci supprime la session et tous ses messages. C'est irréversible."
+
+msgid "Delete permanently"
+msgstr "Supprimer définitivement"
+
+msgid "Older messages are compressed into this summary before the model reads them."
+msgstr "Les messages plus anciens sont compressés dans ce résumé avant que le modèle ne les lise."
+
+msgid "tokens"
+msgstr "jetons"
+
+msgid "No message yet. Send the first one below."
+msgstr "Aucun message pour l'instant. Envoyez le premier ci-dessous."
+
+msgid "Archived sessions are read-only. Delete it or start a new one."
+msgstr "Les sessions archivées sont en lecture seule. Supprimez-la ou démarrez-en une nouvelle."
+
+msgid "Session model"
+msgstr "Modèle de la session"
+
+msgid "User"
+msgstr "Utilisateur"
+
+msgid "Assistant"
+msgstr "Assistant"
+
+msgid "Tool"
+msgstr "Outil"
+
+msgid "Enter a message to send."
+msgstr "Saisissez un message à envoyer."
+
+msgid "The session title is too long."
+msgstr "Le titre de la session est trop long."
+
+msgid "Back to the sessions"
+msgstr "Retour aux sessions"
+
+msgid "Reasoning"
+msgstr "Raisonnement"
+
+msgid "Reasoning effort"
+msgstr "Intensité du raisonnement"
+
+msgid "Low"
+msgstr "Faible"
+
+msgid "Medium"
+msgstr "Moyenne"
+
+msgid "High"
+msgstr "Élevée"
+
+msgid "Not specified"
+msgstr "Non spécifié"
+
+msgid "cached tokens"
+msgstr "jetons en cache"
+
+msgid "Choose one of the offered reasoning efforts."
+msgstr "Choisissez l'une des intensités de raisonnement proposées."
+
+msgid "Model parameters"
+msgstr "Paramètres du modèle"
+
+msgid "Prices are per million tokens. Expand a model to see its capabilities."
+msgstr "Les prix sont par million de jetons. Développez un modèle pour voir ses capacités."
+
+msgid "Tool calling"
+msgstr "Appel d'outils"
+
+msgid "Input modalities"
+msgstr "Modalités d'entrée"
+
+msgid "Image sources"
+msgstr "Sources d'images"
+
+msgid "Image detail"
+msgstr "Détail d'image"
+
+msgid "Sampling parameters"
+msgstr "Paramètres d'échantillonnage"
+
+msgid "Structured output"
+msgstr "Sortie structurée"
+
+msgid "Cached input price"
+msgstr "Prix de l'entrée en cache"
+
+msgid "None"
+msgstr "Aucun"
+
+msgid "No model is available in the catalog."
+msgstr "Aucun modèle n'est disponible dans le catalogue."
+
+msgid "Requested: %(model)s → served: %(upstream)s"
+msgstr "Demandé : %(model)s → servi : %(upstream)s"
+
+msgid "Requested: %(model)s"
+msgstr "Demandé : %(model)s"
+
+msgid "Served: %(upstream)s"
+msgstr "Servi : %(upstream)s"
+
+msgid "Do not save this run"
+msgstr "Ne pas enregistrer cette exécution"
+
+msgid "Saved in your sessions."
+msgstr "Enregistré dans vos sessions."
+
+msgid "View the stored run"
+msgstr "Voir l'exécution enregistrée"
+
+msgid "This run was not saved."
+msgstr "Cette exécution n'a pas été enregistrée."
+
+msgid "Replay this run"
+msgstr "Rejouer cette exécution"
+
+msgid "This is a recorded simulation. A replay starts a new run and never overwrites this one."
+msgstr "Ceci est une simulation enregistrée. Un rejeu démarre une nouvelle exécution et n'écrase jamais celle-ci."
+
+msgid "Sending again is a new request; the previous answer is never reused."
+msgstr "Renvoyer crée une nouvelle requête ; la réponse précédente n'est jamais réutilisée."
+
+msgid "Mode"
+msgstr "Mode"
+
+msgid "All modes"
+msgstr "Tous les modes"
+
+msgid "Chat"
+msgstr "Conversation"
+
+msgid "Simulation"
+msgstr "Simulation"
+
+msgid "Filter"
+msgstr "Filtrer"
+
+msgid "Scripted model"
+msgstr "Modèle scripté"
+
+msgid "Image"
+msgstr "Image"
+
+msgid "Image URL"
+msgstr "URL de l'image"
+
+msgid "Image description (alt text)"
+msgstr "Description de l'image (texte alternatif)"
+
+msgid "Image detail"
+msgstr "Détail de l'image"
+
+msgid "Auto"
+msgstr "Auto"
+
+msgid "Detail"
+msgstr "Détail"
+
+msgid "No model is available, so no image can be sent."
+msgstr "Aucun modèle n'est disponible, aucune image ne peut être envoyée."
+
+msgid "The selected model does not accept image input."
+msgstr "Le modèle sélectionné n'accepte pas les images en entrée."
+
+msgid "The selected model does not accept image URLs."
+msgstr "Le modèle sélectionné n'accepte pas les URL d'image."
+
+msgid "The selected model does not accept uploaded images."
+msgstr "Le modèle sélectionné n'accepte pas les images téléversées."
+
+msgid "The selected model accepts no image source this page can send."
+msgstr "Le modèle sélectionné n'accepte aucune source d'image que cette page peut envoyer."
+
+msgid "The selected model does not accept an image detail hint."
+msgstr "Le modèle sélectionné n'accepte pas d'indication de détail d'image."
+
+msgid "Enter an http(s) image URL with an alt text, or leave the image empty."
+msgstr "Saisissez une URL d'image http(s) avec un texte alternatif, ou laissez l'image vide."
+
+msgid "Upload an image"
+msgstr "Téléverser une image"
+
+msgid "Uploads are not configured in this deployment."
+msgstr "Le téléversement n'est pas configuré dans ce déploiement."
+
+msgid "Attach either an image URL or an uploaded image, not both."
+msgstr "Joignez une URL d'image ou une image téléversée, pas les deux."
+
+msgid "The uploaded file is not a supported image within the size limit."
+msgstr "Le fichier téléversé n'est pas une image prise en charge dans la limite de taille."
+
+msgid "An image is stored as a reference in your session; the alt text is required."
+msgstr "Une image est stockée comme référence dans votre session ; le texte alternatif est obligatoire."
+
+msgid "Delete attachment"
+msgstr "Supprimer la pièce jointe"
+
+msgid "The attachment is no longer available."
+msgstr "La pièce jointe n'est plus disponible."
+
+msgid "Enter an alt text for the uploaded image."
+msgstr "Saisissez un texte alternatif pour l'image téléversée."
+
+msgid "Storage is not configured, so runs are not saved."
+msgstr "Le stockage n'est pas configuré, les exécutions ne sont donc pas enregistrées."
+
+msgid "Context"
+msgstr "Contexte"
+
+msgid "Tools"
+msgstr "Outils"
+
+msgid "History"
+msgstr "Historique"
+
+msgid "System"
+msgstr "Système"
+
+msgid "Current message"
+msgstr "Message actuel"
+
+msgid "Cache hit"
+msgstr "Cache touché"
+
+msgid "Turn increment"
+msgstr "Incrément du tour"
+
+msgid "Provider-reported usage"
+msgstr "Usage rapporté par le fournisseur"
+
+msgid "Estimated usage"
+msgstr "Usage estimé"
+
+msgid "Context composition by source"
+msgstr "Composition du contexte par source"
+
+msgid "Stable prefix"
+msgstr "Préfixe stable"
+
+msgid "tokens compared to the previous turn"
+msgstr "jetons par rapport au tour précédent"
+
+msgid "No previous turn to compare."
+msgstr "Aucun tour précédent à comparer."
+
+msgid "Prompt tokens per turn"
+msgstr "Jetons d'entrée par tour"
+
+msgid "Pinned"
+msgstr "Épinglé"
+
+msgid "Unpin"
+msgstr "Désépingler"
+
+msgid "Pin"
+msgstr "Épingler"
+
+msgid "Context operations"
+msgstr "Opérations de contexte"
+
+msgid "Compress now"
+msgstr "Compresser maintenant"
+
+msgid "Compress before"
+msgstr "Compresser avant"
+
+msgid "Last pinned message"
+msgstr "Dernier message épinglé"
+
+msgid "Discard tool results"
+msgstr "Ignorer les résultats d'outils"
+
+msgid "What to discard"
+msgstr "Éléments à ignorer"
+
+msgid "All but the most recent tool results"
+msgstr "Tous sauf les résultats d'outils les plus récents"
+
+msgid "A sequence range"
+msgstr "Une plage de séquences"
+
+msgid "Keep the most recent"
+msgstr "Garder les plus récents"
+
+msgid "From sequence"
+msgstr "De la séquence"
+
+msgid "To sequence"
+msgstr "À la séquence"
+
+msgid "Restore omitted tool results"
+msgstr "Restaurer les résultats d'outils omis"
+
+msgid "Omitted"
+msgstr "Omis"
+
+msgid "The tool result body was omitted; the call and its outcome are kept."
+msgstr "Le corps du résultat d'outil a été omis ; l'appel et son résultat restent conservés."
+
+msgid "Summarized through #%(seq)s"
+msgstr "Résumé jusqu'à #%(seq)s"
+
+msgid "Older messages are folded into the summary up to the chosen boundary; the boundary itself stays visible."
+msgstr "Les anciens messages sont repliés dans le résumé jusqu'à la limite choisie ; la limite elle-même reste visible."
+
+msgid "Tool result bodies are omitted and recorded; text messages are never touched. Omitted results can be restored."
+msgstr "Les corps des résultats d'outils sont omis et enregistrés ; les messages texte ne sont jamais touchés. Les résultats omis peuvent être restaurés."
+
+msgid "The message was pinned."
+msgstr "Le message a été épinglé."
+
+msgid "The message was unpinned."
+msgstr "Le message a été désépinglé."
+
+msgid "Old tool results were omitted."
+msgstr "Les anciens résultats d'outils ont été omis."
+
+msgid "Omitted tool results were restored."
+msgstr "Les résultats d'outils omis ont été restaurés."
+
+msgid "The conversation was compressed."
+msgstr "La conversation a été compressée."
+
+msgid "Enter a valid range: the first sequence must not exceed the last."
+msgstr "Saisissez une plage valide : la première séquence ne doit pas dépasser la dernière."
+
+msgid "Choose a boundary to compress up to."
+msgstr "Choisissez une limite jusqu'à laquelle compresser."
+
+msgid "MCP servers"
+msgstr "Serveurs MCP"
+
+msgid "Registered MCP servers of this deployment. The list is deployment configuration and read-only here."
+msgstr "Serveurs MCP enregistrés de ce déploiement. Cette liste est une configuration de déploiement, en lecture seule ici."
+
+msgid "Transport"
+msgstr "Transport"
+
+msgid "Allowed tools"
+msgstr "Outils autorisés"
+
+msgid "Required scope"
+msgstr "Portée requise"
+
+msgid "Enabled"
+msgstr "Activé"
+
+msgid "Disabled"
+msgstr "Désactivé"
+
+msgid "Session tools"
+msgstr "Outils de la session"
+
+msgid "Enabled MCP servers offer their tools to the model in this session. Every call still needs the server's scope and whitelist."
+msgstr "Les serveurs MCP activés proposent leurs outils au modèle dans cette session. Chaque appel exige toujours la portée et la liste blanche du serveur."
+
+msgid "Unavailable"
+msgstr "Indisponible"
+
+msgid "Save tools"
+msgstr "Enregistrer les outils"
+
+msgid "The session tools were updated."
+msgstr "Les outils de la session ont été mis à jour."
+
+msgid "%(count)s tools"
+msgstr "%(count)s outils"
+
+msgid "Discovered tools of %(server)s"
+msgstr "Outils découverts de %(server)s"
+
+msgid "Skills"
+msgstr "Compétences"
+
+msgid "Skills are instruction packs owned by the deployment. Enable one here; the model loads it on demand, or you run it yourself."
+msgstr "Les compétences sont des packs d'instructions fournis par le déploiement. Activez-en une ici ; le modèle la charge à la demande, ou vous l'exécutez vous-même."
+
+msgid "Save skills"
+msgstr "Enregistrer les compétences"
+
+msgid "Run a skill"
+msgstr "Exécuter une compétence"
+
+msgid "Optional request or article"
+msgstr "Demande ou article facultatif"
+
+msgid "Run %(skill)s"
+msgstr "Exécuter %(skill)s"
+
+msgid "No skill is offered by this deployment."
+msgstr "Aucune compétence n'est proposée par ce déploiement."
+
+msgid "Skill declarations of this deployment. The catalog is server-owned and read-only here; a user can only enable or disable a skill in a session."
+msgstr "Déclarations de compétences de ce déploiement. Le catalogue appartient au serveur et est en lecture seule ici ; un utilisateur peut seulement activer ou désactiver une compétence dans une session."
+
+msgid "Description"
+msgstr "Description"
+
+msgid "Output schema"
+msgstr "Schéma de sortie"
+
+msgid "Declared"
+msgstr "Déclaré"
+
+msgid "No skill is declared."
+msgstr "Aucune compétence n'est déclarée."
+
+msgid "The session skills were updated."
+msgstr "Les compétences de la session ont été mises à jour."
+
+msgid "The skill finished and its answer was stored."
+msgstr "La compétence s'est terminée et sa réponse a été enregistrée."
+
+msgid "Enter a shorter request for the skill."
+msgstr "Saisissez une demande plus courte pour la compétence."
+
+msgid "Summarize"
+msgstr "Résumer"
+
+msgid "Outline"
+msgstr "Plan"
+
+msgid "Fold the conversation or an article into a short summary."
+msgstr "Résumez la conversation ou l'article en un court résumé."
+
+msgid "Shape the conversation or an article into a titled outline."
+msgstr "Structurez la conversation ou l'article en un plan titré."
+
+msgid "No MCP server is registered in this deployment."
+msgstr "Aucun serveur MCP n'est enregistré dans ce déploiement."
+
+msgid "No MCP server is registered."
+msgstr "Aucun serveur MCP n'est enregistré."
+
+msgid "Secrets are referenced by environment variable; no secret value is stored or shown."
+msgstr "Les secrets sont référencés par variable d'environnement ; aucune valeur secrète n'est stockée ni affichée."
+
+msgid "Rename"
+msgstr "Renommer"
+
+msgid "Session title"
+msgstr "Titre de la session"
+
+msgid "Save title"
+msgstr "Enregistrer le titre"
+
+msgid "The session title was updated."
+msgstr "Le titre de la session a été mis à jour."
+
+msgid "Enter a title of at most 200 characters."
+msgstr "Saisissez un titre de 200 caractères maximum."
+
+msgid "Next steps"
+msgstr "Étapes suivantes"
+
+msgid "Continue expanding"
+msgstr "Continuer à développer"
+
+msgid "Tighten"
+msgstr "Condenser"
+
+msgid "Check accessibility"
+msgstr "Vérifier l’accessibilité"

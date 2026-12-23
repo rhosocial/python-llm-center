@@ -14,6 +14,7 @@ from rhosocial.agentplane.security.base import RateLimit
 from ..contracts.catalog import ModelCatalog
 from ..contracts.config import StoredSettings
 from ..contracts.content import ContentPolicy, RetentionMode
+from ..contracts.mcp import McpServerRegistry
 from ..contracts.models import (
     InputModality,
     ModelCapabilities,
@@ -24,6 +25,7 @@ from ..contracts.models import (
     StructuredOutputKind,
 )
 from ..contracts.quota import QuotaPolicy, WindowKind
+from ..contracts.skills import SkillCatalog
 from ..providers.openai.settings import MaxTokensField, OpenAICompatibleSettings
 from ..providers.registry import (
     ProviderConnection,
@@ -113,6 +115,14 @@ class LlmCenterConfig(BaseModel):
     web_redirect_uri: str | None = None
     #: Base URL of the shared rhosocial-webui stylesheets; empty serves them locally.
     web_asset_base_url: str = Field(default="", max_length=500)
+    #: Directory of uploaded Playground media; empty disables uploads.
+    playground_media_dir: str = Field(default="", max_length=1000)
+    #: MCP servers the Playground may offer; deployment configuration, never
+    #: stored in the database. Secrets are referenced by environment variable.
+    playground_mcp_servers: McpServerRegistry = Field(default_factory=McpServerRegistry)
+    #: Skills the Playground may offer: built-ins plus deployment declarations.
+    #: The catalog is server-owned; users only enable or disable an id.
+    playground_skills: SkillCatalog = Field(default_factory=SkillCatalog.builtin)
     #: Mount ``GET /metrics``; off by default so nothing is exposed implicitly.
     metrics_enabled: bool = False
     #: When false the metrics route requires the ``llm.metrics:read`` scope.
@@ -166,6 +176,22 @@ class LlmCenterConfig(BaseModel):
         if normalized and not normalized.startswith(("http://", "https://")):
             raise ValueError("app_url must start with http:// or https://")
         return normalized
+
+    @field_validator("playground_mcp_servers", mode="before")
+    @classmethod
+    def parse_mcp_servers(cls, value: object) -> object:
+        """Accept the deployment's JSON document for the MCP registrations."""
+        if isinstance(value, str):
+            return McpServerRegistry.parse(value)
+        return value
+
+    @field_validator("playground_skills", mode="before")
+    @classmethod
+    def parse_skills(cls, value: object) -> object:
+        """Accept the deployment's JSON document of additional skills."""
+        if isinstance(value, str):
+            return SkillCatalog.parse(value)
+        return value
 
     @staticmethod
     def csv(value: str) -> tuple[str, ...]:
@@ -236,6 +262,9 @@ class LlmCenterConfig(BaseModel):
             "web_client_secret": source.get("LLM_CENTER_WEB_CLIENT_SECRET", ""),
             "web_redirect_uri": source.get("LLM_CENTER_WEB_REDIRECT_URI") or None,
             "web_asset_base_url": source.get("LLM_CENTER_WEB_ASSET_BASE_URL", ""),
+            "playground_media_dir": source.get("LLM_CENTER_PLAYGROUND_MEDIA_DIR", ""),
+            "playground_mcp_servers": source.get("LLM_CENTER_PLAYGROUND_MCP_SERVERS", ""),
+            "playground_skills": source.get("LLM_CENTER_PLAYGROUND_SKILLS", ""),
             "metrics_enabled": source.get("LLM_CENTER_METRICS_ENABLED", "false"),
             "metrics_public": source.get("LLM_CENTER_METRICS_PUBLIC", "false"),
             "rate_limit": source.get("LLM_CENTER_RATE_LIMIT", ""),
