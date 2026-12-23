@@ -103,13 +103,25 @@ button, .button {
 .answer p { white-space: pre-wrap; }
 .message { margin-block-end: 0.75rem; }
 
-.filters .field-row {
-  display: flex;
-  flex-wrap: wrap;
+/* Filter forms share one grid: every label and control lands in the same
+   tracks, so the longest translation widens the label column once instead of
+   misaligning each row. The form spans the page like the tables below it. */
+.filters {
+  display: grid;
+  grid-template-columns: max-content minmax(12rem, 1fr) max-content minmax(12rem, 1fr);
   gap: 0.5rem 1rem;
-  align-items: end;
+  align-items: center;
+  max-inline-size: none;
 }
-.filters .field-row label { min-width: 8rem; }
+.filters > h2,
+.filters > .actions { grid-column: 1 / -1; }
+.filters label { margin: 0; text-align: end; }
+.filters input:not([type="checkbox"]),
+.filters select { inline-size: 100%; min-inline-size: 0; }
+@media (max-width: 60rem) {
+  .filters { grid-template-columns: minmax(0, 1fr); }
+  .filters label { text-align: start; }
+}
 .actions { display: flex; gap: 0.75rem; align-items: center; }
 .pagination { display: flex; gap: 0.75rem; margin-block: 1rem; }
 
