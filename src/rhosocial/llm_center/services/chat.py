@@ -14,7 +14,7 @@ import time
 from collections.abc import Iterator
 
 from ..contracts.attempts import AttemptOutcome, RequestAttempt
-from ..contracts.catalog import ModelCatalog
+from ..contracts.catalog import CatalogPort
 from ..contracts.cost import CostCalculator
 from ..contracts.deadline import Deadline
 from ..contracts.errors import (
@@ -58,7 +58,7 @@ class ChatService:
 
     def __init__(
         self,
-        catalog: ModelCatalog,
+        catalog: CatalogPort,
         provider: ChatProvider,
         metrics: MetricsPort | None = None,
         *,
@@ -70,7 +70,7 @@ class ChatService:
         self._protocol = protocol
 
     @property
-    def catalog(self) -> ModelCatalog:
+    def catalog(self) -> CatalogPort:
         return self._catalog
 
     @property

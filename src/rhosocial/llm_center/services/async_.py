@@ -21,7 +21,7 @@ import time
 from collections.abc import AsyncIterator
 
 from ..contracts.attempts import AttemptOutcome, RequestAttempt
-from ..contracts.catalog import ModelCatalog
+from ..contracts.catalog import CatalogPort
 from ..contracts.cost import CostCalculator
 from ..contracts.deadline import Deadline
 from ..contracts.errors import (
@@ -54,7 +54,7 @@ from ..providers.base import (
 from .accounting import AsyncRequestAccounting, RequestClaim
 from .assembly import StreamAssembler
 from .metrics import MetricsPort, RequestMetrics
-from .ports import AsyncNullIdempotency, AsyncNullUsage
+from .ports import AsyncCatalogRefresher, AsyncNullIdempotency, AsyncNullUsage
 from .routing import FallbackPolicy
 
 
@@ -63,12 +63,13 @@ class AsyncChatService:
 
     def __init__(
         self,
-        catalog: ModelCatalog,
+        catalog: CatalogPort,
         provider: AsyncChatProvider,
         accounting: AsyncRequestAccounting | None = None,
         metrics: MetricsPort | None = None,
         *,
         protocol: str = "",
+        refresher: AsyncCatalogRefresher | None = None,
     ) -> None:
         self._catalog = catalog
         self._provider = provider
@@ -78,9 +79,10 @@ class AsyncChatService:
         )
         self._metrics = RequestMetrics(metrics)
         self._protocol = protocol
+        self._refresher = refresher
 
     @property
-    def catalog(self) -> ModelCatalog:
+    def catalog(self) -> CatalogPort:
         return self._catalog
 
     @property
@@ -94,6 +96,11 @@ class AsyncChatService:
     @property
     def metrics(self) -> RequestMetrics:
         return self._metrics
+
+    async def refresh_catalog(self) -> None:
+        """Let a storage-backed catalog catch up before selecting a model."""
+        if self._refresher is not None:
+            await self._refresher.refresh()
 
     def list_models(self) -> ModelCatalogResponse:
         return self._catalog.list_response()
@@ -111,6 +118,7 @@ class AsyncChatService:
                 "stream=true requires the streaming endpoint",
                 details={"field": "stream"},
             )
+        await self.refresh_catalog()
         started_at = time.monotonic()
         self._metrics.request()
         try:
@@ -342,6 +350,7 @@ class AsyncChatService:
                 "stream=false cannot be used on the streaming endpoint",
                 details={"field": "stream"},
             )
+        await self.refresh_catalog()
         candidates = self._catalog.candidates(request)
         deadline = Deadline.start(request.deadline_ms)
         return self.run_stream(

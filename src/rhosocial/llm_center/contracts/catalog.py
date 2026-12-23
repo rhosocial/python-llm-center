@@ -12,6 +12,7 @@ any output is produced.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Protocol, runtime_checkable
 
 from .errors import InvalidRequest
 from .models import (
@@ -26,6 +27,37 @@ from .models import (
     NamedToolChoice,
     RerankRequest,
 )
+
+
+@runtime_checkable
+class CatalogPort(Protocol):
+    """The catalog operations the chat, embeddings and rerank services use.
+
+    :class:`ModelCatalog` is the in-memory implementation; a deployment that
+    manages its catalog in storage supplies a view that follows the stored
+    state instead. Services depend on this narrow port, never on how the
+    descriptors were obtained.
+    """
+
+    def list_response(self) -> ModelCatalogResponse: ...
+
+    def select(self, request: ChatRequest) -> ModelSelection: ...
+
+    def selection_for(
+        self,
+        descriptor: ModelDescriptor,
+        request: ChatRequest | None = None,
+    ) -> ModelSelection: ...
+
+    def candidates(self, request: ChatRequest) -> tuple[ModelDescriptor, ...]: ...
+
+    def select_embedding(self, request: EmbeddingsRequest) -> ModelSelection: ...
+
+    def embedding_candidate(self, model_id: str | None) -> ModelDescriptor: ...
+
+    def select_rerank(self, request: RerankRequest) -> ModelSelection: ...
+
+    def rerank_candidate(self, model_id: str | None) -> ModelDescriptor: ...
 
 
 class ModelCatalog:

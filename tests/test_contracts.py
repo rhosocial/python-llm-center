@@ -902,3 +902,43 @@ def test_token_estimator_counts_image_parts() -> None:
         TokenEstimator.estimate_input(with_image)
         == TokenEstimator.estimate_input(plain) + TokenEstimator.IMAGE_INPUT_TOKENS
     )
+
+
+# ---- principal filters of read-only queries ---------------------------------
+
+
+def test_principal_filters_accept_exact_bounded_values() -> None:
+    from rhosocial.llm_center.contracts.admin import UsageQuery
+    from rhosocial.llm_center.contracts.content import ContentReadInput
+    from rhosocial.llm_center.contracts.observability import RequestLogQuery, UsageBucketQuery
+
+    for model in (UsageQuery, RequestLogQuery, UsageBucketQuery):
+        assert model().principal_issuer is None
+        parsed = model(principal_issuer="https://id.example", principal_subject="user-1")
+        assert parsed.principal_issuer == "https://id.example"
+        assert parsed.principal_subject == "user-1"
+        assert model(principal_subject="user-1").principal_issuer is None
+
+    content = ContentReadInput(
+        request_id=1, principal_issuer="https://id.example", principal_subject="user-1"
+    )
+    narrowing = content.principal_filter()
+    assert not narrowing.is_empty
+    assert narrowing.matches(PrincipalKey(issuer="https://id.example", subject="user-1"))
+    assert not narrowing.matches(PrincipalKey(issuer="https://id.example", subject="user-2"))
+    assert not narrowing.matches(PrincipalKey(issuer="https://other.example", subject="user-1"))
+    assert ContentReadInput(request_id=1).principal_filter().is_empty
+
+
+@pytest.mark.parametrize("value", ["", "*", "user-*", "x" * 201])
+@pytest.mark.parametrize("field", ["principal_issuer", "principal_subject"])
+def test_principal_filters_reject_non_exact_shapes(field: str, value: str) -> None:
+    from rhosocial.llm_center.contracts.admin import UsageQuery
+    from rhosocial.llm_center.contracts.content import ContentReadInput
+    from rhosocial.llm_center.contracts.observability import RequestLogQuery, UsageBucketQuery
+
+    for model in (UsageQuery, RequestLogQuery, UsageBucketQuery):
+        with pytest.raises(ValueError):
+            model(**{field: value})
+    with pytest.raises(ValueError):
+        ContentReadInput(request_id=1, **{field: value})
