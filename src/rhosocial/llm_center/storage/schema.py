@@ -15,9 +15,11 @@ and quota policies (migration 4), ``EVAL_MODELS`` the evaluation scores
 (migration 5), ``DELEGATION_MODELS`` the delegated access links and their
 use audit (migration 7), ``ATTEMPT_MODELS`` the per-attempt facts behind
 provider health (migration 8), ``USER_MODELS`` the local users with their
-lifecycle audit (migration 9) and ``SETTINGS_MODELS`` the stored deployment
+lifecycle audit (migration 9), ``SETTINGS_MODELS`` the stored deployment
 settings, their audit trail and the CLI-started configuration sessions
-(migration 10). ``MODELS`` is the union used by bootstrap and tests.
+(migration 10) and ``PLAYGROUND_MODELS`` the Playground conversations with
+their typed messages (migration 11). ``MODELS`` is the union used by bootstrap
+and tests.
 
 Uniqueness is part of the design, not an optimization: one catalog entry per
 ``(model_id, revision)``, one price per version, one idempotency key per
@@ -43,6 +45,12 @@ from .records import (
     AsyncLocalUserAuditRecord,
     AsyncLocalUserRecord,
     AsyncModelVersionRecord,
+    AsyncPlaygroundAttachmentRecord,
+    AsyncPlaygroundMessageRecord,
+    AsyncPlaygroundSessionRecord,
+    AsyncPlaygroundSessionToolRecord,
+    AsyncPlaygroundTurnEventRecord,
+    AsyncPlaygroundTurnRecord,
     AsyncPriceVersionRecord,
     AsyncProviderAccountRecord,
     AsyncProviderKeyVersionRecord,
@@ -115,6 +123,22 @@ class LlmSchema:
         AsyncConfigSessionRecord,
     )
 
+    #: Migration 11: Playground conversations and their typed messages;
+    #: migration 15 adds the media attachments (metadata + storage key only)
+    #: and migration 18 the per-session tool selections.
+    PLAYGROUND_MODELS: tuple[Any, ...] = (
+        AsyncPlaygroundSessionRecord,
+        AsyncPlaygroundMessageRecord,
+        AsyncPlaygroundAttachmentRecord,
+        AsyncPlaygroundSessionToolRecord,
+    )
+
+    #: Migration 20: resumable turns and their stored event streams.
+    PLAYGROUND_TURN_MODELS: tuple[Any, ...] = (
+        AsyncPlaygroundTurnRecord,
+        AsyncPlaygroundTurnEventRecord,
+    )
+
     MODELS: tuple[Any, ...] = (
         BASE_MODELS
         + CONTENT_MODELS
@@ -124,6 +148,8 @@ class LlmSchema:
         + ATTEMPT_MODELS
         + USER_MODELS
         + SETTINGS_MODELS
+        + PLAYGROUND_MODELS
+        + PLAYGROUND_TURN_MODELS
     )
 
     #: ``(table, index name, columns)`` -- enforced by the database, not by hope.
@@ -326,12 +352,81 @@ class LlmSchema:
         ),
     )
 
+    #: Migration 11: one sequence per message in a session, owner listings.
+    PLAYGROUND_UNIQUE_INDEXES: tuple[Index, ...] = (
+        (
+            "llm_playground_messages",
+            "uq_llm_playground_messages_seq",
+            ("session_id", "seq"),
+        ),
+        (
+            "llm_playground_session_tools",
+            "uq_llm_playground_session_tools_selection",
+            ("session_id", "kind", "tool_id"),
+        ),
+    )
+
+    PLAYGROUND_SECONDARY_INDEXES: tuple[Index, ...] = (
+        (
+            "llm_playground_sessions",
+            "ix_llm_playground_sessions_owner",
+            ("owner_issuer", "owner_subject", "updated_at"),
+        ),
+        (
+            "llm_playground_sessions",
+            "ix_llm_playground_sessions_archived",
+            ("archived_at",),
+        ),
+        (
+            "llm_playground_messages",
+            "ix_llm_playground_messages_session",
+            ("session_id", "seq"),
+        ),
+        (
+            "llm_playground_attachments",
+            "ix_llm_playground_attachments_session",
+            ("session_id",),
+        ),
+        (
+            "llm_playground_attachments",
+            "ix_llm_playground_attachments_owner",
+            ("created_by_issuer", "created_by_subject"),
+        ),
+        (
+            "llm_playground_session_tools",
+            "ix_llm_playground_session_tools_owner",
+            ("owner_issuer", "owner_subject"),
+        ),
+    )
+
+    PLAYGROUND_INDEXES: tuple[Index, ...] = PLAYGROUND_UNIQUE_INDEXES + PLAYGROUND_SECONDARY_INDEXES
+
+    #: Migration 20: turns are read by session (the page) and by lease (reaper).
+    PLAYGROUND_TURN_INDEXES: tuple[Index, ...] = (
+        (
+            "llm_playground_turns",
+            "ix_llm_playground_turns_session",
+            ("session_id", "started_at"),
+        ),
+        (
+            "llm_playground_turns",
+            "ix_llm_playground_turns_lease",
+            ("state", "lease_expires_at"),
+        ),
+        (
+            "llm_playground_turn_events",
+            "ix_llm_playground_turn_events_session",
+            ("session_id", "turn_id", "seq"),
+        ),
+    )
+
     UNIQUE_INDEXES: tuple[Index, ...] = (
         BASE_UNIQUE_INDEXES
         + CONTENT_UNIQUE_INDEXES
         + POLICY_UNIQUE_INDEXES
         + DELEGATION_UNIQUE_INDEXES
         + USER_UNIQUE_INDEXES
+        + PLAYGROUND_UNIQUE_INDEXES
     )
     SECONDARY_INDEXES: tuple[Index, ...] = (
         BASE_SECONDARY_INDEXES
@@ -341,6 +436,7 @@ class LlmSchema:
         + DELEGATION_SECONDARY_INDEXES
         + ATTEMPT_INDEXES
         + USER_SECONDARY_INDEXES
+        + PLAYGROUND_SECONDARY_INDEXES
     )
 
     @classmethod
@@ -382,6 +478,14 @@ class LlmSchema:
         return tuple(model.table_name() for model in cls.SETTINGS_MODELS)
 
     @classmethod
+    def playground_table_names(cls) -> tuple[str, ...]:
+        return tuple(model.table_name() for model in cls.PLAYGROUND_MODELS)
+
+    @classmethod
+    def playground_turn_table_names(cls) -> tuple[str, ...]:
+        return tuple(model.table_name() for model in cls.PLAYGROUND_TURN_MODELS)
+
+    @classmethod
     async def create_schema(cls, backend: Any, schema: str | None = None) -> None:
         """Create the application schema (PostgreSQL only; SQLite has none)."""
         target = schema or cls.SCHEMA
@@ -415,6 +519,8 @@ class LlmSchema:
             + cls.ATTEMPT_INDEXES
             + cls.USER_INDEXES
             + cls.SETTINGS_INDEXES
+            + cls.PLAYGROUND_INDEXES
+            + cls.PLAYGROUND_TURN_INDEXES
         )
         unique = {entry[:2] for entry in cls.UNIQUE_INDEXES}
         for table, name, columns in selected:

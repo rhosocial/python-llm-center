@@ -602,3 +602,609 @@ msgstr "Код недействителен. Посмотрите текущий
 
 msgid "Invalid value for: %(key)s"
 msgstr "Недопустимое значение: %(key)s"
+
+msgid "Simulator"
+msgstr "Симулятор"
+
+msgid "Playground simulator"
+msgstr "Симулятор площадки"
+
+msgid "Run a built-in demo script through the assist playground: no provider, no network. Runs are saved in your sessions by default; you can delete them, and archived sessions can be purged after their retention period."
+msgstr "Запустите встроенный демонстрационный сценарий в песочнице assist: без провайдера и без сети. Запуски по умолчанию сохраняются в ваших сеансах; их можно удалить, а архивные сеансы могут очищаться по истечении срока хранения."
+
+msgid "Demo script"
+msgstr "Демонстрационный сценарий"
+
+msgid "Plain answer"
+msgstr "Обычный ответ"
+
+msgid "Tool call"
+msgstr "Вызов инструмента"
+
+msgid "Error"
+msgstr "Ошибка"
+
+msgid "A text answer with no tool calls."
+msgstr "Текстовый ответ без вызовов инструментов."
+
+msgid "A tool call that runs and completes, then a closing answer."
+msgstr "Вызов инструмента, который выполняется и завершается, затем заключительный ответ."
+
+msgid "A failed turn: the reply carries an error and the finish reason is error."
+msgstr "Неудачный ход: ответ содержит ошибку, а причина завершения — error."
+
+msgid "The scripted model answers from a fixed script: the tool script shows a tool call, the error script a failed turn."
+msgstr "Сценарная модель отвечает по фиксированному сценарию: сценарий инструмента показывает вызов инструмента, сценарий ошибки — неудачный ход."
+
+msgid "Run the simulation"
+msgstr "Запустить симуляцию"
+
+msgid "Simulated answer"
+msgstr "Смоделированный ответ"
+
+msgid "Script: %(script)s"
+msgstr "Сценарий: %(script)s"
+
+msgid "Finish reason: %(reason)s"
+msgstr "Причина завершения: %(reason)s"
+
+msgid "Pending"
+msgstr "Ожидает"
+
+msgid "Running"
+msgstr "Выполняется"
+
+msgid "Completed"
+msgstr "Завершено"
+
+msgid "Refused"
+msgstr "Отклонено"
+
+msgid "Hello! This answer comes from a scripted model: no provider was called."
+msgstr "Здравствуйте! Этот ответ сгенерирован сценарной моделью: провайдер не вызывался."
+
+msgid "Let me check the weather."
+msgstr "Проверю погоду."
+
+msgid "Weather lookup"
+msgstr "Запрос погоды"
+
+msgid "Paris: 21 °C, clear sky"
+msgstr "Париж: 21 °C, ясно"
+
+msgid "It is 21 °C and clear in Paris."
+msgstr "В Париже 21 °C и ясно."
+
+msgid "Trying to reach the model…"
+msgstr "Попытка связаться с моделью…"
+
+msgid "The scripted model failed: upstream unavailable."
+msgstr "Сценарная модель завершилась ошибкой: вышестоящий сервис недоступен."
+
+msgid "Enter a message and choose one of the demo scripts."
+msgstr "Введите сообщение и выберите демонстрационный сценарий."
+
+msgid "Sessions"
+msgstr "Сеансы"
+
+msgid "Playground sessions"
+msgstr "Сеансы площадки"
+
+msgid "Your saved conversations with the chat service. Only you can see them; you can delete them at any time."
+msgstr "Ваши сохранённые беседы с чат-сервисом. Видите их только вы, и вы можете удалить их в любое время."
+
+msgid "New session"
+msgstr "Новый сеанс"
+
+msgid "Title"
+msgstr "Название"
+
+msgid "Optional: named after your first message"
+msgstr "Необязательно: по умолчанию называется по первому сообщению"
+
+msgid "Start session"
+msgstr "Начать сеанс"
+
+msgid "Messages"
+msgstr "Сообщения"
+
+msgid "Updated"
+msgstr "Обновлено"
+
+msgid "State"
+msgstr "Состояние"
+
+msgid "Untitled session"
+msgstr "Сеанс без названия"
+
+msgid "Archived"
+msgstr "В архиве"
+
+msgid "No playground session yet."
+msgstr "Пока нет ни одного сеанса площадки."
+
+msgid "Hide archived sessions"
+msgstr "Скрыть архивные сеансы"
+
+msgid "Show archived sessions"
+msgstr "Показать архивные сеансы"
+
+msgid "Model: %(model)s · revision %(revision)s"
+msgstr "Модель: %(model)s · редакция %(revision)s"
+
+msgid "All sessions"
+msgstr "Все сеансы"
+
+msgid "Archive"
+msgstr "В архив"
+
+msgid "Delete"
+msgstr "Удалить"
+
+msgid "This deletes the session and every message in it. It cannot be undone."
+msgstr "Это удалит сеанс и все его сообщения. Отменить это нельзя."
+
+msgid "Delete permanently"
+msgstr "Удалить навсегда"
+
+msgid "Older messages are compressed into this summary before the model reads them."
+msgstr "Старые сообщения сжимаются в это резюме до того, как модель их прочитает."
+
+msgid "tokens"
+msgstr "токенов"
+
+msgid "No message yet. Send the first one below."
+msgstr "Сообщений пока нет. Отправьте первое ниже."
+
+msgid "Archived sessions are read-only. Delete it or start a new one."
+msgstr "Архивные сеансы доступны только для чтения. Удалите его или начните новый."
+
+msgid "Session model"
+msgstr "Модель сеанса"
+
+msgid "User"
+msgstr "Пользователь"
+
+msgid "Assistant"
+msgstr "Ассистент"
+
+msgid "Tool"
+msgstr "Инструмент"
+
+msgid "Enter a message to send."
+msgstr "Введите сообщение для отправки."
+
+msgid "The session title is too long."
+msgstr "Название сеанса слишком длинное."
+
+msgid "Back to the sessions"
+msgstr "Назад к сеансам"
+
+msgid "Reasoning"
+msgstr "Рассуждение"
+
+msgid "Reasoning effort"
+msgstr "Интенсивность рассуждения"
+
+msgid "Low"
+msgstr "Низкая"
+
+msgid "Medium"
+msgstr "Средняя"
+
+msgid "High"
+msgstr "Высокая"
+
+msgid "Not specified"
+msgstr "Не указано"
+
+msgid "cached tokens"
+msgstr "кэшированные токены"
+
+msgid "Choose one of the offered reasoning efforts."
+msgstr "Выберите одну из предложенных интенсивностей рассуждения."
+
+msgid "Model parameters"
+msgstr "Параметры модели"
+
+msgid "Prices are per million tokens. Expand a model to see its capabilities."
+msgstr "Цены за миллион токенов. Разверните модель, чтобы увидеть её возможности."
+
+msgid "Tool calling"
+msgstr "Вызов инструментов"
+
+msgid "Input modalities"
+msgstr "Модальности ввода"
+
+msgid "Image sources"
+msgstr "Источники изображений"
+
+msgid "Image detail"
+msgstr "Детализация изображения"
+
+msgid "Sampling parameters"
+msgstr "Параметры сэмплирования"
+
+msgid "Structured output"
+msgstr "Структурированный вывод"
+
+msgid "Cached input price"
+msgstr "Цена кэшированного ввода"
+
+msgid "None"
+msgstr "Нет"
+
+msgid "No model is available in the catalog."
+msgstr "В каталоге нет доступных моделей."
+
+msgid "Requested: %(model)s → served: %(upstream)s"
+msgstr "Запрошено: %(model)s → обслужено: %(upstream)s"
+
+msgid "Requested: %(model)s"
+msgstr "Запрошено: %(model)s"
+
+msgid "Served: %(upstream)s"
+msgstr "Обслужено: %(upstream)s"
+
+msgid "Do not save this run"
+msgstr "Не сохранять этот запуск"
+
+msgid "Saved in your sessions."
+msgstr "Сохранено в ваших сеансах."
+
+msgid "View the stored run"
+msgstr "Открыть сохранённый запуск"
+
+msgid "This run was not saved."
+msgstr "Этот запуск не сохранён."
+
+msgid "Replay this run"
+msgstr "Повторить этот запуск"
+
+msgid "This is a recorded simulation. A replay starts a new run and never overwrites this one."
+msgstr "Это записанная симуляция. Повтор запускает новый прогон и никогда не перезаписывает этот."
+
+msgid "Sending again is a new request; the previous answer is never reused."
+msgstr "Повторная отправка — это новый запрос; предыдущий ответ никогда не переиспользуется."
+
+msgid "Mode"
+msgstr "Режим"
+
+msgid "All modes"
+msgstr "Все режимы"
+
+msgid "Chat"
+msgstr "Чат"
+
+msgid "Simulation"
+msgstr "Симуляция"
+
+msgid "Filter"
+msgstr "Фильтр"
+
+msgid "Scripted model"
+msgstr "Сценарная модель"
+
+msgid "Image"
+msgstr "Изображение"
+
+msgid "Image URL"
+msgstr "URL изображения"
+
+msgid "Image description (alt text)"
+msgstr "Описание изображения (альтернативный текст)"
+
+msgid "Image detail"
+msgstr "Детализация изображения"
+
+msgid "Auto"
+msgstr "Авто"
+
+msgid "Detail"
+msgstr "Детализация"
+
+msgid "No model is available, so no image can be sent."
+msgstr "Нет доступной модели, поэтому изображение отправить нельзя."
+
+msgid "The selected model does not accept image input."
+msgstr "Выбранная модель не принимает изображения на вход."
+
+msgid "The selected model does not accept image URLs."
+msgstr "Выбранная модель не принимает URL изображений."
+
+msgid "The selected model does not accept uploaded images."
+msgstr "Выбранная модель не принимает загруженные изображения."
+
+msgid "The selected model accepts no image source this page can send."
+msgstr "Выбранная модель не принимает ни одного источника изображений, доступного на этой странице."
+
+msgid "The selected model does not accept an image detail hint."
+msgstr "Выбранная модель не принимает подсказку детализации изображения."
+
+msgid "Enter an http(s) image URL with an alt text, or leave the image empty."
+msgstr "Введите URL изображения http(s) с альтернативным текстом или оставьте изображение пустым."
+
+msgid "Upload an image"
+msgstr "Загрузить изображение"
+
+msgid "Uploads are not configured in this deployment."
+msgstr "Загрузка не настроена в этом развёртывании."
+
+msgid "Attach either an image URL or an uploaded image, not both."
+msgstr "Приложите URL изображения или загруженное изображение, но не оба."
+
+msgid "The uploaded file is not a supported image within the size limit."
+msgstr "Загруженный файл не является поддерживаемым изображением в пределах ограничения размера."
+
+msgid "An image is stored as a reference in your session; the alt text is required."
+msgstr "Изображение хранится в сеансе как ссылка; альтернативный текст обязателен."
+
+msgid "Delete attachment"
+msgstr "Удалить вложение"
+
+msgid "The attachment is no longer available."
+msgstr "Вложение больше недоступно."
+
+msgid "Enter an alt text for the uploaded image."
+msgstr "Введите альтернативный текст для загруженного изображения."
+
+msgid "Storage is not configured, so runs are not saved."
+msgstr "Хранилище не настроено, поэтому запуски не сохраняются."
+
+msgid "Context"
+msgstr "Контекст"
+
+msgid "Tools"
+msgstr "Инструменты"
+
+msgid "History"
+msgstr "История"
+
+msgid "System"
+msgstr "Система"
+
+msgid "Current message"
+msgstr "Текущее сообщение"
+
+msgid "Cache hit"
+msgstr "Попадание в кеш"
+
+msgid "Turn increment"
+msgstr "Прирост за ход"
+
+msgid "Provider-reported usage"
+msgstr "Использование по данным провайдера"
+
+msgid "Estimated usage"
+msgstr "Оценочное использование"
+
+msgid "Context composition by source"
+msgstr "Состав контекста по источникам"
+
+msgid "Stable prefix"
+msgstr "Стабильный префикс"
+
+msgid "tokens compared to the previous turn"
+msgstr "токенов по сравнению с предыдущим ходом"
+
+msgid "No previous turn to compare."
+msgstr "Нет предыдущего хода для сравнения."
+
+msgid "Prompt tokens per turn"
+msgstr "Токены запроса за ход"
+
+msgid "Pinned"
+msgstr "Закреплено"
+
+msgid "Unpin"
+msgstr "Открепить"
+
+msgid "Pin"
+msgstr "Закрепить"
+
+msgid "Context operations"
+msgstr "Операции с контекстом"
+
+msgid "Compress now"
+msgstr "Сжать сейчас"
+
+msgid "Compress before"
+msgstr "Сжать до"
+
+msgid "Last pinned message"
+msgstr "Последнее закреплённое сообщение"
+
+msgid "Discard tool results"
+msgstr "Отбросить результаты инструментов"
+
+msgid "What to discard"
+msgstr "Что отбрасывать"
+
+msgid "All but the most recent tool results"
+msgstr "Все, кроме последних результатов инструментов"
+
+msgid "A sequence range"
+msgstr "Диапазон последовательностей"
+
+msgid "Keep the most recent"
+msgstr "Оставить последних"
+
+msgid "From sequence"
+msgstr "С последовательности"
+
+msgid "To sequence"
+msgstr "По последовательность"
+
+msgid "Restore omitted tool results"
+msgstr "Восстановить опущенные результаты инструментов"
+
+msgid "Omitted"
+msgstr "Опущено"
+
+msgid "The tool result body was omitted; the call and its outcome are kept."
+msgstr "Тело результата инструмента опущено; вызов и его исход сохранены."
+
+msgid "Summarized through #%(seq)s"
+msgstr "Сводка до #%(seq)s"
+
+msgid "Older messages are folded into the summary up to the chosen boundary; the boundary itself stays visible."
+msgstr "Старые сообщения сворачиваются в сводку до выбранной границы; сама граница остаётся видимой."
+
+msgid "Tool result bodies are omitted and recorded; text messages are never touched. Omitted results can be restored."
+msgstr "Тела результатов инструментов опускаются и записываются; текстовые сообщения никогда не затрагиваются. Опущенные результаты можно восстановить."
+
+msgid "The message was pinned."
+msgstr "Сообщение закреплено."
+
+msgid "The message was unpinned."
+msgstr "Сообщение откреплено."
+
+msgid "Old tool results were omitted."
+msgstr "Старые результаты инструментов опущены."
+
+msgid "Omitted tool results were restored."
+msgstr "Опущенные результаты инструментов восстановлены."
+
+msgid "The conversation was compressed."
+msgstr "Разговор сжат."
+
+msgid "Enter a valid range: the first sequence must not exceed the last."
+msgstr "Введите корректный диапазон: первая последовательность не должна превышать последнюю."
+
+msgid "Choose a boundary to compress up to."
+msgstr "Выберите границу, до которой сжимать."
+
+msgid "MCP servers"
+msgstr "Серверы MCP"
+
+msgid "Registered MCP servers of this deployment. The list is deployment configuration and read-only here."
+msgstr "Зарегистрированные серверы MCP этого развёртывания. Список является конфигурацией развёртывания и здесь доступен только для чтения."
+
+msgid "Transport"
+msgstr "Транспорт"
+
+msgid "Allowed tools"
+msgstr "Разрешённые инструменты"
+
+msgid "Required scope"
+msgstr "Требуемая область"
+
+msgid "Enabled"
+msgstr "Включено"
+
+msgid "Disabled"
+msgstr "Отключено"
+
+msgid "Session tools"
+msgstr "Инструменты сеанса"
+
+msgid "Enabled MCP servers offer their tools to the model in this session. Every call still needs the server's scope and whitelist."
+msgstr "Включённые серверы MCP предлагают свои инструменты модели в этом сеансе. Каждый вызов по-прежнему требует области и белого списка сервера."
+
+msgid "Unavailable"
+msgstr "Недоступно"
+
+msgid "Save tools"
+msgstr "Сохранить инструменты"
+
+msgid "The session tools were updated."
+msgstr "Инструменты сеанса обновлены."
+
+msgid "%(count)s tools"
+msgstr "Инструментов: %(count)s"
+
+msgid "Discovered tools of %(server)s"
+msgstr "Обнаруженные инструменты %(server)s"
+
+msgid "Skills"
+msgstr "Навыки"
+
+msgid "Skills are instruction packs owned by the deployment. Enable one here; the model loads it on demand, or you run it yourself."
+msgstr "Навыки — это наборы инструкций, предоставленные развёртыванием. Включите один здесь; модель загрузит его по запросу, или вы запустите его сами."
+
+msgid "Save skills"
+msgstr "Сохранить навыки"
+
+msgid "Run a skill"
+msgstr "Запустить навык"
+
+msgid "Optional request or article"
+msgstr "Необязательный запрос или статья"
+
+msgid "Run %(skill)s"
+msgstr "Запустить %(skill)s"
+
+msgid "No skill is offered by this deployment."
+msgstr "Это развёртывание не предлагает ни одного навыка."
+
+msgid "Skill declarations of this deployment. The catalog is server-owned and read-only here; a user can only enable or disable a skill in a session."
+msgstr "Объявления навыков этого развёртывания. Каталог принадлежит серверу и здесь доступен только для чтения; пользователь может лишь включить или отключить навык в сеансе."
+
+msgid "Description"
+msgstr "Описание"
+
+msgid "Output schema"
+msgstr "Схема вывода"
+
+msgid "Declared"
+msgstr "Объявлено"
+
+msgid "No skill is declared."
+msgstr "Ни один навык не объявлен."
+
+msgid "The session skills were updated."
+msgstr "Навыки сеанса обновлены."
+
+msgid "The skill finished and its answer was stored."
+msgstr "Навык завершился, и его ответ сохранён."
+
+msgid "Enter a shorter request for the skill."
+msgstr "Введите более короткий запрос для навыка."
+
+msgid "Summarize"
+msgstr "Суммировать"
+
+msgid "Outline"
+msgstr "Составить план"
+
+msgid "Fold the conversation or an article into a short summary."
+msgstr "Сожмите беседу или статью в краткое резюме."
+
+msgid "Shape the conversation or an article into a titled outline."
+msgstr "Превратите беседу или статью в озаглавленный план."
+
+msgid "No MCP server is registered in this deployment."
+msgstr "В этом развёртывании не зарегистрирован ни один сервер MCP."
+
+msgid "No MCP server is registered."
+msgstr "Ни один сервер MCP не зарегистрирован."
+
+msgid "Secrets are referenced by environment variable; no secret value is stored or shown."
+msgstr "Секреты указываются через переменные окружения; сами значения секретов не хранятся и не показываются."
+
+msgid "Rename"
+msgstr "Переименовать"
+
+msgid "Session title"
+msgstr "Название сеанса"
+
+msgid "Save title"
+msgstr "Сохранить название"
+
+msgid "The session title was updated."
+msgstr "Название сеанса обновлено."
+
+msgid "Enter a title of at most 200 characters."
+msgstr "Введите название не длиннее 200 символов."
+
+msgid "Next steps"
+msgstr "Следующие шаги"
+
+msgid "Continue expanding"
+msgstr "Продолжить расширение"
+
+msgid "Tighten"
+msgstr "Сократить"
+
+msgid "Check accessibility"
+msgstr "Проверить доступность"

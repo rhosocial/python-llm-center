@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from typing import Any, TextIO
 
 from fastapi import FastAPI, Request
@@ -101,10 +102,20 @@ from ..services.async_ import AsyncChatService
 from ..services.delegation import AsyncDelegatedAccessService
 from ..services.embeddings_async import AsyncEmbeddingsService
 from ..services.limits import InMemoryRateLimiter
+from ..services.mcp import AsyncMcpClientFactory, AsyncMcpToolDiscovery, AsyncSdkMcpClientFactory
 from ..services.metrics import InMemoryMetrics, MetricsPort, NullMetrics
+from ..services.playground import AsyncPlaygroundService
+from ..services.turns import AsyncPlaygroundTurnExecutor
 from ..storage.config import AsyncConfigSessionRepository, AsyncSettingsRepository, SettingsCipher
 from ..storage.content import AsyncContentRepository, ContentCipher, EnvContentKeyProvider
+from ..storage.media import AsyncLocalMediaStore, LocalMediaStore
 from ..storage.module import LlmStorageModule
+from ..storage.playground import (
+    AsyncPlaygroundAttachmentRepository,
+    AsyncPlaygroundRepository,
+    AsyncPlaygroundSessionToolRepository,
+    AsyncPlaygroundTurnStore,
+)
 from ..storage.quota import AsyncQuotaPolicyRepository, QuotaPolicyResolver
 from ..storage.repositories import (
     AsyncCatalogRepository,
@@ -171,6 +182,8 @@ class LlmCenterApp:
         catalog_repository: AsyncCatalogRepository | None = None,
         usage_repository: AsyncUsageRepository | None = None,
         delegation: AsyncDelegatedAccessService | None = None,
+        playground: AsyncPlaygroundService | None = None,
+        playground_turns: AsyncPlaygroundTurnExecutor | None = None,
         user_gate: LocalUserGate | None = None,
         web_identity: Any = None,
         settings_repository: AsyncSettingsRepository | None = None,
@@ -190,6 +203,8 @@ class LlmCenterApp:
         self._catalog_repository = catalog_repository
         self._usage_repository = usage_repository
         self._delegation = delegation
+        self._playground = playground
+        self._playground_turns = playground_turns
         self._user_gate = user_gate or LocalUserGate()
         self._web_identity = web_identity
         self._settings_repository = settings_repository
@@ -248,6 +263,14 @@ class LlmCenterApp:
         return self._delegation
 
     @property
+    def playground(self) -> AsyncPlaygroundService | None:
+        return self._playground
+
+    @property
+    def playground_turns(self) -> AsyncPlaygroundTurnExecutor | None:
+        return self._playground_turns
+
+    @property
     def user_gate(self) -> LocalUserGate:
         return self._user_gate
 
@@ -288,6 +311,7 @@ class LlmCenterApp:
         metrics: MetricsPort | None = None,
         web_identity: Any = None,
         settings_overrides: Mapping[str, str] | StoredSettings | None = None,
+        mcp_client_factory: AsyncMcpClientFactory | None = None,
     ) -> LlmCenterApp:
         """Assemble the application. Sync callers supply their own async provider for tests.
 
@@ -299,6 +323,8 @@ class LlmCenterApp:
         ``settings_overrides`` are rows read from ``llm_system_settings`` (the
         caller reads them, see :meth:`stored_settings`): they are validated and
         applied over the environment configuration, which stays the fallback.
+        ``mcp_client_factory`` replaces the SDK-backed MCP client in tests; a
+        deployment never passes it.
         """
         settings = config or LlmCenterConfig.from_env()
         if settings_overrides is not None:
@@ -364,6 +390,40 @@ class LlmCenterApp:
             accounting,
             metrics_port,
             protocol=settings.provider_protocol,
+        )
+        playground_media = (
+            AsyncLocalMediaStore(LocalMediaStore(settings.playground_media_dir))
+            if settings.playground_media_dir
+            else None
+        )
+        mcp_discovery = (
+            AsyncMcpToolDiscovery(
+                settings.playground_mcp_servers,
+                mcp_client_factory or AsyncSdkMcpClientFactory(),
+            )
+            if settings.playground_mcp_servers.servers
+            else None
+        )
+        playground_service = (
+            AsyncPlaygroundService(
+                AsyncPlaygroundRepository(storage, media=playground_media),
+                service,
+                attachments=AsyncPlaygroundAttachmentRepository(storage),
+                media=playground_media,
+                tools=AsyncPlaygroundSessionToolRepository(storage),
+                mcp=mcp_discovery,
+                skills=settings.playground_skills,
+            )
+            if storage is not None
+            else None
+        )
+        playground_turns = (
+            AsyncPlaygroundTurnExecutor(
+                playground_service,
+                AsyncPlaygroundTurnStore(storage),
+            )
+            if playground_service is not None and storage is not None
+            else None
         )
         embeddings_service = AsyncEmbeddingsService(
             models,
@@ -480,6 +540,8 @@ class LlmCenterApp:
             catalog_repository=catalog_repository,
             usage_repository=usage_repository,
             delegation=delegated_service,
+            playground=playground_service,
+            playground_turns=playground_turns,
             user_gate=user_gate,
             web_identity=web_identity,
             settings_repository=settings_repository,
@@ -1027,6 +1089,7 @@ class LlmCenterApp:
     def fastapi(self, *, probes: bool = True) -> FastAPI:
         """The REST app: standard actions, probes, manifest, metrics, SSE and Web."""
         docs = self.docs_urls()
+        lifespan = self.lifespan if self._playground_turns is not None else None
         if self._config.docs_enabled:
             app = FastAPI(
                 title=self._config.name,
@@ -1034,6 +1097,7 @@ class LlmCenterApp:
                 docs_url=docs["docs"],
                 redoc_url=docs["redoc"],
                 openapi_url=docs["openapi"],
+                lifespan=lifespan,
             )
         else:
             app = FastAPI(
@@ -1042,6 +1106,7 @@ class LlmCenterApp:
                 docs_url=None,
                 redoc_url=None,
                 openapi_url=None,
+                lifespan=lifespan,
             )
         app.middleware("http")(self.trace_headers)
         self._application.mount_rest(app, probes=probes)
@@ -1066,6 +1131,23 @@ class LlmCenterApp:
         )
         self.mount_web(app)
         return app
+
+    @asynccontextmanager
+    async def lifespan(self, app: FastAPI) -> AsyncIterator[None]:
+        """Reconcile resumable turns around the server's lifetime.
+
+        Startup reaps turns whose lease lapsed while no worker ran them (a
+        previous process died); shutdown stops accepting turns, cancels the
+        workers and marks their turns interrupted, so no block stays locked.
+        """
+        turns = self._playground_turns
+        if turns is not None:
+            await turns.recover()
+        try:
+            yield
+        finally:
+            if turns is not None:
+                await turns.shutdown()
 
     def docs_urls(self) -> dict[str, str]:
         """Where FastAPI's own docs live; the Web portal owns ``/docs``.
@@ -1112,6 +1194,8 @@ class LlmCenterApp:
             catalog=self._catalog_repository,
             usage=self._usage_repository,
             delegation=self._delegation,
+            playground=self._playground,
+            turns=self._playground_turns,
         )
         routes.mount(app)
         from ..web.config_session import ConfigSessionRoutes

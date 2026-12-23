@@ -28,6 +28,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .records import (
+    AsyncPlaygroundAttachmentRecord,
+    AsyncPlaygroundMessageRecord,
+    AsyncPlaygroundSessionRecord,
+    AsyncPlaygroundSessionToolRecord,
     AsyncProviderAccountRecord,
     AsyncRequestRecord,
     AsyncSchemaMigrationRecord,
@@ -155,6 +159,134 @@ class LlmMigrator:
             name="stored settings, config audit and sessions",
             tables=LlmSchema.SETTINGS_MODELS,
             indexes=LlmSchema.SETTINGS_INDEXES,
+        ),
+        Migration(
+            version=11,
+            name="playground sessions and messages",
+            tables=LlmSchema.PLAYGROUND_MODELS,
+            indexes=LlmSchema.PLAYGROUND_INDEXES,
+        ),
+        Migration(
+            version=12,
+            name="playground message turn parameters",
+            columns=(
+                (
+                    AsyncPlaygroundMessageRecord.table_name(),
+                    "provider",
+                    "VARCHAR(200) NOT NULL DEFAULT ''",
+                ),
+                (
+                    AsyncPlaygroundMessageRecord.table_name(),
+                    "reasoning_effort",
+                    "VARCHAR(20) NOT NULL DEFAULT ''",
+                ),
+                (
+                    AsyncPlaygroundMessageRecord.table_name(),
+                    "cached_tokens",
+                    "INTEGER NOT NULL DEFAULT 0",
+                ),
+                (
+                    AsyncPlaygroundMessageRecord.table_name(),
+                    "cost",
+                    "VARCHAR(512) NOT NULL DEFAULT ''",
+                ),
+            ),
+        ),
+        Migration(
+            version=13,
+            name="playground message upstream model",
+            columns=(
+                (
+                    AsyncPlaygroundMessageRecord.table_name(),
+                    "upstream_model",
+                    "VARCHAR(200) NOT NULL DEFAULT ''",
+                ),
+            ),
+        ),
+        Migration(
+            version=14,
+            name="playground session mode",
+            columns=(
+                (
+                    AsyncPlaygroundSessionRecord.table_name(),
+                    "mode",
+                    "VARCHAR(20) NOT NULL DEFAULT 'chat' "
+                    "CHECK (\"mode\" IN ('chat', 'simulate'))",
+                ),
+            ),
+        ),
+        Migration(
+            version=15,
+            name="playground attachments",
+            tables=(AsyncPlaygroundAttachmentRecord,),
+            indexes=(
+                (
+                    "llm_playground_attachments",
+                    "ix_llm_playground_attachments_session",
+                    ("session_id",),
+                ),
+                (
+                    "llm_playground_attachments",
+                    "ix_llm_playground_attachments_owner",
+                    ("created_by_issuer", "created_by_subject"),
+                ),
+            ),
+        ),
+        Migration(
+            version=16,
+            name="playground message context usage",
+            columns=(
+                (
+                    AsyncPlaygroundMessageRecord.table_name(),
+                    "context_usage",
+                    "JSONB",
+                ),
+            ),
+        ),
+        Migration(
+            version=17,
+            name="playground message pin",
+            columns=(
+                (
+                    AsyncPlaygroundMessageRecord.table_name(),
+                    "pinned",
+                    "BOOLEAN NOT NULL DEFAULT FALSE",
+                ),
+            ),
+        ),
+        Migration(
+            version=18,
+            name="playground session tools",
+            tables=(AsyncPlaygroundSessionToolRecord,),
+            indexes=(
+                (
+                    "llm_playground_session_tools",
+                    "uq_llm_playground_session_tools_selection",
+                    ("session_id", "kind", "tool_id"),
+                ),
+                (
+                    "llm_playground_session_tools",
+                    "ix_llm_playground_session_tools_owner",
+                    ("owner_issuer", "owner_subject"),
+                ),
+            ),
+        ),
+        Migration(
+            version=19,
+            name="playground session title source",
+            columns=(
+                (
+                    AsyncPlaygroundSessionRecord.table_name(),
+                    "title_source",
+                    "VARCHAR(20) NOT NULL DEFAULT 'derived'",
+                ),
+            ),
+        ),
+        Migration(
+            version=20,
+            name="resumable playground turns and their event stream",
+            tables=LlmSchema.PLAYGROUND_TURN_MODELS,
+            indexes=LlmSchema.PLAYGROUND_TURN_INDEXES,
         ),
     )
 

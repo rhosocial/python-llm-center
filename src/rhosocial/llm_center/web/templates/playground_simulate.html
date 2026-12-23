@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Playground simulator") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Playground simulator") }}</h1>
+<p class="muted">{{ _("Run a built-in demo script through the assist playground: no provider, no network. Runs are saved in your sessions by default; you can delete them, and archived sessions can be purged after their retention period.") }}</p>
+{% if not can_save %}<p class="muted">{{ _("Storage is not configured, so runs are not saved.") }}</p>{% endif %}
+
+{# The assist-* markup mirrors the shared webui assist components
+   (assist-thread, assist-message, assist-part, assist-tool). The installed
+   rhosocial-webui does not ship their stylesheets yet, so here they are
+   semantic hooks only: the page is styled by the shared tokens plus
+   llm-center's card/badge/muted classes, and never loads anything from a CDN. #}
+<form class="card form" method="post" action="/playground/simulate">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label for="message">{{ _("Message") }}</label>
+  <textarea id="message" name="message" rows="4" required>{{ form.message }}</textarea>
+  <label for="script">{{ _("Demo script") }}</label>
+  <select id="script" name="script">
+    {% for preset in scripts %}
+      <option value="{{ preset.value }}" {% if preset == form.script %}selected{% endif %}>{{ _(preset.label) }}</option>
+    {% endfor %}
+  </select>
+  <ul class="links hint">
+    {% for preset in scripts %}
+      <li><strong>{{ _(preset.label) }}</strong>: {{ _(preset.description) }}</li>
+    {% endfor %}
+  </ul>
+  <p class="hint">{{ _("The scripted model answers from a fixed script: the tool script shows a tool call, the error script a failed turn.") }}</p>
+  {% if can_save %}
+  <label class="check">
+    <input type="checkbox" name="discard" value="1" {% if form.discard %}checked{% endif %}>
+    {{ _("Do not save this run") }}
+  </label>
+  {% endif %}
+  <button type="submit">{{ _("Run the simulation") }}</button>
+</form>
+
+{% if error %}
+<section class="card error" role="alert">
+  <h2>{{ _("The request failed") }}</h2>
+  <p><code>{{ error.code }}</code> {{ error.message }}</p>
+</section>
+{% endif %}
+
+{% if simulation %}
+<section class="card">
+  <h2>{{ _("Simulated answer") }}</h2>
+  <p class="muted">{{ _("Script: %(script)s", script=_(simulation.script.label)) }}</p>
+  <ol class="assist-thread" role="log" aria-live="polite">
+    <li class="assist-message assist-message--user">
+      <div class="assist-message__parts">
+        <div class="assist-part assist-part--text" data-part="text">
+          <div class="assist-part__body"><p>{{ simulation.message }}</p></div>
+        </div>
+      </div>
+    </li>
+    <li class="assist-message assist-message--assistant">
+      <div class="assist-message__parts">
+        {% for part in simulation.parts %}
+          {% if part.tool %}
+          <details class="assist-part assist-tool" data-part="tool_call" data-state="{{ part.tool.state }}">
+            <summary class="assist-tool__summary">
+              <span class="assist-tool__icon" aria-hidden="true"></span>
+              <span class="assist-tool__title">{{ part.tool.title or part.tool.name }}</span>
+              <span class="assist-tool__hint">{{ part.tool.name }} · {{ part.tool.call_id }}</span>
+              <span class="assist-tool__state">{{ _(part.tool.state_label) }}</span>
+            </summary>
+            <div class="assist-tool__body">
+              {% if part.tool.preview %}<code class="assist-tool__preview">{{ part.tool.preview }}</code>{% endif %}
+            </div>
+          </details>
+          {% elif part.text %}
+          <div class="assist-part assist-part--text" data-part="text">
+            <div class="assist-part__body"><p>{{ part.text }}</p></div>
+          </div>
+          {% else %}
+          <div class="assist-part" data-part="{{ part.kind }}">
+            <div class="assist-part__body"><code>{{ part.kind }}</code></div>
+          </div>
+          {% endif %}
+        {% endfor %}
+      </div>
+    </li>
+  </ol>
+  {% for message in simulation.errors %}
+  <div class="assist-part assist-part--error card error" data-part="error" role="alert">
+    <p><strong>{{ _("Error") }}</strong> {{ message }}</p>
+  </div>
+  {% endfor %}
+  <p class="muted">{{ _("Finish reason: %(reason)s", reason=simulation.finish_reason) }}</p>
+  {% if simulation.saved %}
+  <p class="muted">{{ _("Saved in your sessions.") }} <a href="/playground/sessions/{{ simulation.session_id }}">{{ _("View the stored run") }}</a></p>
+  <form method="post" action="/playground/simulate" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="message" value="{{ simulation.message }}">
+    <input type="hidden" name="script" value="{{ simulation.script.value }}">
+    <button type="submit" class="link-button">{{ _("Replay this run") }}</button>
+  </form>
+  {% else %}
+  <p class="muted">{{ _("This run was not saved.") }}</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
