@@ -19,7 +19,12 @@ import asyncio
 from datetime import datetime, timezone
 from typing import cast
 
-from ..contracts.identity import LocalUserAuditAction, LocalUserStatus, LocalUserView
+from ..contracts.identity import (
+    LocalUserAuditAction,
+    LocalUserListResponse,
+    LocalUserStatus,
+    LocalUserView,
+)
 from ..contracts.principal import PrincipalKey, PrincipalType
 from .module import LlmStorageModule
 from .records import AsyncLocalUserAuditRecord, AsyncLocalUserRecord
@@ -119,6 +124,37 @@ class AsyncUserRepository(AsyncRepository):
                         return self.view(record)
             except Exception as exc:  # noqa: BLE001 - mapped to the normalized envelope
                 raise self.unavailable("local user storage unavailable", exc) from exc
+
+    async def list_users(
+        self,
+        *,
+        status: LocalUserStatus | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> LocalUserListResponse:
+        """One page of local users in stored id order, optionally one status."""
+        try:
+            async with self._storage.connection():
+                count_query = AsyncLocalUserRecord.query()
+                page_query = AsyncLocalUserRecord.query()
+                if status is not None:
+                    count_query = count_query.where(AsyncLocalUserRecord.c.status == status)
+                    page_query = page_query.where(AsyncLocalUserRecord.c.status == status)
+                total = await count_query.count()
+                records = (
+                    await page_query.order_by(AsyncLocalUserRecord.c.id)
+                    .limit(limit)
+                    .offset(offset)
+                    .all()
+                )
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("local user storage unavailable", exc) from exc
+        return LocalUserListResponse(
+            users=tuple(self.view(record) for record in records),
+            limit=limit,
+            offset=offset,
+            total=int(total),
+        )
 
     async def get(self, local_user_id: int) -> LocalUserView | None:
         """One local user by row id, or ``None`` when it does not exist."""

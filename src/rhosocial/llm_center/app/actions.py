@@ -10,6 +10,9 @@ from rhosocial.agentplane.errors import NotFound, PermissionDenied, ServiceUnava
 
 from ..contracts.admin import (
     ModelUpsertInput,
+    ModelVersionIdInput,
+    ModelVersionListInput,
+    ModelVersionListResponse,
     ModelVersionView,
     PriceUpsertInput,
     PriceView,
@@ -51,6 +54,12 @@ from ..contracts.evaluation import (
     EvalSummary,
     EvalSummaryQuery,
 )
+from ..contracts.identity import (
+    LocalUserIdInput,
+    LocalUserListInput,
+    LocalUserListResponse,
+    LocalUserView,
+)
 from ..contracts.inputs import ContractInput
 from ..contracts.models import (
     ChatRequest,
@@ -70,6 +79,7 @@ from ..contracts.tracing import RequestProvenance
 from ..services.async_ import AsyncChatService
 from ..services.delegation import AsyncDelegatedAccessService
 from ..services.embeddings_async import AsyncEmbeddingsService
+from ..services.ports import AsyncCatalogRefresher
 from ..storage.content import AsyncContentRepository
 from ..storage.quota import AsyncQuotaPolicyRepository
 from ..storage.repositories import (
@@ -78,6 +88,7 @@ from ..storage.repositories import (
     AsyncProviderKeyRepository,
     AsyncUsageRepository,
 )
+from ..storage.users import AsyncUserRepository
 from .identity import LocalUserGate
 from .tracing import HttpTrace
 
@@ -89,11 +100,18 @@ class ListModelsInput(ContractInput):
 class ListModelsAction(AsyncAction):
     """Return the provider-neutral model catalog."""
 
-    def __init__(self, service: AsyncChatService) -> None:
+    def __init__(
+        self,
+        service: AsyncChatService,
+        refresher: AsyncCatalogRefresher | None = None,
+    ) -> None:
         self._service = service
+        self._refresher = refresher
 
     async def run(self, ctx: ActionContext) -> ModelCatalogResponse:
         ctx.require_identity()
+        if self._refresher is not None:
+            await self._refresher.refresh()
         return self._service.list_models()
 
 
@@ -174,12 +192,14 @@ class StorageBackedAction(AsyncAction):
         keys: AsyncProviderKeyRepository | None = None,
         policies: AsyncQuotaPolicyRepository | None = None,
         evals: AsyncEvalScoreRepository | None = None,
+        users: AsyncUserRepository | None = None,
     ) -> None:
         self._catalog = catalog
         self._usage = usage
         self._keys = keys
         self._policies = policies
         self._evals = evals
+        self._users = users
 
     def require_catalog(self) -> AsyncCatalogRepository:
         if self._catalog is None:
@@ -205,6 +225,11 @@ class StorageBackedAction(AsyncAction):
         if self._evals is None:
             raise ServiceUnavailable("operational storage is not configured")
         return self._evals
+
+    def require_users(self) -> AsyncUserRepository:
+        if self._users is None:
+            raise ServiceUnavailable("operational storage is not configured")
+        return self._users
 
 
 class UpsertProviderAccountAction(StorageBackedAction):
@@ -343,6 +368,49 @@ class UpsertModelAction(StorageBackedAction):
         return ModelVersionView(id=model_id, price_id=price_id, model=data.model)
 
 
+class ListModelVersionsAction(StorageBackedAction):
+    """List stored model versions for operators, inactive ones included."""
+
+    async def run(self, ctx: ActionContext) -> ModelVersionListResponse:
+        ctx.require_identity()
+        data = ModelVersionListInput.coerce(ctx.input)
+        return await self.require_catalog().list_model_versions(
+            include_inactive=data.include_inactive,
+            limit=data.limit,
+            offset=data.offset,
+        )
+
+
+class GetModelVersionAction(StorageBackedAction):
+    """Fetch one stored model version by ``(model_id, revision)``."""
+
+    async def run(self, ctx: ActionContext) -> ModelVersionView:
+        ctx.require_identity()
+        data = ModelVersionIdInput.coerce(ctx.input)
+        view = await self.require_catalog().get_model_version(data.model_id, data.revision)
+        if view is None:
+            raise NotFound(
+                "model version not found",
+                details={"model_id": data.model_id, "revision": data.revision},
+            )
+        return view
+
+
+class DisableModelVersionAction(StorageBackedAction):
+    """Take one stored model version out of the runtime catalog."""
+
+    async def run(self, ctx: ActionContext) -> ModelVersionView:
+        ctx.require_identity()
+        data = ModelVersionIdInput.coerce(ctx.input)
+        view = await self.require_catalog().disable_model_version(data.model_id, data.revision)
+        if view is None:
+            raise NotFound(
+                "model version not found",
+                details={"model_id": data.model_id, "revision": data.revision},
+            )
+        return view
+
+
 class UpsertPriceAction(StorageBackedAction):
     """Capture one immutable price version."""
 
@@ -408,6 +476,19 @@ class ReadContentAction(AsyncAction):
         data = ContentReadInput.coerce(ctx.input)
         repository = self.require_content()
         principal = PrincipalKey.from_identity(identity)
+        requested = data.principal_filter()
+        cross_principal = identity.has_scope(Scopes.CONTENT_ADMIN)
+        if not requested.is_empty and not requested.matches(principal) and not cross_principal:
+            await repository.audit(
+                principal, action="read", request_id=data.request_id, outcome="denied"
+            )
+            raise PermissionDenied(
+                "filtering content by another principal requires llm.content:admin",
+                details={
+                    "request_id": data.request_id,
+                    "required_scope": Scopes.CONTENT_ADMIN,
+                },
+            )
         owner = await repository.owner_of(data.request_id)
         if owner is None:
             await repository.audit(
@@ -417,7 +498,14 @@ class ReadContentAction(AsyncAction):
                 "no retained content for this request",
                 details={"request_id": data.request_id},
             )
-        cross_principal = identity.has_scope(Scopes.CONTENT_ADMIN)
+        if not requested.is_empty and not requested.matches(owner):
+            await repository.audit(
+                principal, action="read", request_id=data.request_id, outcome="missing"
+            )
+            raise NotFound(
+                "no retained content for this principal and request",
+                details={"request_id": data.request_id},
+            )
         if not owner.same_identity(principal) and not cross_principal:
             await repository.audit(
                 principal, action="read", request_id=data.request_id, outcome="denied"
@@ -426,7 +514,12 @@ class ReadContentAction(AsyncAction):
                 "content belongs to another principal",
                 details={"request_id": data.request_id},
             )
-        view = await repository.load(data.request_id, principal, cross_principal=True)
+        view = await repository.load(
+            data.request_id,
+            principal,
+            cross_principal=True,
+            principal_filter=requested,
+        )
         if view is None:
             await repository.audit(
                 principal, action="read", request_id=data.request_id, outcome="expired"
@@ -455,6 +548,46 @@ class EvalSummaryAction(StorageBackedAction):
         ctx.require_identity()
         query = EvalSummaryQuery.coerce(ctx.input)
         return await self.require_evals().summarize(query)
+
+
+class ListLocalUsersAction(StorageBackedAction):
+    """List the local user identifiers, optionally one status."""
+
+    async def run(self, ctx: ActionContext) -> LocalUserListResponse:
+        data = LocalUserListInput.coerce(ctx.input)
+        return await self.require_users().list_users(
+            status=data.status,
+            limit=data.limit,
+            offset=data.offset,
+        )
+
+
+class GetLocalUserAction(StorageBackedAction):
+    """Fetch one local user by row id."""
+
+    async def run(self, ctx: ActionContext) -> LocalUserView:
+        data = LocalUserIdInput.coerce(ctx.input)
+        view = await self.require_users().get(data.user_id)
+        if view is None:
+            raise NotFound("local user not found", details={"user_id": data.user_id})
+        return view
+
+
+class DisableLocalUserAction(StorageBackedAction):
+    """Disable one local user; the actor is recorded when an identity is present.
+
+    The command is local operator access (the deployment CLI runs with the
+    database credentials), so no credential is required; an identity passed by
+    a richer shell still lands in the audit row.
+    """
+
+    async def run(self, ctx: ActionContext) -> LocalUserView:
+        data = LocalUserIdInput.coerce(ctx.input)
+        actor = PrincipalKey.from_identity(ctx.identity) if ctx.identity is not None else None
+        view = await self.require_users().disable(data.user_id, actor=actor)
+        if view is None:
+            raise NotFound("local user not found", details={"user_id": data.user_id})
+        return view
 
 
 class CreateDelegatedLinkAction(AsyncAction):

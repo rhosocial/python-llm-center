@@ -27,11 +27,12 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   against Keycloak, its session is one HMAC-signed HttpOnly cookie, every POST is
   CSRF-checked, and retained-content reads need step-up and reuse `ReadContentAction`.
   The request log pages show metadata only (the caller's own principal unless
-  `llm.usage:read`), and `/admin/usage` aggregates the same rows into UTC buckets with
-  server-rendered SVG charts and a provider-health table derived from the attempt rows. `/delegated/{token}` is the login-free read-only page of a
-  delegated link: it consumes one use and renders that principal's usage, using our own
-  route (agentplane's delegated pages model an approve/deny/execute flow, not a one-shot
-  read). `/config` is the Web end of the CLI bootstrap: a rotating code gate, the session's
+  `llm.usage:read`, and a principal filter without that scope is refused, not ignored).
+  `/admin/usage` aggregates the same rows into UTC buckets with server-rendered SVG
+  charts and a provider-health table derived from the attempt rows. `/delegated/{token}`
+  is the login-free read-only page of a delegated link: it consumes one use and renders
+  that principal's usage, using our own route (agentplane's delegated pages model an
+  approve/deny/execute flow, not a one-shot read). `/config` is the Web end of the CLI bootstrap: a rotating code gate, the session's
   IP allowlist, a short-lived signed cookie and CSRF-checked settings forms that write
   `llm_system_settings` with an audit row. Styles come from the shared `rhosocial-webui`
   design system, mounted at `/static/webui` (or a CDN base from
@@ -77,6 +78,21 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - The storage seam is async-only on purpose: it is consumed only by async dispatch and
   the async PostgreSQL pool, and the CLI has no DB. Do not add a sync twin just for
   symmetry; document any new asymmetry in the class docstring.
+- Catalog modes: `LLM_CENTER_CATALOG_MODE=env` (default) builds the catalog from the
+  `LLM_CENTER_*` configuration; `db` resolves the active provider account, its active key
+  version and the enabled model versions through `CatalogResolver` (short TTL plus explicit
+  invalidation, never an environment fallback). Storage keeps only the provider secret's
+  reference/fingerprint/version; a `ProviderSecretResolver` reads the material from the
+  secret store. `llm-center-db config import-env` is the idempotent env-to-db bootstrap.
+  Development runs with `env`; deployments set `db`.
+- Playground sessions are the Web playground's own conversational state, not request
+  copies: `llm_playground_sessions` / `llm_playground_messages` (migration 11) belong to
+  one owner principal, advance under a `revision` optimistic lock, and are archived or
+  deleted by that owner. The per-call copies stay separate: `llm_requests` (+ attempts,
+  ledger) and retained content in `llm_content_records` are immutable call records with
+  their own TTL, while a playground session is a user-editable transcript over model
+  calls. Neither side reads the other's tables and their retention policies never
+  interact.
 
 ## Contract rules
 
@@ -247,6 +263,14 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   `llm.delegated:create`; `delegated.usage` is deliberately anonymous
   (`credential="none"`, no scopes) because its body token is the credential. Without
   storage the actions answer 503; never let them pass.
+- Read-only administration queries take an exact, bounded principal filter
+  (`principal_issuer` / `principal_subject`: equality against the stored opaque key, at
+  most 200 characters, no wildcard) on usage summaries, the request log and content
+  reads. The filter narrows rows; it grants nothing. Usage and request-log filters
+  require `llm.usage:read`, and a content filter naming another principal requires
+  `llm.content:admin`; a caller without the scope is refused (403), never silently
+  narrowed. User profiles are still never read: the filter matches only the opaque key
+  in `llm` tables.
 - Schema changes go through `LlmMigrator` and `llm-center-db migrate`; never ad-hoc DDL in a
   request path. `provision()` is only for tests/bootstrap.
 - Content retention is governed and off by default (`LLM_CENTER_CONTENT_RETENTION=off`;

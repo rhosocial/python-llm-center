@@ -243,6 +243,33 @@ directory, so every credential is rejected. With it configured, `LlmCenterApp` v
 bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer, audience
 (default `llm-center`) and optional JWKS URI.
 
+### Catalog modes
+
+`LLM_CENTER_CATALOG_MODE` decides where the runtime provider and model catalog come from:
+
+- `env` (default, development): one provider account and one model from the
+  `LLM_CENTER_PROVIDER_*` / `LLM_CENTER_MODEL_*` variables, exactly as before.
+- `db` (deployments): the active provider account, its active key version and the enabled
+  model versions are read from operational storage through `CatalogResolver`. The account
+  row supplies the protocol, base URL and key *reference*; the secret material is resolved
+  by a `ProviderSecretResolver` (`env:NAME` references by default, a KMS in production), and
+  the model catalog is built from `llm_model_versions` plus their price versions. A short
+  TTL caches the resolved snapshot (5 s by default) and `invalidate()` drops it immediately
+  after a management operation -- no polling loop. Missing account, key or model is an
+  explicit `service_unavailable` (503); `db` mode never falls back to the environment.
+
+Bootstrap a database-managed deployment by importing the environment once:
+
+```powershell
+llm-center-db migrate --create-schema
+llm-center-db config import-env
+```
+
+`config import-env` idempotently upserts the provider account, its key version and the
+catalog model with its price. It stores only the key reference, fingerprint and version --
+never the key. Then set `LLM_CENTER_CATALOG_MODE=db` and keep the secret itself available
+to the configured `ProviderSecretResolver`.
+
 ### Surfaces
 
 | Surface | Endpoint / tool | Notes |
@@ -331,8 +358,9 @@ REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session k
   filters (time window, model, status) and offset pagination; `/requests/{request_id}`
   shows one request's full metadata (principal, binding, token counts, cost, latency,
   time to first token, fallback count). A caller with `llm.usage:read` may filter across
-  principals. The log pages never show content: only a session that also has
-  `llm.content:read` gets the link to the step-up content page.
+  principals; a caller without it that passes a principal filter gets a 403 page instead
+  of a silently rewritten query. The log pages never show content: only a session that
+  also has `llm.content:read` gets the link to the step-up content page.
 - **Usage**: `/admin/usage` (scope `llm.usage:read`) aggregates the request rows into UTC
   hour or day buckets over a bounded window (last 7 days by default, at most 90), with
   totals, per-model and per-status tables, a provider-health table (attempts, failures,
@@ -528,6 +556,8 @@ models on SQLite.
 | `llm_system_settings` | stored deployment settings, one row per registry key; secret values are AES-GCM envelopes |
 | `llm_config_audit` | configuration events (`set`/`unset`/`session_started`/`session_completed`), never a secret value |
 | `llm_config_sessions` | CLI-started Web configuration sessions: encrypted code secret, IP allowlist, expiry, completion |
+| `llm_playground_sessions` | Web playground conversations: owner principal, title, model, context summary, revision, archive time (migration 11) |
+| `llm_playground_messages` | one row per playground turn: session, sequence, role, assist parts, model, trace id, token count |
 | `llm_schema_migrations` | applied migration versions (the migrator's history) |
 
 Guarantees and boundaries:
@@ -596,6 +626,14 @@ Semantics:
 - Every content row carries the requester key `(issuer, subject, type)` plus the presenting
   `client_id` and trace id as audit metadata. Reads are principal-scoped; cross-principal
   reads need `llm.content:admin` and are audited. No usernames, emails or roles are stored.
+  A read may carry an exact principal filter (`principal_issuer` / `principal_subject`,
+  equality only, no wildcard); naming another principal requires `llm.content:admin`, and
+  a caller without it is refused instead of having the filter ignored.
+- Playground sessions are not content records: `llm_playground_sessions` and
+  `llm_playground_messages` hold the owner's editable conversation (revision-checked
+  appends, archive/delete by the owner) while this retention policy governs immutable
+  per-call copies. The two lifecycles are independent and neither table is read by the
+  other's code.
 - Replay: a completed idempotency key returns the stored response without calling the
   provider, recording a second request or billing again. Missing/expired content falls back
   to `conflict`; a storage or decryption failure is `service_unavailable`, never a silent
@@ -692,6 +730,11 @@ never prompts, responses or credentials.
 `LLM_CENTER_PROVIDER_NAME`, `LLM_CENTER_PROVIDER_PROTOCOL`
 (`openai_chat` | `openai_responses` | `anthropic_messages`), `LLM_CENTER_PROVIDER_BASE_URL`,
 `LLM_CENTER_PROVIDER_API_KEY` (kept as `SecretStr`),
+`LLM_CENTER_CATALOG_MODE` (`env` | `db`; development default `env`, deployments set `db`),
+`LLM_CENTER_PROVIDER_ID` (known-provider id for `config import-env`; empty derives it from
+the provider name, falling back to `custom`), `LLM_CENTER_PROVIDER_KEY_REFERENCE` (where the
+secret lives; default `env:LLM_CENTER_PROVIDER_API_KEY`) and
+`LLM_CENTER_PROVIDER_KEY_VERSION` (key version label, default `1`),
 `LLM_CENTER_MAX_TOKENS_FIELD` (`max_completion_tokens` | `max_tokens`),
 `LLM_CENTER_ANTHROPIC_VERSION`, `LLM_CENTER_MODEL_ID`,
 `LLM_CENTER_UPSTREAM_MODEL`, `LLM_CENTER_MODEL_REVISION`,
@@ -731,6 +774,7 @@ llm-center-db migrate --create-schema
 llm-center-db inspect
 llm-center-db partitions --months-ahead 2
 llm-center-db purge-content
+llm-center-db config import-env
 llm-center-db drop
 ```
 

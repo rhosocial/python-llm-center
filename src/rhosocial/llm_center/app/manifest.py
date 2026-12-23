@@ -24,6 +24,7 @@ from rhosocial.agentplane.registry import (
 
 from .. import __version__
 from ..contracts.delegation import DelegatedScopePolicy
+from ..contracts.models import ModelDescriptor
 from ..contracts.scopes import Scopes
 from .config import LlmCenterConfig
 
@@ -118,7 +119,16 @@ class LlmCenterManifest:
         cls,
         config: LlmCenterConfig,
         specs: Iterable[ActionSpec] | None = None,
+        *,
+        models: tuple[ModelDescriptor, ...] | None = None,
     ) -> AppManifest:
+        """Build the manifest; ``models`` overrides the configured catalog.
+
+        A deployment whose catalog lives in storage passes the resolved
+        descriptors, so the manifest never advertises environment models it
+        does not serve. ``None`` keeps the configured catalog (env mode).
+        """
+        descriptors = config.catalog().models if models is None else models
         entry_points: dict[str, str] = {}
         health: dict[str, str] = {}
         if config.public_base_url:
@@ -186,7 +196,7 @@ class LlmCenterManifest:
                     "usage": "input-only",
                     "models": [
                         descriptor.id
-                        for descriptor in config.catalog().models
+                        for descriptor in descriptors
                         if descriptor.capabilities.embeddings
                     ],
                 },
@@ -196,7 +206,7 @@ class LlmCenterManifest:
                     "provider_required": True,
                     "models": [
                         descriptor.id
-                        for descriptor in config.catalog().models
+                        for descriptor in descriptors
                         if descriptor.capabilities.rerank
                     ],
                 },

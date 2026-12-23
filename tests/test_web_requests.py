@@ -800,6 +800,19 @@ async def test_admin_can_filter_the_request_log_by_principal(
     assert f"#{mine}" not in filtered
 
 
+async def test_request_list_refuses_principal_filters_without_the_scope(
+    storage: LlmStorageModule,
+) -> None:
+    await seed_request(storage, subject="user-1")
+    client = signed_in_client(
+        build_app(storage=storage),
+        make_session(make_identity(subject="user-1")),
+    )
+    response = client.get("/requests?principal_subject=user-2")
+    assert response.status_code == 403
+    assert Scopes.USAGE_READ in response.text
+
+
 async def test_request_list_pagination_links(storage: LlmStorageModule) -> None:
     ids = [
         await seed_request(storage, created_at=MOMENT + timedelta(hours=index))

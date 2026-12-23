@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from ..contracts.catalog import ModelCatalog
+from ..contracts.catalog import CatalogPort
 from ..contracts.cost import CostCalculator
 from ..contracts.deadline import Deadline
 from ..contracts.errors import DeadlineExceeded, UpstreamTimeout, UpstreamUnavailable
@@ -30,12 +30,12 @@ class EmbeddingsService:
     never touches the database.
     """
 
-    def __init__(self, catalog: ModelCatalog, provider: EmbeddingsProvider) -> None:
+    def __init__(self, catalog: CatalogPort, provider: EmbeddingsProvider) -> None:
         self._catalog = catalog
         self._provider = provider
 
     @property
-    def catalog(self) -> ModelCatalog:
+    def catalog(self) -> CatalogPort:
         return self._catalog
 
     @property
