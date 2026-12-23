@@ -22,7 +22,7 @@ from ..contracts.errors import (
     UpstreamTimeout,
     UpstreamUnavailable,
 )
-from ..contracts.models import Base64Source, InputPart, TextPart, Usage
+from ..contracts.models import Base64Source, InputPart, MediaPart, TextPart, Usage
 from .base import ProviderDelta
 
 
@@ -102,9 +102,8 @@ class WireCodec:
             "part_type": part.type,
             "provider": provider,
         }
-        source = getattr(part, "source", None)
-        if source is not None:
-            details["source"] = source.type
+        if isinstance(part, MediaPart):
+            details["source"] = part.source.type
         raise InvalidRequest("provider cannot represent the content part", details=details)
 
     @classmethod

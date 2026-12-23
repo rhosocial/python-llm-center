@@ -48,8 +48,13 @@ from .ports import (
 logger = logging.getLogger(__name__)
 
 
-class RequestAccounting:
-    """Pure helpers shared by the chat and embeddings accounting paths."""
+class RequestAccountingBase:
+    """Track-neutral helpers shared by the chat and embeddings accounting paths.
+
+    It performs no I/O and owns no ports, so neither track depends on the
+    other: a sync or async implementation inherits these helpers and keeps
+    its own port types and methods.
+    """
 
     @staticmethod
     def fingerprint(request: BaseModel) -> str:
@@ -81,7 +86,7 @@ class RequestClaim(BaseModel):
         return self.replay is not None
 
 
-class AsyncRequestAccounting(RequestAccounting):
+class AsyncRequestAccounting(RequestAccountingBase):
     """Claim, reserve, record and settle one request through the ports."""
 
     def __init__(
@@ -378,7 +383,7 @@ class EmbeddingsClaim(BaseModel):
         return self.claim_id is not None
 
 
-class AsyncEmbeddingsAccounting(RequestAccounting):
+class AsyncEmbeddingsAccounting(RequestAccountingBase):
     """Claim, reserve, record and settle one embeddings request.
 
     Embeddings have no output side and nothing to replay: a completed

@@ -1218,9 +1218,8 @@ class PlaygroundBoundaryOption(BaseModel):
     def snippet_of(cls, message: PlaygroundMessage) -> str:
         """The first readable line of a message, shortened for an option."""
         for part in message.parts:
-            text = getattr(part, "text", "")
-            if text:
-                return " ".join(text.split())[:60]
+            if isinstance(part, (assist.TextPart, assist.ReasoningPart)) and part.text:
+                return " ".join(part.text.split())[:60]
         return ""
 
     @classmethod
