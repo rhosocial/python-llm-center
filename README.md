@@ -250,7 +250,7 @@ storage = await LlmStorageModule.create(
 )
 center = LlmCenterApp.build(storage=storage)
 fastapi_app = center.fastapi()          # REST + SSE + probes + manifest
-mcp_app = center.mcp_asgi_app()         # MCP transport (served at the origin root)
+mcp_app = center.self_service_mcp_asgi_app()  # fourth surface (served at the origin root)
 shell = center.cli_shell()              # agentplane CLI shell
 ```
 
@@ -266,6 +266,31 @@ the origin root and each tool returns 403 `insufficient_scope` for its own scope
 `LLM_CENTER_IDENTITY_RESOURCE` defaults to `<LLM_CENTER_PUBLIC_URL>/mcp`. The legacy
 `LLM_CENTER_KEYCLOAK_ISSUER` / `_AUDIENCE` / `_JWKS_URI` and `LLM_CENTER_PUBLIC_BASE_URL`
 names remain documented aliases, read only when the canonical name is absent.
+
+### The self-service MCP surface
+
+`llm-center-mcp` is a fourth surface with one narrow purpose: a signed-in caller asks
+about **itself**. It exposes exactly three read-only tools and nothing else:
+
+| tool | answer | scope |
+|---|---|---|
+| `llm_models_list` | the model catalog the caller may use | `llm.models:read` |
+| `llm_usage_summary` | the caller's own requests, tokens and cost (optional time window) | `llm.usage:read` |
+| `llm_limits_status` | the caller's fixed-window request limit and effective token quota, with this window's usage | `llm.usage:read` |
+
+The surface is a filter over the application's own `ActionSpec`s
+(`LlmCenterApp.SELF_SERVICE_ACTION_IDS`): no chat, embeddings, provider or key management
+is mounted, and no write action at all. Its `ServiceConfig` therefore advertises only
+`llm.models:read` and `llm.usage:read`. The tools take no principal argument — the identity
+is the verified token's `sub` — so one caller cannot ask about another.
+
+`serve.py:create_mcp_asgi()` is the zero-argument factory for this surface (run it with
+`uvicorn rhosocial.llm_center.serve:create_mcp_asgi --factory`). A connection pool can only
+be opened inside an event loop, and the application needs the pool, so the factory returns a
+lifespan wrapper: on startup it opens the storage module, builds the application from it and
+starts the application's own lifespan; on shutdown it stops that lifespan and closes the
+pool. `create_app()` (REST/SSE/Web) uses the same wrapper, so both surfaces are
+storage-backed instead of answering 503.
 
 ### Catalog modes
 

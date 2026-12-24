@@ -104,6 +104,16 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - P0 capability: `chat` (text + tool calling + tool results) and model catalog.
   REST streams via SSE; MCP is non-streaming. The center never executes tools and does not
   read MCP tool lists.
+- The **self-service MCP surface** (`llm-center-mcp`, `serve.py:create_mcp_asgi()`) is a
+  narrow fourth surface: a caller asks about itself, never about the deployment or another
+  principal. It exposes exactly `models.list`, `usage.self` and `limits.status`
+  (`LlmCenterApp.SELF_SERVICE_ACTION_IDS`) as `llm_models_list`, `llm_usage_summary` and
+  `llm_limits_status`, under `llm.models:read` and `llm.usage:read` only, and the
+  `ServiceConfig.tool_scopes` / discovery vocabulary are derived from that filtered set. No
+  chat, embeddings, provider/key administration or write action may be mounted there; the
+  self-only inputs carry no principal field (identity is the token's `sub`). Both
+  deployment factories open storage in their ASGI lifespan, because the pool can only exist
+  inside an event loop while the application needs the pool.
 - Operation families beyond chat: `embeddings` (batch of texts, `InputUsage` with input
   tokens only -- never fabricated output tokens, OpenAI-compatible adapter, REST + MCP
   action, no streaming), `rerank` (contracts, provider protocols and services only; no wire

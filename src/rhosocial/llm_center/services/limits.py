@@ -40,6 +40,14 @@ class InMemoryRateLimiter:
             self.sweep(slot[1])
         return count <= limit.limit
 
+    def used(self, key: str, limit: RateLimit) -> int:
+        """Requests already counted in the current window, without counting one.
+
+        Read-only, so a status report never consumes the allowance it reports.
+        Pure bookkeeping on the process's own counters, hence synchronous.
+        """
+        return self._windows.get((key, int(self._clock() // limit.window_seconds)), 0)
+
     def sweep(self, current_window: int) -> None:
         """Drop counters of windows older than the current one."""
         for slot in [item for item in self._windows if item[1] < current_window]:
