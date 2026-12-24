@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 from babel.messages.pofile import read_po
+from ddl_support import SchemaApplier
 from fastapi.testclient import TestClient
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
@@ -78,7 +79,7 @@ async def storage(tmp_path: Path) -> AsyncIterator[LlmStorageModule]:
         schema=None,
     )
     try:
-        await module.provision()
+        await SchemaApplier.provision_module(module)
         yield module
     finally:
         await module.close()

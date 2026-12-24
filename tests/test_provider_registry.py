@@ -1,10 +1,10 @@
 # tests/test_provider_registry.py
 
-"""Provider registry: known catalog, account lifecycle, scopes and migrations.
+"""Provider registry: known catalog, account lifecycle, scopes and provisioning.
 
 Storage tests run the real repositories on an in-process SQLite database; the
-migration test proves both paths: a fresh database (tables already carry the
-columns, so the ALTER is skipped) and a v1/v2 database (columns are added).
+provisioning test proves both paths: a fresh database (tables already carry the
+columns, so the ALTER is skipped) and an older database (columns are added back).
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ddl_support import SchemaApplier
 from pydantic import ValidationError
 from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
 from rhosocial.activerecord.backend.impl.sqlite.config import SQLiteConnectionConfig
@@ -36,7 +37,6 @@ from rhosocial.llm_center.providers.base import (
     ProviderReply,
 )
 from rhosocial.llm_center.storage import AsyncCatalogRepository, LlmStorageModule
-from rhosocial.llm_center.storage.migrations import LlmMigrator
 
 CONFIG = LlmCenterConfig.from_env({})
 
@@ -53,12 +53,6 @@ class FakeProvider:
             yield delta
 
 
-class HistoricalMigrator(LlmMigrator):
-    """A v1/v2-era migrator: the schema before the provider columns existed."""
-
-    MIGRATIONS = LlmMigrator.MIGRATIONS[:2]
-
-
 @pytest.fixture
 async def storage(tmp_path: Path) -> AsyncIterator[LlmStorageModule]:
     module = await LlmStorageModule.create(
@@ -66,7 +60,7 @@ async def storage(tmp_path: Path) -> AsyncIterator[LlmStorageModule]:
         schema=None,
     )
     try:
-        await module.provision()
+        await SchemaApplier.provision_module(module)
         yield module
     finally:
         await module.close()
@@ -371,32 +365,14 @@ async def test_provider_reads_without_storage_fail_closed() -> None:
         await app.application.dispatch("providers.list", ActionContext(input={}, identity=reader()))
 
 
-async def test_fresh_database_migrates_without_duplicate_columns(tmp_path: Path) -> None:
+async def test_fresh_database_provisions_without_duplicate_columns(tmp_path: Path) -> None:
     module = await LlmStorageModule.create(
         lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(tmp_path / "fresh.db"))),
         schema=None,
     )
     try:
-        assert await module.migrate() == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
-        assert await module.migrate() == ()
-        assert await module.migration_versions() == {
-            1,
-            2,
-            3,
-            4,
-            5,
-            6,
-            7,
-            8,
-            9,
-            10,
-            11,
-            12,
-            13,
-            14,
-            15,
-            16,
-        }
+        await SchemaApplier.provision_module(module)
+        await SchemaApplier.provision_module(module)
         async with module.connection() as backend:
             columns = {
                 info.name
@@ -413,9 +389,9 @@ async def test_existing_database_gains_provider_columns(tmp_path: Path) -> None:
         schema=None,
     )
     try:
+        await SchemaApplier.provision_module(module)
         async with module.connection() as backend:
-            assert await HistoricalMigrator(backend, schema=None).migrate() == (1, 2)
-            # Rebuild the v1/v2 shape: the table predates the new columns.
+            # Rebuild the pre-provider-column shape: the table predates them.
             await backend.execute('ALTER TABLE "llm_provider_accounts" DROP COLUMN "protocol"')
             await backend.execute('ALTER TABLE "llm_provider_accounts" DROP COLUMN "display_name"')
             backend.introspector.clear_cache()
@@ -426,25 +402,7 @@ async def test_existing_database_gains_provider_columns(tmp_path: Path) -> None:
         assert "protocol" not in old_columns
         assert "display_name" not in old_columns
 
-        assert await module.migrate() == (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
-        assert await module.migration_versions() == {
-            1,
-            2,
-            3,
-            4,
-            5,
-            6,
-            7,
-            8,
-            9,
-            10,
-            11,
-            12,
-            13,
-            14,
-            15,
-            16,
-        }
+        await SchemaApplier.provision_module(module)
         async with module.connection() as backend:
             upgraded = {
                 info.name
@@ -455,6 +413,6 @@ async def test_existing_database_gains_provider_columns(tmp_path: Path) -> None:
             }
         assert {"protocol", "display_name"} <= upgraded
         assert {"local_user_id", "caller_app_id", "parent_request_id"} <= request_columns
-        assert await module.migrate() == ()
+        await SchemaApplier.provision_module(module)
     finally:
         await module.close()

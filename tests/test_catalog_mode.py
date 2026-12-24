@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import pytest
+from ddl_support import SchemaApplier
 from pydantic import SecretStr
 from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
 from rhosocial.activerecord.backend.impl.sqlite.config import SQLiteConnectionConfig
@@ -89,7 +90,7 @@ async def storage(tmp_path: Path) -> AsyncIterator[LlmStorageModule]:
         schema=None,
     )
     try:
-        await module.provision()
+        await SchemaApplier.provision_module(module)
         yield module
     finally:
         await module.close()
@@ -464,6 +465,14 @@ async def test_database_cli_imports_environment_idempotently(
     monkeypatch.setenv("LLM_CENTER_PROVIDER_API_KEY", SECRET)
     monkeypatch.setenv("LLM_CENTER_MODEL_ID", "cli-model")
     monkeypatch.setenv("LLM_CENTER_UPSTREAM_MODEL", "cli-upstream")
+    bootstrap = await LlmStorageModule.create(
+        lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(database))),
+        schema="main",
+    )
+    try:
+        await SchemaApplier.provision_module(bootstrap, schema="main")
+    finally:
+        await bootstrap.close()
     cli = DatabaseCli(
         backend_factory=lambda settings: AsyncSQLiteBackend(
             SQLiteConnectionConfig(database=str(database))
@@ -471,7 +480,6 @@ async def test_database_cli_imports_environment_idempotently(
     )
     parser = cli.build_parser()
     assert parser.parse_args(["config", "import-env"]).config_command == "import-env"
-    assert await cli.run(parser.parse_args(["migrate"])) == 0
     assert await cli.run(parser.parse_args(["config", "import-env"])) == 0
     assert await cli.run(parser.parse_args(["config", "import-env"])) == 0
 
