@@ -11,15 +11,24 @@ declarations.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import time
+from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from ddl_support import SchemaApplier
 from fastapi.testclient import TestClient
+from mcp.server.auth.middleware.auth_context import auth_context_var
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from mcp.server.auth.provider import AccessToken
 from mcp.server.transport_security import TransportSecuritySettings
+from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
+from rhosocial.activerecord.backend.impl.sqlite.config import SQLiteConnectionConfig
 from rhosocial.agentplane.errors import ConfigurationError
 from rhosocial.agentplane.security.base import Principal
 from rhosocial.agentplane.security.jwks import AsyncJwksCache
@@ -29,6 +38,8 @@ from rhosocial.llm_center.app.application import LlmCenterApp
 from rhosocial.llm_center.app.config import LlmCenterConfig
 from rhosocial.llm_center.app.verification import LlmCenterVerifier
 from rhosocial.llm_center.contracts.scopes import Scopes
+from rhosocial.llm_center.serve import Deployment
+from rhosocial.llm_center.storage.module import LlmStorageModule
 
 ISSUER = "https://id.example.test/realms/rhosocial"
 PUBLIC = "https://llm.example.test"
@@ -365,14 +376,172 @@ def test_a_token_without_the_tools_scope_is_a_403() -> None:
     assert f'scope="{Scopes.CHAT_INVOKE}"' in challenge
 
 
-def test_the_zero_argument_mcp_factory_serves_the_document(
+def test_the_zero_argument_factories_return_storage_owned_surfaces(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     for name, value in CANONICAL.items():
         monkeypatch.setenv(name, value)
-    from rhosocial.llm_center.serve import create_mcp_asgi
+    from rhosocial.llm_center.serve import StorageLifespan, create_app, create_mcp_asgi
 
-    client = TestClient(create_mcp_asgi())
-    document = client.get("/.well-known/oauth-protected-resource")
+    # The factories cannot open a pool synchronously, so they hand the server
+    # a lifespan wrapper rather than a finished application.
+    assert isinstance(create_mcp_asgi(), StorageLifespan)
+    assert isinstance(create_app(), StorageLifespan)
+
+
+# ---- the fourth surface: the caller's own view --------------------------
+
+
+class FakeStorage:
+    """A storage module stand-in: no rows, and a shutdown counter."""
+
+    def __init__(self) -> None:
+        self.close_calls = 0
+
+    @contextlib.asynccontextmanager
+    async def connection(self, timeout: float = 1.0) -> AsyncIterator[None]:
+        yield None
+
+    async def close(self) -> None:
+        self.close_calls += 1
+
+
+class FakeStorageOpener:
+    """The deployment's pool opener, replaced so no database is touched."""
+
+    def __init__(self) -> None:
+        self.opened: list[FakeStorage] = []
+
+    async def __call__(self) -> FakeStorage:
+        storage = FakeStorage()
+        self.opened.append(storage)
+        return storage
+
+
+def deployed(opener: FakeStorageOpener | None = None) -> Deployment:
+    return Deployment.from_env(CANONICAL, open_storage=opener or FakeStorageOpener())
+
+
+def test_the_self_service_factory_opens_and_closes_storage() -> None:
+    opener = FakeStorageOpener()
+    surface = deployed(opener).self_service_mcp()
+    with TestClient(surface) as client:
+        assert len(opener.opened) == 1
+        assert surface.storage is opener.opened[0]
+        assert surface.center is not None
+        assert client.get("/.well-known/oauth-protected-resource").status_code == 200
+    assert opener.opened[0].close_calls == 1
+    assert surface.storage is None
+    assert surface.center is None
+    assert surface.application is None
+
+
+def self_service_center() -> LlmCenterApp:
+    return deployed().build_center(FakeStorage())
+
+
+def self_service_tools(center: LlmCenterApp) -> dict[str, Any]:
+    return center.self_service_mcp_server()._tool_manager._tools
+
+
+def test_the_fourth_surface_exposes_only_the_caller_scoped_tools() -> None:
+    center = self_service_center()
+    tools = set(self_service_tools(center))
+    assert tools == {"llm_models_list", "llm_usage_summary", "llm_limits_status"}
+    assert set(center.self_service_tool_scopes()) == tools
+
+    forbidden = {
+        "llm_chat",
+        "llm_embeddings",
+        "llm_providers_upsert",
+        "llm_providers_list",
+        "llm_models_upsert",
+        "llm_evals_record",
+        "llm_delegated_usage",
+    }
+    assert forbidden & tools == set()
+
+    for spec in center.self_service_application.actions:
+        assert spec.spec.effect == "read"
+        assert spec.spec.scopes
+    assert center.self_service_tool_scopes()["llm_usage_summary"] == Scopes.USAGE_READ
+    assert center.self_service_tool_scopes()["llm_limits_status"] == Scopes.USAGE_READ
+    assert center.self_service_tool_scopes()["llm_models_list"] == Scopes.MODELS_READ
+
+
+def test_a_chat_tool_is_not_registered_and_is_refused_without_executing() -> None:
+    center = self_service_center()
+    assert "llm_chat" not in self_service_tools(center)
+    client = TestClient(center.self_service_mcp_asgi_app(transport_security=TEST_TRANSPORT))
+    response = client.post(
+        "/mcp",
+        json=tool_call("llm_chat"),
+        headers=call_headers("llm_chat", "token"),
+    )
+    assert response.status_code == 403
+    assert response.json()["error"] == "insufficient_scope"
+    assert "llm_chat" in response.headers["www-authenticate"]
+
+
+def test_the_fourth_surface_advertises_the_reduced_scope_vocabulary() -> None:
+    opener = FakeStorageOpener()
+    surface = deployed(opener).self_service_mcp()
+    with TestClient(surface) as client:
+        document = client.get("/.well-known/oauth-protected-resource")
     assert document.status_code == 200
-    assert document.json()["resource"] == f"{PUBLIC}/mcp"
+    payload = document.json()
+    assert payload["resource"] == f"{PUBLIC}/mcp"
+    assert payload["authorization_servers"] == [ISSUER]
+    assert payload["resource_name"] == "LLM Center (self-service)"
+    assert set(payload["scopes_supported"]) == {Scopes.MODELS_READ, Scopes.USAGE_READ}
+    assert opener.opened[0].close_calls == 1
+
+
+@pytest.fixture
+async def sqlite_storage(tmp_path: Path) -> AsyncIterator[LlmStorageModule]:
+    """An in-process SQLite database with the operational schema applied."""
+    module = await LlmStorageModule.create(
+        lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(tmp_path / "llm.db"))),
+        schema=None,
+    )
+    try:
+        await SchemaApplier.provision_module(module)
+        yield module
+    finally:
+        await module.close()
+
+
+async def test_the_self_service_tools_answer_over_storage(
+    sqlite_storage: LlmStorageModule,
+) -> None:
+    config = LlmCenterConfig.from_env(
+        {
+            **CANONICAL,
+            "LLM_CENTER_RATE_LIMIT": "10/minute",
+            "LLM_CENTER_QUOTA_WINDOW_TOKENS": "1000",
+        }
+    )
+    center = LlmCenterApp.build(config=config, storage=sqlite_storage)
+    tools = center.self_service_mcp_server()._tool_manager._tools
+    token = auth_context_var.set(
+        AuthenticatedUser(AccessToken(token="t", client_id="caller", scopes=[Scopes.USAGE_READ]))
+    )
+    try:
+        usage = await tools["llm_usage_summary"].fn()
+        limits = await tools["llm_limits_status"].fn()
+    finally:
+        auth_context_var.reset(token)
+
+    # With storage the answer is a real (empty) ledger, not a 503.
+    assert usage["requests"] == 0
+    assert usage["input_tokens"] == 0
+    assert limits["rate"]["limit"] == 10
+    assert limits["rate"]["window_seconds"] == 60
+    # Both tool calls went through the shared request limiter, so the status
+    # read sees itself and the usage read before it.
+    assert limits["rate"]["used"] == 2
+    assert limits["rate"]["remaining"] == 8
+    assert limits["quota"]["enabled"] is True
+    assert limits["quota"]["limit_tokens"] == 1000
+    assert limits["quota"]["used_tokens"] == 0
+    assert limits["quota"]["remaining_tokens"] == 1000

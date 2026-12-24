@@ -105,6 +105,7 @@ from ..contracts.models import (
 from ..contracts.principal import PrincipalKey
 from ..contracts.providers import KnownProviderCatalogResponse, KnownProviderListInput
 from ..contracts.scopes import Scopes
+from ..contracts.self_service import LimitsStatus, LimitsStatusInput, SelfUsageQuery
 from ..contracts.tracing import RequestProvenance
 from ..providers.base import AsyncChatProvider, AsyncEmbeddingsProvider
 from ..providers.openai.embeddings_async_ import AsyncOpenAICompatibleEmbeddingsProvider
@@ -156,6 +157,7 @@ from .actions import (
     GetLocalUserAction,
     GetModelVersionAction,
     GetProviderAccountAction,
+    LimitsStatusAction,
     ListDelegatedLinksAction,
     ListKnownProvidersAction,
     ListLocalUsersAction,
@@ -192,6 +194,11 @@ from .verification import CredentialSources
 class LlmCenterApp:
     """One assembled LLM-center application with its protocol deployment shapes."""
 
+    #: The exact tool set of the self-service surface, by action id. Written down
+    #: once so "what does that surface expose" has one answer, and checked against
+    #: the assembled specs so it cannot drift.
+    SELF_SERVICE_ACTION_IDS = ("models.list", "usage.self", "limits.status")
+
     def __init__(
         self,
         *,
@@ -204,6 +211,7 @@ class LlmCenterApp:
         application: AsyncApplication,
         metrics: MetricsPort,
         credential_source: Any = None,
+        self_service_application: AsyncApplication | None = None,
         content: AsyncContentRepository | None = None,
         limiter: InMemoryRateLimiter | None = None,
         rate_limit: RateLimit | None = None,
@@ -225,6 +233,7 @@ class LlmCenterApp:
         self._embeddings_service = embeddings_service
         self._resolver = resolver
         self._credential_source = credential_source
+        self._self_service_application = self_service_application
         self._application = application
         self._metrics = metrics
         self._content = content
@@ -285,6 +294,15 @@ class LlmCenterApp:
     @property
     def application(self) -> AsyncApplication:
         return self._application
+
+    @property
+    def self_service_application(self) -> AsyncApplication:
+        """The filtered application whose actions the fourth surface exposes."""
+        if self._self_service_application is None:
+            raise ConfigurationError(
+                "this application was assembled without a self-service surface"
+            )
+        return self._self_service_application
 
     @property
     def metrics(self) -> MetricsPort:
@@ -639,6 +657,46 @@ class LlmCenterApp:
                 "command": acommand_surface(name="command"),
             },
         )
+        self_service_usage = UsageSummaryAction(usage=usage_repository, self_only=True)
+        quota_windows = AsyncQuotaRepository(storage) if storage is not None else None
+        quota_resolver = (
+            QuotaPolicyResolver(quota_policies, settings.quota_policy())
+            if quota_policies is not None
+            else None
+        )
+        limits_status = LimitsStatusAction(
+            rate_limit=rate_limit,
+            limiter=limiter,
+            policy=quota_resolver,
+            default_quota=settings.quota_policy(),
+            windows=quota_windows,
+        )
+        self_service_specs = cls.self_service_specs(
+            mounted={mounted.spec.id: mounted.spec for mounted in application.actions},
+            usage=self_service_usage,
+            limits=limits_status,
+        )
+        self_service_application = AsyncApplication(
+            title=settings.name,
+            settings=None,
+            container=AsyncContainer(),
+            # A distinct surface name: these tools answer questions about the
+            # caller itself, never about the deployment or another principal.
+            actions=tuple(
+                AsyncMountedAction(spec=spec, surface="self") for spec in self_service_specs
+            ),
+            surfaces={
+                "self": arest_surface(
+                    access=AccessConfig(
+                        resolver=principal_resolver,
+                        limiter=limiter,
+                        default_rate=rate_limit,
+                    ),
+                    logging=LoggingConfig(),
+                    name="self",
+                ),
+            },
+        )
         return cls(
             config=settings,
             catalog=models,
@@ -648,6 +706,7 @@ class LlmCenterApp:
             resolver=principal_resolver,
             credential_source=credential_source,
             application=application,
+            self_service_application=self_service_application,
             metrics=metrics_port,
             content=content,
             limiter=limiter,
@@ -1124,6 +1183,95 @@ class LlmCenterApp:
                 ),
                 read_only_hint=True,
                 idempotent_hint=False,
+            ),
+        )
+
+    @classmethod
+    def self_service_specs(
+        cls,
+        *,
+        mounted: Mapping[str, ActionSpec],
+        usage: UsageSummaryAction,
+        limits: LimitsStatusAction,
+    ) -> tuple[ActionSpec, ...]:
+        """The exact ``ActionSpec`` set of the self-service surface.
+
+        A filter over the application's own declarations, not a second copy of
+        them: ``models.list`` is the very spec the administration surface mounts,
+        and the two surface-specific specs are declared once, next to the actions
+        they drive. Every member is checked to be read-only, so a future edit
+        cannot quietly put a write tool on the caller's own surface.
+        """
+        reused = mounted.get("models.list")
+        if reused is None:
+            raise ConfigurationError("the models.list spec is not mounted")
+        specs = (reused, cls.self_usage_spec(usage), cls.limits_spec(limits))
+        for spec in specs:
+            if spec.effect != "read" or spec.mcp is None:
+                raise ConfigurationError(
+                    f"the self-service surface exposes read-only tools only; "
+                    f"{spec.id!r} is not one"
+                )
+        if tuple(spec.id for spec in specs) != cls.SELF_SERVICE_ACTION_IDS:
+            raise ConfigurationError(
+                "the self-service tool set drifted from its declaration: "
+                f"{[spec.id for spec in specs]!r} != {list(cls.SELF_SERVICE_ACTION_IDS)!r}"
+            )
+        return specs
+
+    @classmethod
+    def self_usage_spec(cls, action: UsageSummaryAction) -> ActionSpec:
+        """The caller's own usage summary: a time window, never a principal."""
+        return ActionSpec(
+            id="usage.self",
+            action=action,
+            track="async",
+            summary="Summarize the caller's own request, token and cost totals",
+            input=SelfUsageQuery,
+            output=UsageSummary,
+            scopes=frozenset({Scopes.USAGE_READ}),
+            effect="read",
+            surfaces=frozenset({"mcp"}),
+            mcp=McpBinding(
+                tool="llm_usage_summary",
+                title="Summarize my LLM usage",
+                description=(
+                    "Summarize this caller's own requests, tokens and cost over an "
+                    "optional time window. There is no principal argument: the answer "
+                    "is always about the identity the presented token carries."
+                ),
+                read_only_hint=True,
+            ),
+        )
+
+    @classmethod
+    def limits_spec(cls, action: LimitsStatusAction) -> ActionSpec:
+        """The caller's own rate limit and effective token quota.
+
+        Its scope is ``llm.usage:read`` — the vocabulary the app already declares.
+        A second scope (say ``llm.limits:read``) would widen the manifest's
+        permission contract for one read-only answer about the same principal.
+        """
+        return ActionSpec(
+            id="limits.status",
+            action=action,
+            track="async",
+            summary="Report the caller's own rate limit and quota status",
+            input=LimitsStatusInput,
+            output=LimitsStatus,
+            scopes=frozenset({Scopes.USAGE_READ}),
+            effect="read",
+            surfaces=frozenset({"mcp"}),
+            mcp=McpBinding(
+                tool="llm_limits_status",
+                title="My LLM rate limit and quota status",
+                description=(
+                    "Report the fixed-window request limit and the effective token "
+                    "quota for this caller, with what the current window has already "
+                    "used. It spends no quota tokens; the call itself still counts "
+                    "against the request rate like any other request."
+                ),
+                read_only_hint=True,
             ),
         )
 
@@ -1646,6 +1794,25 @@ class LlmCenterApp:
             if consumer.done() and not consumer.cancelled():
                 consumer.exception()
 
+    def credential_verifier(self) -> Any:
+        """The one verifier an MCP surface needs, or a named configuration error."""
+        if self._credential_source is None:
+            raise ConfigurationError(
+                "the MCP surface needs a credential verifier; set "
+                "LLM_CENTER_IDENTITY_SYSTEM=agentplane together with "
+                "LLM_CENTER_IDENTITY_OAUTH_ISSUER"
+            )
+        return self._credential_source
+
+    def mcp_auth_settings(self) -> Any:
+        """The SDK auth settings every MCP surface of this app shares."""
+        from rhosocial.agentplane.shell.mcp import auth_settings
+
+        return auth_settings(
+            self._config.mcp_issuer_url(),
+            self._config.mcp_resource_url(),
+        )
+
     def mcp_server(self, *, name: str | None = None, **kwargs: Any) -> Any:
         """The MCP kernel: this app's tools plus auth settings and the verifier.
 
@@ -1655,21 +1822,11 @@ class LlmCenterApp:
         object REST resolves through, so both surfaces agree on the caller.
         """
         from mcp.server.mcpserver import MCPServer
-        from rhosocial.agentplane.shell.mcp import auth_settings
 
-        if self._credential_source is None:
-            raise ConfigurationError(
-                "the MCP surface needs a credential verifier; set "
-                "LLM_CENTER_IDENTITY_SYSTEM=agentplane together with "
-                "LLM_CENTER_IDENTITY_OAUTH_ISSUER"
-            )
         server = MCPServer(
             name or self._config.name,
-            auth=auth_settings(
-                self._config.mcp_issuer_url(),
-                self._config.mcp_resource_url(),
-            ),
-            token_verifier=self._credential_source,
+            auth=self.mcp_auth_settings(),
+            token_verifier=self.credential_verifier(),
             **kwargs,
         )
         self._application.mount_mcp(server)
@@ -1739,7 +1896,69 @@ class LlmCenterApp:
         return build_mcp_app(
             server,
             config=config,
-            verifier=self._credential_source,
+            verifier=self.credential_verifier(),
+            resolve_projection=False,
+            transport_security=transport_security or self.mcp_transport_security(),
+        )
+
+    def self_service_tool_scopes(self) -> dict[str, str]:
+        """Tool name → scope of the self-service surface, and nothing else.
+
+        Derived from the filtered application, so the map cannot name a tool
+        that surface does not mount - nor omit one it does.
+        """
+        from rhosocial.agentplane.security import NO_SCOPE
+
+        mapping: dict[str, str] = {}
+        for mounted in self.self_service_application.actions:
+            spec = mounted.spec
+            if spec.mcp is None or "mcp" not in spec.surfaces:
+                continue
+            mapping[spec.mcp.tool] = sorted(spec.scopes)[0] if spec.scopes else NO_SCOPE
+        return mapping
+
+    def self_service_mcp_scopes(self) -> frozenset[str]:
+        """The reduced vocabulary: exactly the scopes the exposed tools require.
+
+        Not ``Scopes.ALL``: the discovery document of this surface must not
+        advertise chat, administration or delegation to a caller who cannot use
+        them here.
+        """
+        return frozenset(scope for scope in self.self_service_tool_scopes().values() if scope)
+
+    def self_service_mcp_server(self, *, name: str | None = None) -> Any:
+        """The MCP kernel of the fourth surface: only the caller's own tools."""
+        from mcp.server.mcpserver import MCPServer
+
+        server = MCPServer(
+            name or f"{self._config.name} (self-service)",
+            auth=self.mcp_auth_settings(),
+            token_verifier=self.credential_verifier(),
+        )
+        self.self_service_application.mount_mcp(server)
+        return server
+
+    def self_service_mcp_asgi_app(self, *, transport_security: Any = None) -> Any:
+        """The MCP ASGI transport of the self-service surface.
+
+        Same assembly as :meth:`mcp_asgi_app` — one verifier, the RFC 9728
+        document at the origin root, per-tool ``insufficient_scope`` — but over
+        the filtered tool set and the reduced scope vocabulary.
+        """
+        from rhosocial.agentplane.security import ServiceConfig
+        from rhosocial.agentplane.shell.mcp import build_mcp_app
+
+        server = self.self_service_mcp_server()
+        config = ServiceConfig(
+            scopes=self.self_service_mcp_scopes(),
+            tool_scopes=self.self_service_tool_scopes(),
+            resource=self._config.mcp_resource_url(),
+            service_name=f"{self._config.name} (self-service)",
+        )
+        return build_mcp_app(
+            server,
+            config=config,
+            verifier=self.credential_verifier(),
             resolve_projection=False,
             transport_security=transport_security or self.mcp_transport_security(),
         )

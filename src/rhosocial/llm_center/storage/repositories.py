@@ -78,7 +78,7 @@ from ..contracts.observability import (
     UsageSeries,
 )
 from ..contracts.principal import PrincipalKey, PrincipalType
-from ..contracts.quota import QuotaPolicy, QuotaReservation
+from ..contracts.quota import QuotaPolicy, QuotaReservation, QuotaWindowUsage
 from ..contracts.tracing import RequestProvenance
 from .module import LlmStorageModule
 from .records import (
@@ -1565,6 +1565,43 @@ class AsyncQuotaRepository(AsyncRepository):
                     ).save()
         except Exception as exc:  # noqa: BLE001
             raise self.unavailable("quota storage unavailable", exc) from exc
+
+    async def window_usage(
+        self,
+        principal: PrincipalKey,
+        policy: QuotaPolicy,
+        *,
+        now: datetime | None = None,
+    ) -> QuotaWindowUsage:
+        """How much of *principal*'s current window is already spent.
+
+        Read-only: it creates no row and locks nothing, so answering "what is
+        left" never consumes allowance. A window that has not started is all
+        zeros, which is the truthful answer rather than a missing one.
+        """
+        moment = now or datetime.now(timezone.utc)
+        window_start = policy.window_start(moment)
+        window_epoch = int(window_start.replace(tzinfo=timezone.utc).timestamp())
+        try:
+            async with self._storage.connection():
+                window = await (
+                    AsyncQuotaWindowRecord.query()
+                    .where(AsyncQuotaWindowRecord.c.principal_issuer == principal.issuer)
+                    .where(AsyncQuotaWindowRecord.c.principal_subject == principal.subject)
+                    .where(AsyncQuotaWindowRecord.c.principal_type == principal.principal_type)
+                    .where(AsyncQuotaWindowRecord.c.window_kind == policy.window_kind)
+                    .where(AsyncQuotaWindowRecord.c.window_epoch == window_epoch)
+                    .one()
+                )
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable("quota storage unavailable", exc) from exc
+        return QuotaWindowUsage(
+            window_kind=policy.window_kind,
+            window_start=window_start,
+            limit_tokens=window.limit_tokens if window is not None else policy.window_tokens,
+            used_tokens=window.used_tokens if window is not None else 0,
+            reserved_tokens=window.reserved_tokens if window is not None else 0,
+        )
 
 
 class AsyncEvalScoreRepository(AsyncRepository):

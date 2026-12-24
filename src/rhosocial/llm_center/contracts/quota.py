@@ -121,3 +121,25 @@ class QuotaReservation(BaseModel):
     def active(self) -> bool:
         """Whether a real window was reserved."""
         return self.window_id is not None and self.tokens > 0
+
+
+class QuotaWindowUsage(BaseModel):
+    """A read-only snapshot of one principal's window counter.
+
+    Distinct from :class:`QuotaReservation`, which is a hold on behalf of an
+    in-flight call: this answers "how much of my allowance is already spent",
+    creates no row, locks nothing and never refuses.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    window_kind: str = ""
+    window_start: datetime | None = None
+    limit_tokens: int = 0
+    used_tokens: int = 0
+    reserved_tokens: int = 0
+
+    @property
+    def remaining_tokens(self) -> int:
+        """The allowance left in this window, never below zero."""
+        return max(0, self.limit_tokens - self.used_tokens - self.reserved_tokens)

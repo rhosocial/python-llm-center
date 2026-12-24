@@ -4,9 +4,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from rhosocial.agentplane.action.async_ import AsyncAction
 from rhosocial.agentplane.context import ActionContext
 from rhosocial.agentplane.errors import NotFound, PermissionDenied, ServiceUnavailable
+from rhosocial.agentplane.security.base import Principal, RateLimit
 
 from ..contracts.admin import (
     ModelUpsertInput,
@@ -74,18 +77,27 @@ from ..contracts.providers import (
     KnownProviderCatalogResponse,
     KnownProviderListInput,
 )
+from ..contracts.quota import QuotaPolicy
 from ..contracts.scopes import Scopes
+from ..contracts.self_service import (
+    LimitsStatus,
+    QuotaStatus,
+    RateLimitStatus,
+    SelfUsageQuery,
+)
 from ..contracts.tracing import RequestProvenance
 from ..services.async_ import AsyncChatService
 from ..services.delegation import AsyncDelegatedAccessService
 from ..services.embeddings_async import AsyncEmbeddingsService
+from ..services.limits import InMemoryRateLimiter
 from ..services.ports import AsyncCatalogRefresher
 from ..storage.content import AsyncContentRepository
-from ..storage.quota import AsyncQuotaPolicyRepository
+from ..storage.quota import AsyncQuotaPolicyRepository, QuotaPolicyResolver
 from ..storage.repositories import (
     AsyncCatalogRepository,
     AsyncEvalScoreRepository,
     AsyncProviderKeyRepository,
+    AsyncQuotaRepository,
     AsyncUsageRepository,
 )
 from ..storage.users import AsyncUserRepository
@@ -425,12 +437,103 @@ class UpsertPriceAction(StorageBackedAction):
 
 
 class UsageSummaryAction(StorageBackedAction):
-    """Aggregate request metadata and cost over a filtered window."""
+    """Aggregate request metadata and cost over a filtered window.
+
+    ``self_only`` narrows the read to the caller's own principal and accepts
+    only a time window as input. The self-service surface configures it that
+    way, so one action class serves both the administration summary and the
+    caller's own read; no clause of the aggregation is written twice.
+    """
+
+    def __init__(
+        self,
+        usage: AsyncUsageRepository | None = None,
+        *,
+        self_only: bool = False,
+    ) -> None:
+        super().__init__(usage=usage)
+        self._self_only = self_only
 
     async def run(self, ctx: ActionContext) -> UsageSummary:
-        ctx.require_identity()
-        query = UsageQuery.coerce(ctx.input)
+        identity = ctx.require_identity()
+        if self._self_only:
+            window = SelfUsageQuery.coerce(ctx.input)
+            query = window.for_principal(PrincipalKey.from_identity(identity))
+        else:
+            query = UsageQuery.coerce(ctx.input)
         return await self.require_usage().summarize(query)
+
+
+class LimitsStatusAction(AsyncAction):
+    """The caller's own rate limit, quota allowance and current-window usage.
+
+    Every input is a dependency, not an argument: the principal comes from the
+    verified credential, the allowance from configuration or the stored
+    policy for exactly that principal, and the counters from the deployment's
+    limiter and quota windows. Answering this question consumes nothing.
+    """
+
+    def __init__(
+        self,
+        *,
+        rate_limit: RateLimit | None = None,
+        limiter: InMemoryRateLimiter | None = None,
+        policy: QuotaPolicyResolver | None = None,
+        default_quota: QuotaPolicy | None = None,
+        windows: AsyncQuotaRepository | None = None,
+    ) -> None:
+        self._rate_limit = rate_limit
+        self._limiter = limiter
+        self._policy = policy
+        self._default_quota = default_quota or QuotaPolicy()
+        self._windows = windows
+
+    async def run(self, ctx: ActionContext) -> LimitsStatus:
+        identity = ctx.require_identity()
+        principal = PrincipalKey.from_identity(identity)
+        return LimitsStatus(
+            principal=principal,
+            rate=self.rate_status(identity),
+            quota=await self.quota_status(principal),
+        )
+
+    def rate_status(self, identity: Principal) -> RateLimitStatus:
+        """The fixed-window request allowance and this process's usage of it."""
+        limit = self._rate_limit
+        if limit is None:
+            return RateLimitStatus()
+        used = self._limiter.used(identity.subject, limit) if self._limiter else None
+        return RateLimitStatus(
+            limit=limit.limit,
+            window_seconds=limit.window_seconds,
+            used=used,
+            remaining=None if used is None else max(0, limit.limit - used),
+        )
+
+    async def quota_status(self, principal: PrincipalKey) -> QuotaStatus:
+        """The effective token allowance and what the current window has spent."""
+        policy = self._default_quota
+        if self._policy is not None:
+            policy = await self._policy.resolve(principal)
+        moment = datetime.now(timezone.utc)
+        window_start = policy.window_start(moment)
+        window_end = policy.window_end(window_start)
+        usage = (
+            await self._windows.window_usage(principal, policy, now=moment)
+            if self._windows is not None
+            else None
+        )
+        return QuotaStatus(
+            enabled=policy.enabled,
+            window_kind=policy.window_kind,
+            window_seconds=policy.window_seconds(),
+            window_start=window_start,
+            window_end=window_end,
+            limit_tokens=policy.window_tokens,
+            used_tokens=None if usage is None else usage.used_tokens,
+            reserved_tokens=None if usage is None else usage.reserved_tokens,
+            remaining_tokens=None if usage is None else usage.remaining_tokens,
+        )
 
 
 class ListQuotaPoliciesAction(StorageBackedAction):
