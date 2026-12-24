@@ -151,7 +151,7 @@ def build_app(
             "LLM_CENTER_INPUT_PRICE_PER_MILLION": "1",
             "LLM_CENTER_OUTPUT_PRICE_PER_MILLION": "2",
             "LLM_CENTER_EMBEDDINGS": "true",
-            "LLM_CENTER_PUBLIC_BASE_URL": "https://llm.example.test/",
+            "LLM_CENTER_PUBLIC_URL": "https://llm.example.test/",
         }
     )
     return LlmCenterApp.build(

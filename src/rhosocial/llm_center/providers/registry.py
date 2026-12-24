@@ -19,6 +19,7 @@ from typing import Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
+from ..contracts.providers import ProviderAuthStyle
 from .anthropic.settings import AnthropicSettings
 from .base import AsyncChatProvider, ChatProvider
 from .openai.settings import MaxTokensField, OpenAICompatibleSettings
@@ -38,6 +39,8 @@ class ProviderConnection(BaseModel):
 
     base_url: str = Field(min_length=8)
     api_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    auth_style: ProviderAuthStyle = "bearer"
+    api_version: str = Field(default="", max_length=64)
     provider_name: str = Field(default="openai-compatible", min_length=1, max_length=64)
     timeout_seconds: float = Field(default=60.0, gt=0)
     stream_usage: bool = True
@@ -96,6 +99,8 @@ class ProviderRegistry:
         return OpenAICompatibleSettings(
             base_url=connection.base_url,
             api_key=connection.api_key,
+            auth_style=connection.auth_style,
+            api_version=connection.api_version,
             provider_name=connection.provider_name,
             timeout_seconds=connection.timeout_seconds,
             stream_usage=connection.stream_usage,

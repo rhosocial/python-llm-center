@@ -9,6 +9,7 @@ import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import Any, TextIO
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -27,6 +28,7 @@ from rhosocial.agentplane import (
 )
 from rhosocial.agentplane.errors import (
     AgentplaneError,
+    ConfigurationError,
     PermissionDenied,
     RateLimited,
     ServiceUnavailable,
@@ -35,7 +37,6 @@ from rhosocial.agentplane.errors import (
 from rhosocial.agentplane.registry import AppManifest
 from rhosocial.agentplane.security.async_ import AsyncInMemoryUserDirectory
 from rhosocial.agentplane.security.base import Principal, RateLimit
-from rhosocial.agentplane.security.keycloak import AsyncKeycloakResolver, KeycloakConfig
 from rhosocial.agentplane.shell.rest.errors import error_payload, headers_for, status_for
 from rhosocial.agentplane.surfaces.async_ import acommand_surface, arest_surface
 
@@ -185,6 +186,7 @@ from .config import LlmCenterConfig
 from .identity import LocalUserGate
 from .manifest import LlmCenterManifest
 from .tracing import HttpTrace
+from .verification import CredentialSources
 
 
 class LlmCenterApp:
@@ -201,6 +203,7 @@ class LlmCenterApp:
         resolver: Any,
         application: AsyncApplication,
         metrics: MetricsPort,
+        credential_source: Any = None,
         content: AsyncContentRepository | None = None,
         limiter: InMemoryRateLimiter | None = None,
         rate_limit: RateLimit | None = None,
@@ -221,6 +224,7 @@ class LlmCenterApp:
         self._service = service
         self._embeddings_service = embeddings_service
         self._resolver = resolver
+        self._credential_source = credential_source
         self._application = application
         self._metrics = metrics
         self._content = content
@@ -266,6 +270,17 @@ class LlmCenterApp:
     @property
     def resolver(self) -> Any:
         return self._resolver
+
+    @property
+    def credential_source(self) -> Any:
+        """The one verifier REST and MCP share; ``None`` when no identity is wired.
+
+        ``None`` is a real answer: the ``local`` identity system verifies
+        nothing central, so the REST surface keeps its deny-all development
+        directory and the MCP assembly refuses to start rather than serve every
+        tool to every caller.
+        """
+        return self._credential_source
 
     @property
     def application(self) -> AsyncApplication:
@@ -321,16 +336,9 @@ class LlmCenterApp:
         return self._manifest
 
     @classmethod
-    def default_resolver(cls, config: LlmCenterConfig) -> Any:
-        """Keycloak JWKS verification when configured, else a deny-all resolver."""
-        if config.keycloak_issuer:
-            keycloak = KeycloakConfig(
-                issuer=config.keycloak_issuer,
-                audience=config.keycloak_audience,
-                jwks_uri=config.keycloak_jwks_uri,
-            )
-            return AsyncKeycloakResolver(keycloak)
-        return AsyncInMemoryUserDirectory({})
+    def default_credential_source(cls, config: LlmCenterConfig) -> Any | None:
+        """The verifier the identity switch selects, or ``None`` for ``local``."""
+        return CredentialSources.for_config(config)
 
     @classmethod
     def build(
@@ -361,6 +369,11 @@ class LlmCenterApp:
         applied over the environment configuration, which stays the fallback.
         ``mcp_client_factory`` replaces the SDK-backed MCP client in tests; a
         deployment never passes it.
+
+        ``resolver`` is the credential-verification seam: a test or embedder
+        injects its own principal resolver, and it becomes the one verifier both
+        REST and MCP ask. Without one the identity switch decides — the
+        deployment verifier in ``agentplane`` mode, nothing in ``local`` mode.
 
         ``secret_resolver`` resolves a stored key reference into secret
         material in ``db`` catalog mode (the environment resolver by default);
@@ -505,7 +518,11 @@ class LlmCenterApp:
             embeddings_accounting,
             refresher=catalog_resolver,
         )
-        principal_resolver = resolver if resolver is not None else cls.default_resolver(settings)
+        source = resolver if resolver is not None else cls.default_credential_source(settings)
+        credential_source = CredentialSources.normalize(source) if source is not None else None
+        principal_resolver = (
+            credential_source if credential_source is not None else AsyncInMemoryUserDirectory({})
+        )
         user_repository = AsyncUserRepository(storage) if storage is not None else None
         user_gate = LocalUserGate(user_repository)
         list_models = ListModelsAction(service, catalog_resolver)
@@ -629,6 +646,7 @@ class LlmCenterApp:
             service=service,
             embeddings_service=embeddings_service,
             resolver=principal_resolver,
+            credential_source=credential_source,
             application=application,
             metrics=metrics_port,
             content=content,
@@ -1370,9 +1388,9 @@ class LlmCenterApp:
         redirect_uri = self._config.web_redirect_uri_value()
         if self._web_identity is not None:
             identity = self._web_identity
-        elif self._config.keycloak_issuer and redirect_uri:
+        elif self._config.identity_oauth_issuer and redirect_uri:
             identity = KeycloakIdentityProvider(
-                issuer=self._config.keycloak_issuer,
+                issuer=self._config.identity_oauth_issuer,
                 client_id=self._config.web_client_id,
                 client_secret=self._config.web_client_secret,
                 redirect_uri=redirect_uri,
@@ -1629,12 +1647,102 @@ class LlmCenterApp:
                 consumer.exception()
 
     def mcp_server(self, *, name: str | None = None, **kwargs: Any) -> Any:
-        """Mount the non-streaming actions as MCP tools on the official SDK server."""
-        from mcp.server.mcpserver import MCPServer
+        """The MCP kernel: this app's tools plus auth settings and the verifier.
 
-        server = MCPServer(name or self._config.name, **kwargs)
+        ``auth_settings`` and ``token_verifier`` are supplied here rather than
+        left to a caller because an ``MCPServer`` built without them serves
+        every tool to every caller and says nothing. The verifier is the same
+        object REST resolves through, so both surfaces agree on the caller.
+        """
+        from mcp.server.mcpserver import MCPServer
+        from rhosocial.agentplane.shell.mcp import auth_settings
+
+        if self._credential_source is None:
+            raise ConfigurationError(
+                "the MCP surface needs a credential verifier; set "
+                "LLM_CENTER_IDENTITY_SYSTEM=agentplane together with "
+                "LLM_CENTER_IDENTITY_OAUTH_ISSUER"
+            )
+        server = MCPServer(
+            name or self._config.name,
+            auth=auth_settings(
+                self._config.mcp_issuer_url(),
+                self._config.mcp_resource_url(),
+            ),
+            token_verifier=self._credential_source,
+            **kwargs,
+        )
         self._application.mount_mcp(server)
         return server
+
+    def mcp_scopes(self) -> frozenset[str]:
+        """The closed scope vocabulary the MCP transport advertises and checks."""
+        return frozenset(Scopes.ALL)
+
+    def mcp_tool_scopes(self) -> dict[str, str]:
+        """Tool name → required scope, derived from the ``ActionSpec`` declarations.
+
+        ``ActionSpec.scopes`` and ``ActionSpec.mcp.tool`` already say both facts,
+        so the transport's map is computed from them rather than maintained as a
+        second table that could drift away from what the shell enforces.
+        """
+        from rhosocial.agentplane.security import NO_SCOPE
+
+        mapping: dict[str, str] = {}
+        for mounted in self._application.actions:
+            spec = mounted.spec
+            if spec.mcp is None or "mcp" not in spec.surfaces:
+                continue
+            mapping[spec.mcp.tool] = sorted(spec.scopes)[0] if spec.scopes else NO_SCOPE
+        return mapping
+
+    def mcp_transport_security(self) -> Any:
+        """The Host/Origin allowlist of the SDK's DNS-rebinding guard.
+
+        The SDK default accepts loopback only, which answers 421 to every real
+        client behind the deployment's public name. The declared public origin
+        plus the loopback forms local tooling uses is exactly that allowlist.
+        """
+        from mcp.server.transport_security import TransportSecuritySettings
+
+        parsed = urlsplit(self._config.mcp_resource_url())
+        hostname = parsed.hostname or "localhost"
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        hosts = {parsed.netloc, f"{hostname}:*", "127.0.0.1:*", "localhost:*", "[::1]:*"}
+        origins = {origin, "http://127.0.0.1:*", "http://localhost:*"}
+        return TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=sorted(hosts),
+            allowed_origins=sorted(origins),
+        )
+
+    def mcp_asgi_app(self, *, transport_security: Any = None) -> Any:
+        """The MCP ASGI transport, to be served at the origin root.
+
+        Assembled here so the tool map, the resource identifier and the verifier
+        all come from one object: ``build_mcp_app`` publishes the RFC 9728
+        document at ``/.well-known/oauth-protected-resource``, answers 403
+        ``insufficient_scope`` per tool, and verifies every bearer token through
+        the verifier REST uses. It is served at the origin root, not under the
+        REST prefix, because that document must live there for discovery.
+        """
+        from rhosocial.agentplane.security import ServiceConfig
+        from rhosocial.agentplane.shell.mcp import build_mcp_app
+
+        server = self.mcp_server()
+        config = ServiceConfig(
+            scopes=self.mcp_scopes(),
+            tool_scopes=self.mcp_tool_scopes(),
+            resource=self._config.mcp_resource_url(),
+            service_name=self._config.name,
+        )
+        return build_mcp_app(
+            server,
+            config=config,
+            verifier=self._credential_source,
+            resolve_projection=False,
+            transport_security=transport_security or self.mcp_transport_security(),
+        )
 
     def cli_shell(
         self,
@@ -1650,5 +1758,5 @@ class LlmCenterApp:
             out=out,
             err=err,
         )
-        self._application.mount_async_cli(shell)
+        self._application.mount_cli(shell)
         return shell

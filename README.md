@@ -123,7 +123,7 @@ a CLI-started Web session instead of command-line flags:
 
 ```powershell
 $env:LLM_CENTER_MASTER_KEY = '<32+ character master key, kept outside the database>'
-$env:LLM_CENTER_PUBLIC_BASE_URL = 'http://127.0.0.1:8000'
+$env:LLM_CENTER_PUBLIC_URL = 'http://127.0.0.1:8000'
 llm-center-demo --configure                  # prints the Web URL and a rotating 6-digit code
 llm-center-demo --configure --allow-ip 10.0.0.0/8
 llm-center-demo --configure --configure-once # one code, then exit (scripts/tests)
@@ -162,15 +162,31 @@ the `custom` entry covers operator-defined gateways and is always listed last.
 | Provider id | Display name | Default base URL | Protocols |
 |---|---|---|---|
 | `openai` | OpenAI | `https://api.openai.com/v1` | `openai_chat`, `openai_responses` |
+| `azure_openai` | Azure OpenAI | operator supplies one | `openai_chat` |
 | `anthropic` | Anthropic | `https://api.anthropic.com/v1` | `anthropic_messages` |
+| `google` | Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | `openai_chat` |
 | `deepseek` | DeepSeek | `https://api.deepseek.com/v1` | `openai_chat` |
+| `zhipu` | Zhipu GLM | `https://open.bigmodel.cn/api/paas/v4` | `openai_chat` |
+| `moonshot` | Moonshot Kimi | `https://api.moonshot.cn/v1` | `openai_chat` |
 | `nvidia` | NVIDIA NIM | `https://integrate.api.nvidia.com/v1` | `openai_chat` |
+| `openrouter` | OpenRouter | `https://openrouter.ai/api/v1` | `openai_chat` |
 | `custom` | Custom provider | operator supplies one | all three |
 
 `nvidia` is the NVIDIA API Catalog ([build.nvidia.com](https://build.nvidia.com))
 endpoint. It is the documented default, not a requirement: a deployment may override the
 base URL (for example a self-hosted NIM microservice). NIM exposes OpenAI-compatible
 `chat/completions` and embeddings, so an NVIDIA account uses the `openai_chat` protocol.
+
+`google` is the Gemini OpenAI-compatible layer (still labelled beta by Google); the
+native `generateContent` protocol is not implemented. `openrouter` is an aggregation
+gateway that silently ignores parameters the routed model does not support, so
+capability gating must happen on the center's side; its optional `X-Title` /
+`HTTP-Referer` attribution headers come from the app attribution settings.
+
+`azure_openai` has no fixed endpoint: the operator's base URL carries the resource and
+deployment (`https://{resource}.openai.azure.com/openai/deployments/{deployment}`), the
+credential is sent as the `api-key` header (`LLM_CENTER_PROVIDER_AUTH_STYLE=api_key_header`)
+and `LLM_CENTER_PROVIDER_API_VERSION` is appended to every endpoint as `api-version`.
 
 ```powershell
 $env:LLM_CENTER_PROVIDER_BASE_URL = 'https://integrate.api.nvidia.com/v1'
@@ -234,15 +250,22 @@ storage = await LlmStorageModule.create(
 )
 center = LlmCenterApp.build(storage=storage)
 fastapi_app = center.fastapi()          # REST + SSE + probes + manifest
-server = center.mcp_server()            # MCP tools
+mcp_app = center.mcp_asgi_app()         # MCP transport (served at the origin root)
 shell = center.cli_shell()              # agentplane CLI shell
 ```
 
 Deployment configuration is read from `LLM_CENTER_*` environment variables (see
-`app/config.py`). Without `LLM_CENTER_KEYCLOAK_ISSUER`, the resolver is a deny-all in-memory
-directory, so every credential is rejected. With it configured, `LlmCenterApp` verifies
-bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer, audience
-(default `llm-center`) and optional JWKS URI.
+`app/config.py`). The identity block selects exactly one system:
+`LLM_CENTER_IDENTITY_SYSTEM=agentplane` verifies centrally issued Keycloak JWTs locally
+through `AsyncJwksCache` + `JwtTokenVerifier` (issuer, audience default `llm-center`, JWKS
+URI defaulting to `<issuer>/protocol/openid-connect/certs`); `local` verifies nothing
+central, so the REST surface keeps its deny-all development directory and the MCP surface
+refuses to start. One verifier object serves both REST and MCP; the MCP transport is
+assembled by `build_mcp_app`, so `/.well-known/oauth-protected-resource` is published at
+the origin root and each tool returns 403 `insufficient_scope` for its own scope.
+`LLM_CENTER_IDENTITY_RESOURCE` defaults to `<LLM_CENTER_PUBLIC_URL>/mcp`. The legacy
+`LLM_CENTER_KEYCLOAK_ISSUER` / `_AUDIENCE` / `_JWKS_URI` and `LLM_CENTER_PUBLIC_BASE_URL`
+names remain documented aliases, read only when the canonical name is absent.
 
 ### Catalog modes
 
@@ -747,6 +770,8 @@ never prompts, responses or credentials.
 `LLM_CENTER_PROVIDER_NAME`, `LLM_CENTER_PROVIDER_PROTOCOL`
 (`openai_chat` | `openai_responses` | `anthropic_messages`), `LLM_CENTER_PROVIDER_BASE_URL`,
 `LLM_CENTER_PROVIDER_API_KEY` (kept as `SecretStr`),
+`LLM_CENTER_PROVIDER_AUTH_STYLE` (`bearer` | `api_key_header`),
+`LLM_CENTER_PROVIDER_API_VERSION` (appended as the `api-version` query parameter),
 `LLM_CENTER_CATALOG_MODE` (`env` | `db`; development default `env`, deployments set `db`),
 `LLM_CENTER_PROVIDER_ID` (known-provider id for `config import-env`; empty derives it from
 the provider name, falling back to `custom`), `LLM_CENTER_PROVIDER_KEY_REFERENCE` (where the
@@ -760,8 +785,11 @@ secret lives; default `env:LLM_CENTER_PROVIDER_API_KEY`) and
 `LLM_CENTER_EMBEDDINGS`, `LLM_CENTER_RERANK`,
 `LLM_CENTER_PRICE_VERSION`, `LLM_CENTER_CURRENCY`, `LLM_CENTER_INPUT_PRICE_PER_MILLION`,
 `LLM_CENTER_OUTPUT_PRICE_PER_MILLION`, `LLM_CENTER_CACHED_INPUT_PRICE_PER_MILLION`,
-`LLM_CENTER_KEYCLOAK_ISSUER`, `LLM_CENTER_KEYCLOAK_AUDIENCE`,
-`LLM_CENTER_KEYCLOAK_JWKS_URI`, `LLM_CENTER_PUBLIC_BASE_URL`,
+`LLM_CENTER_IDENTITY_SYSTEM` (`agentplane` | `local`), `LLM_CENTER_IDENTITY_OAUTH_ISSUER`,
+`LLM_CENTER_IDENTITY_OAUTH_AUDIENCE`, `LLM_CENTER_IDENTITY_OAUTH_JWKS_URI`,
+`LLM_CENTER_IDENTITY_RESOURCE`, `LLM_CENTER_PUBLIC_URL` (the canonical identity block;
+`LLM_CENTER_KEYCLOAK_ISSUER` / `_AUDIENCE` / `_JWKS_URI` and `LLM_CENTER_PUBLIC_BASE_URL`
+are aliases read only when the canonical name is absent),
 `LLM_CENTER_QUOTA_WINDOW_KIND` (`minute` | `hour` | `day`),
 `LLM_CENTER_QUOTA_WINDOW_TOKENS` (the global default policy; 0 disables enforcement
 unless a stored policy matches the principal),

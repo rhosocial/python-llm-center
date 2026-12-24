@@ -1538,5 +1538,18 @@ def test_config_provider_protocol_defaults_and_override() -> None:
     assert isinstance(anthropic, AnthropicSettings)
     assert anthropic.anthropic_version == "2024-01-01"
 
+    azure_config = LlmCenterConfig.from_env(
+        {
+            "LLM_CENTER_PROVIDER_AUTH_STYLE": "api_key_header",
+            "LLM_CENTER_PROVIDER_API_VERSION": "2024-10-21",
+        }
+    )
+    azure = azure_config.provider_settings()
+    assert isinstance(azure, OpenAICompatibleSettings)
+    assert azure.auth_style == "api_key_header"
+    assert azure.api_version == "2024-10-21"
+
+    with pytest.raises(ValueError):
+        LlmCenterConfig.from_env({"LLM_CENTER_PROVIDER_AUTH_STYLE": "basic"})
     with pytest.raises(ValueError):
         LlmCenterConfig.from_env({"LLM_CENTER_PROVIDER_PROTOCOL": "unknown_protocol"})

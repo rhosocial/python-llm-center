@@ -107,7 +107,19 @@ def plain() -> Principal:
 
 def test_known_provider_catalog_is_validated_data() -> None:
     ids = KnownProviderCatalog.ids()
-    assert {"openai", "anthropic", "deepseek", "nvidia", "custom"} <= set(ids)
+    expected = {
+        "openai",
+        "azure_openai",
+        "anthropic",
+        "google",
+        "deepseek",
+        "zhipu",
+        "moonshot",
+        "nvidia",
+        "openrouter",
+        "custom",
+    }
+    assert expected <= set(ids)
     assert len(set(ids)) == len(ids)
 
     openai = KnownProviderCatalog.get("openai")
@@ -141,6 +153,38 @@ def test_nvidia_nim_catalog_entry() -> None:
     assert nvidia.is_custom is False
 
 
+def test_market_priority_catalog_entries() -> None:
+    expected = {
+        "google": (
+            "Google Gemini",
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+        ),
+        "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1"),
+        "zhipu": ("Zhipu GLM", "https://open.bigmodel.cn/api/paas/v4"),
+        "moonshot": ("Moonshot Kimi", "https://api.moonshot.cn/v1"),
+    }
+    for provider_id, (display_name, base_url) in expected.items():
+        entry = KnownProviderCatalog.get(provider_id)
+        assert entry is not None
+        assert entry.id == provider_id
+        assert entry.display_name == display_name
+        assert entry.default_base_url == base_url
+        assert entry.protocols == (ProviderProtocols.OPENAI_CHAT,)
+        assert entry.is_custom is False
+
+
+def test_azure_openai_catalog_entry() -> None:
+    azure = KnownProviderCatalog.get("azure_openai")
+    assert azure is not None
+    assert azure.display_name == "Azure OpenAI"
+    # The resource and deployment are deployment-specific; the operator supplies them.
+    assert azure.default_base_url == ""
+    assert azure.requires_operator_base_url is True
+    assert azure.auth_style == "api_key_header"
+    assert azure.protocols == (ProviderProtocols.OPENAI_CHAT,)
+    assert azure.is_custom is False
+
+
 def test_known_provider_catalog_keeps_custom_last() -> None:
     providers = KnownProviderCatalog.all()
     assert providers[-1].id == "custom"
@@ -171,6 +215,14 @@ def test_known_provider_rejects_inconsistent_entries() -> None:
             display_name="No URL",
             protocols=(ProviderProtocols.OPENAI_CHAT,),
         )
+    operator_url = KnownProvider(
+        id="operator-url",
+        display_name="Operator URL",
+        protocols=(ProviderProtocols.OPENAI_CHAT,),
+        requires_operator_base_url=True,
+    )
+    assert operator_url.default_base_url == ""
+    assert operator_url.auth_style == "bearer"
     with pytest.raises(ValidationError):
         KnownProvider(
             id="custom-with-url",

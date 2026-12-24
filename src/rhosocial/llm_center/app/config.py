@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from rhosocial.agentplane.security.base import RateLimit
 
 from ..contracts.catalog import ModelCatalog
@@ -25,6 +25,7 @@ from ..contracts.models import (
     SourceKind,
     StructuredOutputKind,
 )
+from ..contracts.providers import ProviderAuthStyle
 from ..contracts.quota import QuotaPolicy, WindowKind
 from ..contracts.skills import SkillCatalog
 from ..providers.openai.settings import MaxTokensField, OpenAICompatibleSettings
@@ -37,6 +38,15 @@ from ..providers.registry import (
 
 #: Where the runtime catalog comes from: the environment or the database.
 CatalogMode = Literal["env", "db"]
+
+#: Which identity system one deployment selected for its whole lifetime.
+#: ``agentplane`` verifies centrally issued Keycloak JWTs locally; ``local``
+#: runs the development directory and verifies nothing central. No request may
+#: choose, and a process never switches.
+IdentitySystem = Literal["agentplane", "local"]
+
+#: Hosts an issuer may name over plain http (local development only).
+LOOPBACK_MARKERS = ("localhost", "127.0.0.1", "[::1]")
 
 
 class LlmCenterConfig(BaseModel):
@@ -57,6 +67,10 @@ class LlmCenterConfig(BaseModel):
     provider_protocol: ProviderProtocolName = "openai_chat"
     base_url: str = Field(default="https://api.openai.com/v1", min_length=8)
     api_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    #: Credential style of the OpenAI-compatible deployment (Azure uses a header).
+    provider_auth_style: ProviderAuthStyle = "bearer"
+    #: Optional query parameter on every endpoint (Azure's ``api-version``).
+    provider_api_version: str = Field(default="", max_length=64)
     #: Output-budget wire field for OpenAI Chat Completions deployments.
     max_tokens_field: MaxTokensField = "max_completion_tokens"
     anthropic_version: str = Field(default="2023-06-01", min_length=1, max_length=32)
@@ -101,9 +115,19 @@ class LlmCenterConfig(BaseModel):
     master_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
     #: Lifetime of a CLI-started configuration session.
     config_session_ttl_seconds: int = Field(default=600, ge=60, le=3600)
-    keycloak_issuer: str | None = None
-    keycloak_audience: str = Field(default="llm-center", min_length=1, max_length=200)
-    keycloak_jwks_uri: str | None = None
+    #: Which identity system this deployment uses for its lifetime. The
+    #: canonical block below is what a deployment sets; the ``LLM_CENTER_KEYCLOAK_*``
+    #: names are documented aliases read only when the canonical name is absent.
+    identity_system: IdentitySystem = "local"
+    #: Authorization server that issued the JWTs this service trusts.
+    identity_oauth_issuer: str | None = None
+    #: ``aud`` a bearer token must carry: the logical API id of this service.
+    identity_oauth_audience: str = Field(default="llm-center", min_length=1, max_length=200)
+    #: Where the issuer publishes signing keys; derived from the issuer if unset.
+    identity_oauth_jwks_uri: str | None = None
+    #: RFC 8707 identifier of the MCP endpoint; defaults to ``<public_url>/mcp``.
+    identity_resource: str | None = None
+    #: The deployment's public origin; the base of every published link.
     public_base_url: str | None = None
     #: Mount the server-rendered Web surface (developer portal + admin console).
     web_enabled: bool = False
@@ -176,6 +200,78 @@ class LlmCenterConfig(BaseModel):
             raise ValueError("public_base_url must start with http:// or https://")
         return normalized
 
+    @field_validator("identity_system", mode="before")
+    @classmethod
+    def normalize_identity_system(cls, value: object) -> object:
+        """Accept the documented spellings; the selector is case-insensitive."""
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
+    @field_validator("identity_oauth_issuer")
+    @classmethod
+    def validate_identity_issuer(cls, value: str | None) -> str | None:
+        """A blank value means "not configured"; otherwise an absolute URL."""
+        if value is None:
+            return None
+        normalized = value.strip().rstrip("/")
+        if not normalized:
+            return None
+        if not normalized.startswith(("https://", "http://")):
+            raise ValueError("LLM_CENTER_IDENTITY_OAUTH_ISSUER must be an http(s) URL")
+        return normalized
+
+    @field_validator("identity_oauth_jwks_uri", "identity_resource")
+    @classmethod
+    def validate_identity_endpoint(cls, value: str | None) -> str | None:
+        """The JWKS and the MCP resource identifier are absolute URLs."""
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            return None
+        if not normalized.startswith(("https://", "http://")):
+            raise ValueError(
+                "LLM_CENTER_IDENTITY_OAUTH_JWKS_URI and LLM_CENTER_IDENTITY_RESOURCE "
+                "must be absolute http(s) URLs"
+            )
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_identity_switch(self) -> LlmCenterConfig:
+        """Refuse coordinates of the identity system this deployment did not select.
+
+        The switch is the only thing that decides where identity comes from, so
+        a deployment that supplies both systems' coordinates is a deployment
+        whose requests could be authenticated by the wrong one. It is a
+        configuration error, never a fallback.
+        """
+        if self.identity_system == "agentplane":
+            if not self.identity_oauth_issuer:
+                raise ValueError(
+                    "LLM_CENTER_IDENTITY_SYSTEM=agentplane requires "
+                    "LLM_CENTER_IDENTITY_OAUTH_ISSUER"
+                )
+            if not self.identity_oauth_issuer.startswith("https://") and not any(
+                marker in self.identity_oauth_issuer for marker in LOOPBACK_MARKERS
+            ):
+                raise ValueError(
+                    "LLM_CENTER_IDENTITY_OAUTH_ISSUER must be https; http is accepted "
+                    "only for loopback development issuers"
+                )
+            return self
+        if self.identity_oauth_issuer:
+            raise ValueError(
+                "LLM_CENTER_IDENTITY_OAUTH_ISSUER is only read with "
+                "LLM_CENTER_IDENTITY_SYSTEM=agentplane"
+            )
+        if self.identity_oauth_jwks_uri:
+            raise ValueError(
+                "LLM_CENTER_IDENTITY_OAUTH_JWKS_URI is only read with "
+                "LLM_CENTER_IDENTITY_SYSTEM=agentplane"
+            )
+        return self
+
     @field_validator("app_name")
     @classmethod
     def normalize_app_name(cls, value: str) -> str:
@@ -220,6 +316,16 @@ class LlmCenterConfig(BaseModel):
         """Split a comma-separated declaration, dropping blanks."""
         return tuple(item.strip() for item in value.split(",") if item.strip())
 
+    @staticmethod
+    def identity_issuer_from(source: Mapping[str, str]) -> str | None:
+        """The configured issuer: canonical name first, documented alias second."""
+        raw = (
+            source.get("LLM_CENTER_IDENTITY_OAUTH_ISSUER")
+            or source.get("LLM_CENTER_KEYCLOAK_ISSUER")
+            or ""
+        ).strip()
+        return raw or None
+
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> LlmCenterConfig:
         """Read ``LLM_CENTER_*`` variables; defaults keep a local demo runnable."""
@@ -232,6 +338,8 @@ class LlmCenterConfig(BaseModel):
             "provider_protocol": source.get("LLM_CENTER_PROVIDER_PROTOCOL", "openai_chat"),
             "base_url": source.get("LLM_CENTER_PROVIDER_BASE_URL", "https://api.openai.com/v1"),
             "api_key": source.get("LLM_CENTER_PROVIDER_API_KEY", ""),
+            "provider_auth_style": source.get("LLM_CENTER_PROVIDER_AUTH_STYLE", "bearer"),
+            "provider_api_version": source.get("LLM_CENTER_PROVIDER_API_VERSION", ""),
             "max_tokens_field": source.get("LLM_CENTER_MAX_TOKENS_FIELD", "max_completion_tokens"),
             "anthropic_version": source.get("LLM_CENTER_ANTHROPIC_VERSION", "2023-06-01"),
             "model_id": source.get("LLM_CENTER_MODEL_ID", "default"),
@@ -270,10 +378,25 @@ class LlmCenterConfig(BaseModel):
             "config_session_ttl_seconds": source.get(
                 "LLM_CENTER_CONFIG_SESSION_TTL_SECONDS", "600"
             ),
-            "keycloak_issuer": source.get("LLM_CENTER_KEYCLOAK_ISSUER") or None,
-            "keycloak_audience": source.get("LLM_CENTER_KEYCLOAK_AUDIENCE", "llm-center"),
-            "keycloak_jwks_uri": source.get("LLM_CENTER_KEYCLOAK_JWKS_URI") or None,
-            "public_base_url": source.get("LLM_CENTER_PUBLIC_BASE_URL") or None,
+            "identity_system": source.get("LLM_CENTER_IDENTITY_SYSTEM")
+            or ("agentplane" if cls.identity_issuer_from(source) else "local"),
+            "identity_oauth_issuer": cls.identity_issuer_from(source),
+            "identity_oauth_audience": (
+                source.get("LLM_CENTER_IDENTITY_OAUTH_AUDIENCE")
+                or source.get("LLM_CENTER_KEYCLOAK_AUDIENCE")
+                or "llm-center"
+            ),
+            "identity_oauth_jwks_uri": (
+                source.get("LLM_CENTER_IDENTITY_OAUTH_JWKS_URI")
+                or source.get("LLM_CENTER_KEYCLOAK_JWKS_URI")
+                or None
+            ),
+            "identity_resource": source.get("LLM_CENTER_IDENTITY_RESOURCE") or None,
+            "public_base_url": (
+                source.get("LLM_CENTER_PUBLIC_URL")
+                or source.get("LLM_CENTER_PUBLIC_BASE_URL")
+                or None
+            ),
             "web_enabled": source.get("LLM_CENTER_WEB_ENABLED", "false"),
             "web_session_key": source.get("LLM_CENTER_WEB_SESSION_KEY", ""),
             "web_session_max_age_seconds": source.get(
@@ -324,6 +447,8 @@ class LlmCenterConfig(BaseModel):
         return OpenAICompatibleSettings(
             base_url=self.base_url,
             api_key=self.api_key,
+            auth_style=self.provider_auth_style,
+            api_version=self.provider_api_version,
             provider_name=self.provider_name,
             max_tokens_field=self.max_tokens_field,
             app_name=self.app_name or self.name,
@@ -335,6 +460,8 @@ class LlmCenterConfig(BaseModel):
         return ProviderConnection(
             base_url=self.base_url,
             api_key=self.api_key,
+            auth_style=self.provider_auth_style,
+            api_version=self.provider_api_version,
             provider_name=self.provider_name,
             max_tokens_field=self.max_tokens_field,
             anthropic_version=self.anthropic_version,
@@ -411,3 +538,62 @@ class LlmCenterConfig(BaseModel):
         if self.public_base_url:
             return f"{self.public_base_url}/callback"
         return None
+
+    def identity_enabled(self) -> bool:
+        """Whether this deployment verifies centrally issued JWTs."""
+        return self.identity_system == "agentplane"
+
+    def oauth_jwks_uri_value(self) -> str:
+        """The signing-key location, derived from the issuer when not configured.
+
+        Keycloak publishes keys at the realm-relative well-known path, which is
+        the one layout a deployment never has to repeat.
+        """
+        if self.identity_oauth_jwks_uri:
+            return self.identity_oauth_jwks_uri
+        if not self.identity_oauth_issuer:
+            raise ValueError("no identity issuer is configured, so there is no JWKS to derive")
+        return f"{self.identity_oauth_issuer.rstrip('/')}/protocol/openid-connect/certs"
+
+    def mcp_resource_url(self) -> str:
+        """The RFC 8707 identifier of this deployment's MCP endpoint.
+
+        Defaults to ``<public_url>/mcp`` because the metadata document must live
+        at the origin root: clients discover it by inserting the well-known
+        suffix between the host and the resource path.
+        """
+        if self.identity_resource:
+            return self.identity_resource
+        if self.public_base_url:
+            return f"{self.public_base_url}/mcp"
+        raise ValueError(
+            "LLM_CENTER_PUBLIC_URL (or LLM_CENTER_IDENTITY_RESOURCE) is required "
+            "to serve the MCP surface"
+        )
+
+    def credential_resource(self) -> str:
+        """The resource identifier a verified token is reported against.
+
+        The MCP endpoint whenever the deployment publishes one; otherwise a
+        stable urn, because REST verification still needs an identifier even in
+        a deployment that serves no MCP surface at all.
+        """
+        try:
+            return self.mcp_resource_url()
+        except ValueError:
+            return "urn:rhosocial:llm-center:mcp"
+
+    def mcp_issuer_url(self) -> str:
+        """The authorization server the MCP transport advertises.
+
+        Without a centrally issued identity there is no issuer to name, and the
+        deployment's own origin stands in for the SDK's challenge URL.
+        """
+        if self.identity_oauth_issuer:
+            return self.identity_oauth_issuer
+        if self.public_base_url:
+            return self.public_base_url
+        raise ValueError(
+            "LLM_CENTER_IDENTITY_OAUTH_ISSUER or LLM_CENTER_PUBLIC_URL is required "
+            "to serve the MCP surface"
+        )

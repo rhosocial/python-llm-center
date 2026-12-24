@@ -36,7 +36,7 @@ class OpenAICompatibleProvider:
         return self._settings
 
     def endpoint(self) -> str:
-        return f"{self._settings.base_url}/chat/completions"
+        return self._settings.endpoint("chat/completions")
 
     def request_headers(self) -> dict[str, str]:
         return self._settings.request_headers()
