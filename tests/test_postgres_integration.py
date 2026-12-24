@@ -26,6 +26,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from ddl_support import SchemaApplier
 from rhosocial.activerecord.backend.impl.postgres.backend import AsyncPostgresBackend
 from rhosocial.agentplane.context import ActionContext
 from rhosocial.agentplane.security.base import Principal
@@ -118,9 +119,9 @@ class PostgresRoundTrip:
         )
         try:
             async with storage.connection() as backend:
-                await LlmSchema.create_schema(backend, schema)
-            first = await storage.migrate()
-            second = await storage.migrate()
+                await SchemaApplier(backend, schema=schema).provision()
+                # The definitions are idempotent: a second run adds nothing.
+                await SchemaApplier(backend, schema=schema).provision()
             state = await storage.inspect_schema()
 
             config = LlmCenterConfig.from_env({})
@@ -164,8 +165,6 @@ class PostgresRoundTrip:
             async with storage.connection() as backend:
                 partitions = await LlmSchema.content_partition_names(backend)
             return {
-                "first_migration": first,
-                "second_migration": second,
                 "missing_tables": state.missing_tables,
                 "catalog": [model.id for model in listed.models],
                 "replay_equal": first_response == second_response,
@@ -193,8 +192,6 @@ class PostgresRoundTrip:
 
 def test_postgres_operational_state_round_trip() -> None:
     facts = PostgresRoundTrip.execute()
-    assert facts["first_migration"] == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
-    assert facts["second_migration"] == ()
     assert facts["missing_tables"] == ()
     assert facts["catalog"] == ["default"]
     assert facts["replay_equal"] is True

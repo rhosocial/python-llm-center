@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from ddl_support import SchemaApplier
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
 from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
@@ -58,8 +59,7 @@ from rhosocial.llm_center.providers.base import (
 from rhosocial.llm_center.services.async_ import AsyncChatService
 from rhosocial.llm_center.services.mcp import AsyncMcpToolDiscovery
 from rhosocial.llm_center.services.playground import AsyncPlaygroundService
-from rhosocial.llm_center.storage import LlmStorageModule
-from rhosocial.llm_center.storage.migrations import LlmMigrator
+from rhosocial.llm_center.storage import LlmStorageModule, ddl
 from rhosocial.llm_center.storage.playground import (
     AsyncPlaygroundRepository,
     AsyncPlaygroundSessionToolRepository,
@@ -219,7 +219,7 @@ async def storage(tmp_path: Path) -> AsyncIterator[LlmStorageModule]:
         schema=None,
     )
     try:
-        await module.provision()
+        await SchemaApplier.provision_module(module)
         yield module
     finally:
         await module.close()
@@ -596,14 +596,14 @@ async def test_run_skill_provider_failure_writes_nothing(storage: LlmStorageModu
     assert (await service.require_page(created.id, OWNER)).messages == ()
 
 
-async def test_skills_need_no_new_migration(tmp_path: Path) -> None:
+async def test_skills_need_no_new_table(tmp_path: Path) -> None:
     module = await LlmStorageModule.create(
         lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(tmp_path / "m.db"))),
         schema=None,
     )
     try:
-        assert max(migration.version for migration in LlmMigrator.MIGRATIONS) == 19
-        assert await module.migrate() == tuple(range(1, 21))
+        assert "llm_playground_session_tools" in ddl.TABLES
+        await SchemaApplier.provision_module(module)
         async with module.connection() as backend:
             assert await backend.introspector.table_exists("llm_playground_session_tools")
     finally:

@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from ddl_support import SchemaApplier
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
 from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
@@ -216,7 +217,7 @@ async def storage(tmp_path: Path) -> AsyncIterator[LlmStorageModule]:
         schema=None,
     )
     try:
-        await module.provision()
+        await SchemaApplier.provision_module(module)
         yield module
     finally:
         await module.close()
@@ -355,23 +356,22 @@ def test_naming_sanitizes_bounds_and_deconflicts() -> None:
     assert McpToolNaming.sanitize("   ") == McpToolNaming.FALLBACK
 
 
-# ---- migration 18 -----------------------------------------------------------
+# ---- provisioning -----------------------------------------------------------
 
 
-async def test_migration_eighteen_creates_the_session_tools_table(tmp_path: Path) -> None:
+async def test_provisioning_creates_the_session_tools_table(tmp_path: Path) -> None:
     module = await LlmStorageModule.create(
         lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(tmp_path / "m18.db"))),
         schema=None,
     )
     try:
-        assert await module.migrate() == tuple(range(1, 21))
+        await SchemaApplier.provision_module(module)
         async with module.connection() as backend:
             assert await backend.introspector.table_exists("llm_playground_session_tools")
             await backend.execute('DROP TABLE "llm_playground_session_tools"')
-            await backend.execute('DELETE FROM "llm_schema_migrations" WHERE "version" = 18')
             backend.introspector.clear_cache()
-        assert await module.migrate() == (18,)
-        assert await module.migrate() == ()
+        await SchemaApplier.provision_module(module)
+        await SchemaApplier.provision_module(module)
     finally:
         await module.close()
 

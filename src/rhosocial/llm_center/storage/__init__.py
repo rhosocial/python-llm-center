@@ -15,8 +15,8 @@ from .content import (
     EnvContentKeyProvider,
     VersionedKeyring,
 )
+from .ddl import AsyncProvisionLlmSchema, LlmSchemaPlan, ProvisionLlmSchema
 from .kms import ContentKeyClient, KmsContentKeyProvider
-from .migrations import LlmMigrator, Migration
 from .module import LlmStorageModule
 from .playground import AsyncPlaygroundRepository
 from .quota import AsyncQuotaPolicyRepository, QuotaPolicyResolver
@@ -102,10 +102,11 @@ __all__ = [
     "EncryptedPayload",
     "EnvContentKeyProvider",
     "KmsContentKeyProvider",
-    "LlmMigrator",
     "LlmSchema",
+    "LlmSchemaPlan",
     "LlmStorageModule",
-    "Migration",
+    "ProvisionLlmSchema",
+    "AsyncProvisionLlmSchema",
     "QuotaPolicyResolver",
     "SettingsCipher",
     "VersionedKeyring",

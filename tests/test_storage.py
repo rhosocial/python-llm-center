@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from ddl_support import SchemaApplier
 from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
 from rhosocial.activerecord.backend.impl.sqlite.config import SQLiteConnectionConfig
 from rhosocial.agentplane.context import ActionContext
@@ -61,7 +62,9 @@ from rhosocial.llm_center.storage import (
     AsyncUsageLedgerRecord,
     AsyncUsageRepository,
     LlmStorageModule,
+    ddl,
 )
+from rhosocial.llm_center.storage.schema import LlmSchema
 from rhosocial.llm_center.storage.settings import PostgresSettings
 
 CONFIG = LlmCenterConfig.from_env(
@@ -81,7 +84,7 @@ async def storage(tmp_path: Path) -> AsyncIterator[LlmStorageModule]:
         schema=None,
     )
     try:
-        await module.provision()
+        await SchemaApplier.provision_module(module)
         yield module
     finally:
         await module.close()
@@ -466,37 +469,22 @@ async def test_stream_cancellation_settles_partial_usage(storage: LlmStorageModu
     assert window.used_tokens > 0
 
 
-async def test_migrator_applies_once(tmp_path: Path) -> None:
+async def test_named_schema_applies_once(tmp_path: Path) -> None:
     database = tmp_path / "migrate.db"
     module = await LlmStorageModule.create(
         lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(database))),
         schema=None,
     )
     try:
-        assert await module.migration_versions() == set()
-        assert await module.migrate() == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
-        assert await module.migrate() == ()
-        assert await module.migration_versions() == {
-            1,
-            2,
-            3,
-            4,
-            5,
-            6,
-            7,
-            8,
-            9,
-            10,
-            11,
-            12,
-            13,
-            14,
-            15,
-            16,
-            17,
-        }
-        state = await module.inspect_schema()
-        assert state.missing_tables == ()
+        assert (await module.inspect_schema()).missing_tables == tuple(LlmSchema.table_names())
+        await SchemaApplier.provision_module(module)
+        assert (await module.inspect_schema()).missing_tables == ()
+        # The definitions are idempotent: a second run adds nothing.
+        await SchemaApplier.provision_module(module)
+        assert (await module.inspect_schema()).missing_tables == ()
+        # The single source is the named-query module, not a second declaration.
+        assert len(ddl.TABLES) == len(LlmSchema.MODELS)
+        assert ddl.TABLES == LlmSchema.table_names()
     finally:
         await module.close()
 
@@ -521,13 +509,12 @@ def test_postgres_settings_defaults_and_secret() -> None:
 
 def test_database_cli_parser() -> None:
     parser = DatabaseCli().build_parser()
-    assert parser.parse_args(["migrate"]).create_schema is False
-    assert parser.parse_args(["migrate", "--create-schema"]).create_schema is True
     assert parser.parse_args(["inspect"]).command == "inspect"
-    assert parser.parse_args(["drop"]).command == "drop"
+    assert parser.parse_args(["partitions"]).months_ahead == 1
+    assert parser.parse_args(["purge-content"]).command == "purge-content"
 
 
-async def test_database_cli_migrates_and_drops_sqlite(
+async def test_database_cli_inspects_and_drops_sqlite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     database = tmp_path / "cli.db"
@@ -538,38 +525,19 @@ async def test_database_cli_migrates_and_drops_sqlite(
         )
     )
     parser = cli.build_parser()
-    assert await cli.run(parser.parse_args(["migrate"])) == 0
-    assert await cli.run(parser.parse_args(["inspect"])) == 0
 
     module = await LlmStorageModule.create(
         lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(database))),
         schema="main",
     )
     try:
-        assert await module.migration_versions() == {
-            1,
-            2,
-            3,
-            4,
-            5,
-            6,
-            7,
-            8,
-            9,
-            10,
-            11,
-            12,
-            13,
-            14,
-            15,
-            16,
-            17,
-        }
+        await SchemaApplier.provision_module(module, schema="main")
+        assert await cli.run(parser.parse_args(["inspect"])) == 0
         assert (await module.inspect_schema()).missing_tables == ()
+        await SchemaApplier.drop_module(module, schema="main")
+        assert (await module.inspect_schema()).missing_tables == tuple(LlmSchema.table_names())
     finally:
         await module.close()
-
-    assert await cli.run(parser.parse_args(["drop"])) == 0
 
 
 async def test_usage_summary_filters_and_totals(storage: LlmStorageModule) -> None:

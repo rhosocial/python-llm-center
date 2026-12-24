@@ -14,7 +14,7 @@ Provider-neutral core, OpenAI-compatible provider, agentplane application skelet
 lightweight CLI and the persistent operational state: catalog, provider key references
 and key versions (BYOK rotation), request metadata, usage ledger, idempotency, quota
 windows with principal/client policy resolution, administration actions
-(REST/MCP/CLI), versioned migrations and a `llm-center-db` CLI. Governed content
+(REST/MCP/CLI), a named-query schema and a `llm-center-db` CLI. Governed content
 retention (off by default) and exact idempotent replay are implemented on top of the
 same storage; the default deployment keeps no content. Chat routing supports an
 affinity hint, a bounded pre-output fallback across the catalog, and optional
@@ -58,9 +58,10 @@ src/rhosocial/llm_center/
 ├── app/                agentplane AsyncApplication, manifest, config, REST/SSE/MCP/CLI mounting
 ├── web/                optional server-rendered Web surface (Jinja): signed session,
 │                       OIDC login, CSRF, i18n catalogs, developer portal and admin pages
-├── storage/            PostgreSQL operational state: records, schema, migrations, repositories,
-│                       governed content retention (cipher, keyrings, redaction),
-│                       stored settings (AES-GCM cipher) and configuration sessions
+├── storage/            PostgreSQL operational state: records, named-query schema definitions
+│                       (dialect-bound typed DDL), repositories, governed content retention
+│                       (cipher, keyrings, redaction), stored settings (AES-GCM cipher) and
+│                       configuration sessions
 └── cli/                standalone lightweight chat CLI and the llm-center-db CLI
 ```
 
@@ -258,14 +259,24 @@ bearer JWTs locally through `AsyncKeycloakResolver` using the configured issuer,
   after a management operation -- no polling loop. Missing account, key or model is an
   explicit `service_unavailable` (503); `db` mode never falls back to the environment.
 
-Bootstrap a database-managed deployment by importing the environment once:
+Bootstrap a database-managed deployment by creating the schema with the backend's own
+CLI, then importing the environment once:
 
 ```powershell
-llm-center-db migrate --create-schema
+python -m rhosocial.activerecord.backend.impl.postgres named-procedure `
+    rhosocial.llm_center.storage.ddl.ProvisionLlmSchema --database llm
 llm-center-db config import-env
 ```
 
-`config import-env` idempotently upserts the provider account, its key version and the
+`ProvisionLlmSchema` (and `AsyncProvisionLlmSchema`) applies the application's whole schema
+-- code in schema `llm`, tables, column upgrades and indexes -- from the named-query
+definitions in `storage/ddl.py`, in declaration order. It is idempotent where the backend
+supports `IF NOT EXISTS` (`CREATE SCHEMA`/`CREATE TABLE`/`CREATE INDEX`) and emits
+`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` on PostgreSQL, so an existing deployment
+upgrades by rerunning it. `named-expression <definition> --dry-run [--force]` inspects a
+single definition. The same definitions are the only source of the schema: nothing in the
+application builds DDL. `config import-env` idempotently upserts the provider account, its
+key version and the
 catalog model with its price. It stores only the key reference, fingerprint and version --
 never the key. Then set `LLM_CENTER_CATALOG_MODE=db` and keep the secret itself available
 to the configured `ProviderSecretResolver`.
@@ -600,8 +611,10 @@ Guarantees and boundaries:
   (429 with `Retry-After`), and an impossible reservation (storage failure) is
   `service_unavailable` (503). Settling charges the real usage; releasing returns the
   reservation untouched.
-- Schema changes go through `LlmMigrator` (`llm-center-db migrate`), never ad-hoc DDL in a
-  request path. `provision()` remains a test/bootstrap helper.
+- Schema changes are named queries in `storage/ddl.py` (dialect-bound typed DDL), applied
+  with the backend's own CLI (`named-procedure ... ProvisionLlmSchema`); the application
+  never builds DDL in a request path. Tests apply the same definitions programmatically
+  (`tests/ddl_support.py`), so the schema has exactly one definition.
 - The storage seam is async-only (the app dispatch and PostgreSQL pool are async; the
   lightweight CLI has no database), so it declares no sync twin.
 
@@ -647,7 +660,11 @@ Semantics:
   partitions plus a `DEFAULT` one are created around today. Business uniqueness
   `(request_id, content_kind)` is enforced by the repository upsert because PostgreSQL
   requires the partition key in every unique index. SQLite keeps the same model as a plain
-  table.
+  table. The monthly children come from the PostgreSQL backend's own named expression
+  (`...impl.postgres.named_expressions.partition.create_range_partition_for_month`); the
+  catch-all `DEFAULT` partition has **no** typed or named counterpart on the current
+  backend surface (a reported gap -- see `storage/schema.py`
+  `content_default_partition_statement`).
 - Purge: `llm-center-db purge-content` drops month partitions older than the TTL and
   deletes remaining expired rows, writing a count-only audit entry.
   `llm-center-db partitions --months-ahead N` pre-creates future months.
@@ -770,13 +787,17 @@ The database CLI reads `LLM_CENTER_DB_HOST`, `LLM_CENTER_DB_PORT`,
 `LLM_CENTER_DB_POOL_MIN` and `LLM_CENTER_DB_POOL_MAX`.
 
 ```powershell
-llm-center-db migrate --create-schema
+python -m rhosocial.activerecord.backend.impl.postgres named-procedure `
+    rhosocial.llm_center.storage.ddl.ProvisionLlmSchema --database llm
 llm-center-db inspect
 llm-center-db partitions --months-ahead 2
 llm-center-db purge-content
 llm-center-db config import-env
-llm-center-db drop
 ```
+
+Provisioning and teardown are the named procedures
+(`storage.ddl.ProvisionLlmSchema` / `storage.ddl.DropLlmSchema`); everything else in
+`llm-center-db` inspects or maintains the state a provisioned database holds.
 
 ## Development checks
 

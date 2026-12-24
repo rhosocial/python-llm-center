@@ -138,8 +138,10 @@ cli/        (standalone lightweight CLI; sync track only)
 - PostgreSQL, independent schema `llm`; the deployment pins `search_path=llm,public`.
   Local tests run the same records on in-process SQLite through `AsyncSQLiteBackend`.
 - `LlmStorageModule` implements agentplane's `AsyncStorageModule` over an
-  `AsyncBackendPool`; `provision()`/`drop()` are deployment or test steps, never request
-  paths; `inspect_schema()` runs once at startup and feeds readiness.
+  `AsyncBackendPool`; it owns no DDL: the schema is defined as named queries in
+  `storage/ddl.py` and applied with the backend's own CLI, while tests apply the same
+  definitions through `tests/ddl_support.py`. `inspect_schema()` runs once at startup and
+  feeds readiness.
 - Tables: `llm_provider_accounts` (key reference/fingerprint/version only),
   `llm_provider_accounts`, `llm_provider_key_versions`, `llm_model_versions`,
   `llm_price_versions`, `llm_requests`, `llm_usage_ledger`, `llm_quota_windows`,
@@ -175,9 +177,10 @@ cli/        (standalone lightweight CLI; sync track only)
   `(issuer, subject, client_id)` > subject `(issuer, subject, *)` > client
   `(issuer, *, client_id)` > issuer-wide `(issuer, *, *)` > configured default. Equal
   specificity breaks by `priority`, then newest row; inactive rows never match.
-- Schema changes run through `LlmMigrator`; the `llm-center-db` CLI is the deployment entry
-  (`migrate --create-schema`, `inspect`, `partitions`, `purge-content`, `drop`,
-  `config import-env`). No ad-hoc DDL in request paths.
+- Schema changes are named queries in `storage/ddl.py`, applied through the backend's
+  CLI (`named-procedure ... ProvisionLlmSchema`); `llm-center-db` is the inspection and
+  maintenance entry (`inspect`, `partitions`, `purge-content`, `config import-env`). No
+  ad-hoc DDL in request paths.
 - Catalog modes: `LLM_CENTER_CATALOG_MODE=env` (development default) builds the catalog
   from `LLM_CENTER_*`; `db` (deployments) resolves the active provider account, active
   key version and enabled model versions through `CatalogResolver` with a short TTL and

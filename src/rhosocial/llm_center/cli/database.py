@@ -1,11 +1,18 @@
 # src/rhosocial/llm_center/cli/database.py
 
-"""``llm-center-db``: migrate, inspect or drop the operational schema.
+"""``llm-center-db``: inspect and maintain the operational state.
 
 This is the deployment-side CLI for the PostgreSQL operational state, not the
 lightweight chat demo. It reads ``LLM_CENTER_DB_*`` variables; the password is a
 secret and is never printed. The CLI assembles the same ``LlmStorageModule`` the
 service uses, so models resolve their connection exactly as in production.
+
+The schema is not created here: it is a set of dialect-bound named queries
+(:mod:`rhosocial.llm_center.storage.ddl`) applied by the backend's own CLI, so a
+deployment provisions and upgrades with one mechanism::
+
+    python -m rhosocial.activerecord.backend.impl.postgres named-procedure \
+        rhosocial.llm_center.storage.ddl.ProvisionLlmSchema --database llm
 """
 
 from __future__ import annotations
@@ -21,13 +28,12 @@ from ..app.import_env import EnvironmentConfigImporter, ImportEnvResult
 from ..storage.content import AsyncContentRepository, ContentCipher, EnvContentKeyProvider
 from ..storage.module import LlmStorageModule
 from ..storage.repositories import AsyncCatalogRepository, AsyncProviderKeyRepository
-from ..storage.schema import LlmSchema
 from ..storage.settings import PostgresSettings
 from .admin import CatalogAdminCli
 
 
 class DatabaseCli:
-    """Provisioning and management commands for the operational schema."""
+    """Management commands for the operational state."""
 
     PROG = "llm-center-db"
 
@@ -47,19 +53,11 @@ class DatabaseCli:
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
             prog=self.PROG,
-            description="Manage the LLM center PostgreSQL schema (LLM_CENTER_DB_* settings).",
+            description="Manage the LLM center PostgreSQL state (LLM_CENTER_DB_* settings).",
         )
         sub = parser.add_subparsers(dest="command", required=True)
 
-        migrate = sub.add_parser("migrate", help="apply pending migrations")
-        migrate.add_argument(
-            "--create-schema",
-            action="store_true",
-            default=False,
-            help="create the application schema first",
-        )
-
-        sub.add_parser("inspect", help="report missing tables and applied versions")
+        sub.add_parser("inspect", help="report missing tables")
         partitions = sub.add_parser(
             "partitions", help="pre-create monthly content partitions (PostgreSQL)"
         )
@@ -68,7 +66,6 @@ class DatabaseCli:
             "purge-content",
             help="delete expired retained content and drop expired partitions",
         )
-        sub.add_parser("drop", help="drop every operational table")
 
         config = sub.add_parser(
             "config",
@@ -157,17 +154,9 @@ class DatabaseCli:
                 print(f"provider account: {result.provider} (id {result.account_id})")
                 print(f"key version: {result.key_version} reference {result.key_reference}")
                 print(f"model: {result.model_id} price {result.price_version}")
-            elif args.command == "migrate":
-                if args.create_schema:
-                    async with storage.connection() as backend:
-                        await LlmSchema.create_schema(backend, settings.schema_name)
-                applied = await storage.migrate()
-                print(f"applied migrations: {list(applied)}")
             elif args.command == "inspect":
                 state = await storage.inspect_schema()
-                versions = await storage.migration_versions()
                 print(f"missing tables: {list(state.missing_tables)}")
-                print(f"applied versions: {sorted(versions)}")
             elif args.command == "purge-content":
                 config = LlmCenterConfig.from_env()
                 policy = config.content_policy()
@@ -191,9 +180,6 @@ class DatabaseCli:
             elif args.command == "partitions":
                 names = await storage.ensure_content_partitions(months_ahead=args.months_ahead)
                 print(f"content partitions: {list(names)}")
-            elif args.command == "drop":
-                await storage.drop()
-                print("dropped operational tables")
             else:  # pragma: no cover - argparse refuses unknown commands
                 print(f"unknown command: {args.command}")
                 return 2

@@ -1,6 +1,13 @@
 # src/rhosocial/llm_center/storage/schema.py
 
-"""Schema provisioning and inspection for the ``llm`` operational state.
+"""Inspection of the ``llm`` operational state.
+
+The DDL itself is *not* here: the schema is defined as named queries in
+:mod:`rhosocial.llm_center.storage.ddl`, because a table's DDL is the backend's
+answer -- index spelling, generated keys and partition clauses are dialect
+decisions, and ActiveRecord deliberately has no cross-backend ``create_table``
+convenience. This module keeps only the read-only half: which tables exist, and
+which monthly content partitions a deployment has.
 
 The models declare no schema of their own: a PostgreSQL deployment pins
 ``search_path=llm,public`` on the connection, so unqualified DDL lands in the
@@ -8,18 +15,16 @@ application schema while extension objects stay reachable in ``public``.
 SQLite ignores the schema entirely, which is what makes the same models
 testable locally.
 
-Tables are grouped by the migration that introduced them: ``BASE_MODELS`` is
-the operational state (migration 1), ``CONTENT_MODELS`` the optional governed
-content retention (migration 2), ``POLICY_MODELS`` the provider key versions
-and quota policies (migration 4), ``EVAL_MODELS`` the evaluation scores
-(migration 5), ``DELEGATION_MODELS`` the delegated access links and their
-use audit (migration 7), ``ATTEMPT_MODELS`` the per-attempt facts behind
-provider health (migration 8), ``USER_MODELS`` the local users with their
-lifecycle audit (migration 9), ``SETTINGS_MODELS`` the stored deployment
-settings, their audit trail and the CLI-started configuration sessions
-(migration 10) and ``PLAYGROUND_MODELS`` the Playground conversations with
-their typed messages (migration 11). ``MODELS`` is the union used by bootstrap
-and tests.
+Tables are grouped by the step that introduced them: ``BASE_MODELS`` is the
+operational state, ``CONTENT_MODELS`` the optional governed content retention,
+``POLICY_MODELS`` the provider key versions and quota policies,
+``EVAL_MODELS`` the evaluation scores, ``DELEGATION_MODELS`` the delegated
+access links and their use audit, ``ATTEMPT_MODELS`` the per-attempt facts
+behind provider health, ``USER_MODELS`` the local users with their lifecycle
+audit, ``SETTINGS_MODELS`` the stored deployment settings, their audit trail and
+the CLI-started configuration sessions and ``PLAYGROUND_MODELS`` the Playground
+conversations with their typed messages. ``MODELS`` is the union used by
+inspection.
 
 Uniqueness is part of the design, not an optimization: one catalog entry per
 ``(model_id, revision)``, one price per version, one idempotency key per
@@ -31,8 +36,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from rhosocial.activerecord.backend.named_expression import resolve_named_expression
 from rhosocial.agentplane.core.storage.base import SchemaState
 
+from .ddl import CONTENT_TABLE, drop_llm_content_partition
 from .records import (
     AsyncConfigAuditRecord,
     AsyncConfigSessionRecord,
@@ -152,293 +159,6 @@ class LlmSchema:
         + PLAYGROUND_TURN_MODELS
     )
 
-    #: ``(table, index name, columns)`` -- enforced by the database, not by hope.
-    BASE_UNIQUE_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_provider_accounts",
-            "uq_llm_provider_accounts_provider",
-            ("provider", "region"),
-        ),
-        (
-            "llm_model_versions",
-            "uq_llm_model_versions_model",
-            ("model_id", "revision"),
-        ),
-        ("llm_price_versions", "uq_llm_price_versions_version", ("version",)),
-        (
-            "llm_idempotency_keys",
-            "uq_llm_idempotency_keys_scope",
-            (
-                "principal_issuer",
-                "principal_subject",
-                "principal_type",
-                "idempotency_key",
-            ),
-        ),
-        (
-            "llm_usage_ledger",
-            "uq_llm_usage_ledger_idempotency",
-            ("idempotency_key",),
-        ),
-        (
-            "llm_quota_windows",
-            "uq_llm_quota_windows_scope",
-            (
-                "principal_issuer",
-                "principal_subject",
-                "principal_type",
-                "window_kind",
-                "window_epoch",
-            ),
-        ),
-    )
-
-    BASE_SECONDARY_INDEXES: tuple[Index, ...] = (
-        ("llm_requests", "ix_llm_requests_trace", ("trace_id",)),
-        (
-            "llm_requests",
-            "ix_llm_requests_principal",
-            ("principal_issuer", "principal_subject", "created_at"),
-        ),
-        ("llm_requests", "ix_llm_requests_created", ("created_at",)),
-        ("llm_usage_ledger", "ix_llm_usage_ledger_request", ("request_id",)),
-    )
-
-    CONTENT_UNIQUE_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_content_records",
-            "uq_llm_content_records_request",
-            # The partition key must be part of every unique index on a
-            # partitioned table; business uniqueness stays application-level.
-            ("request_id", "content_kind", "created_at"),
-        ),
-    )
-
-    CONTENT_SECONDARY_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_content_records",
-            "ix_llm_content_records_principal",
-            ("principal_issuer", "principal_subject", "principal_type", "created_at"),
-        ),
-        ("llm_content_records", "ix_llm_content_records_expiry", ("expires_at",)),
-        (
-            "llm_content_audit",
-            "ix_llm_content_audit_request",
-            ("request_id", "created_at"),
-        ),
-    )
-
-    POLICY_UNIQUE_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_provider_key_versions",
-            "uq_llm_provider_key_versions_account",
-            ("account_id", "key_version"),
-        ),
-        (
-            "llm_quota_policies",
-            "uq_llm_quota_policies_scope",
-            # NULLs are distinct in a SQL unique index, so wildcard rows are
-            # additionally guarded by the repository; this covers named scopes.
-            ("issuer", "subject", "client_id"),
-        ),
-    )
-
-    POLICY_SECONDARY_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_provider_key_versions",
-            "ix_llm_provider_key_versions_account",
-            ("account_id", "status", "weight"),
-        ),
-        (
-            "llm_quota_policies",
-            "ix_llm_quota_policies_issuer",
-            ("issuer", "is_active"),
-        ),
-    )
-
-    BASE_INDEXES: tuple[Index, ...] = BASE_UNIQUE_INDEXES + BASE_SECONDARY_INDEXES
-    CONTENT_INDEXES: tuple[Index, ...] = CONTENT_UNIQUE_INDEXES + CONTENT_SECONDARY_INDEXES
-    POLICY_INDEXES: tuple[Index, ...] = POLICY_UNIQUE_INDEXES + POLICY_SECONDARY_INDEXES
-    EVAL_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_eval_scores",
-            "ix_llm_eval_scores_request",
-            ("request_id", "created_at"),
-        ),
-        (
-            "llm_eval_scores",
-            "ix_llm_eval_scores_metric",
-            ("metric_name", "source", "created_at"),
-        ),
-    )
-
-    DELEGATION_UNIQUE_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_delegated_links",
-            "uq_llm_delegated_links_token",
-            ("token_hash",),
-        ),
-    )
-
-    DELEGATION_SECONDARY_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_delegated_links",
-            "ix_llm_delegated_links_principal",
-            ("principal_issuer", "principal_subject", "created_at"),
-        ),
-        (
-            "llm_delegated_uses",
-            "ix_llm_delegated_uses_link",
-            ("link_id", "created_at"),
-        ),
-    )
-
-    DELEGATION_INDEXES: tuple[Index, ...] = DELEGATION_UNIQUE_INDEXES + DELEGATION_SECONDARY_INDEXES
-
-    #: Migration 8: one attempt row per request attempt, grouped by provider.
-    ATTEMPT_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_request_attempts",
-            "ix_llm_request_attempts_request",
-            ("request_id",),
-        ),
-        (
-            "llm_request_attempts",
-            "ix_llm_request_attempts_provider",
-            ("provider", "protocol", "created_at"),
-        ),
-    )
-
-    #: Migration 9: one local user per opaque principal key; audit by user.
-    USER_UNIQUE_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_users",
-            "uq_llm_users_identity",
-            ("issuer", "subject", "principal_type"),
-        ),
-    )
-
-    USER_SECONDARY_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_user_audit",
-            "ix_llm_user_audit_user",
-            ("local_user_id", "created_at"),
-        ),
-        (
-            "llm_users",
-            "ix_llm_users_status",
-            ("status", "last_seen_at"),
-        ),
-    )
-
-    USER_INDEXES: tuple[Index, ...] = USER_UNIQUE_INDEXES + USER_SECONDARY_INDEXES
-
-    #: Migration 10: the audit trail over settings and configuration sessions.
-    SETTINGS_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_config_audit",
-            "ix_llm_config_audit_created",
-            ("created_at",),
-        ),
-        (
-            "llm_config_audit",
-            "ix_llm_config_audit_key",
-            ("setting_key", "created_at"),
-        ),
-        (
-            "llm_config_sessions",
-            "ix_llm_config_sessions_expiry",
-            ("expires_at",),
-        ),
-    )
-
-    #: Migration 11: one sequence per message in a session, owner listings.
-    PLAYGROUND_UNIQUE_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_playground_messages",
-            "uq_llm_playground_messages_seq",
-            ("session_id", "seq"),
-        ),
-        (
-            "llm_playground_session_tools",
-            "uq_llm_playground_session_tools_selection",
-            ("session_id", "kind", "tool_id"),
-        ),
-    )
-
-    PLAYGROUND_SECONDARY_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_playground_sessions",
-            "ix_llm_playground_sessions_owner",
-            ("owner_issuer", "owner_subject", "updated_at"),
-        ),
-        (
-            "llm_playground_sessions",
-            "ix_llm_playground_sessions_archived",
-            ("archived_at",),
-        ),
-        (
-            "llm_playground_messages",
-            "ix_llm_playground_messages_session",
-            ("session_id", "seq"),
-        ),
-        (
-            "llm_playground_attachments",
-            "ix_llm_playground_attachments_session",
-            ("session_id",),
-        ),
-        (
-            "llm_playground_attachments",
-            "ix_llm_playground_attachments_owner",
-            ("created_by_issuer", "created_by_subject"),
-        ),
-        (
-            "llm_playground_session_tools",
-            "ix_llm_playground_session_tools_owner",
-            ("owner_issuer", "owner_subject"),
-        ),
-    )
-
-    PLAYGROUND_INDEXES: tuple[Index, ...] = PLAYGROUND_UNIQUE_INDEXES + PLAYGROUND_SECONDARY_INDEXES
-
-    #: Migration 20: turns are read by session (the page) and by lease (reaper).
-    PLAYGROUND_TURN_INDEXES: tuple[Index, ...] = (
-        (
-            "llm_playground_turns",
-            "ix_llm_playground_turns_session",
-            ("session_id", "started_at"),
-        ),
-        (
-            "llm_playground_turns",
-            "ix_llm_playground_turns_lease",
-            ("state", "lease_expires_at"),
-        ),
-        (
-            "llm_playground_turn_events",
-            "ix_llm_playground_turn_events_session",
-            ("session_id", "turn_id", "seq"),
-        ),
-    )
-
-    UNIQUE_INDEXES: tuple[Index, ...] = (
-        BASE_UNIQUE_INDEXES
-        + CONTENT_UNIQUE_INDEXES
-        + POLICY_UNIQUE_INDEXES
-        + DELEGATION_UNIQUE_INDEXES
-        + USER_UNIQUE_INDEXES
-        + PLAYGROUND_UNIQUE_INDEXES
-    )
-    SECONDARY_INDEXES: tuple[Index, ...] = (
-        BASE_SECONDARY_INDEXES
-        + CONTENT_SECONDARY_INDEXES
-        + POLICY_SECONDARY_INDEXES
-        + EVAL_INDEXES
-        + DELEGATION_SECONDARY_INDEXES
-        + ATTEMPT_INDEXES
-        + USER_SECONDARY_INDEXES
-        + PLAYGROUND_SECONDARY_INDEXES
-    )
-
     @classmethod
     def table_names(cls) -> tuple[str, ...]:
         """Every table this application owns, in declaration order."""
@@ -452,7 +172,6 @@ class LlmSchema:
     def content_table_names(cls) -> tuple[str, ...]:
         return tuple(model.table_name() for model in cls.CONTENT_MODELS)
 
-    @classmethod
     @classmethod
     def policy_table_names(cls) -> tuple[str, ...]:
         return tuple(model.table_name() for model in cls.POLICY_MODELS)
@@ -486,65 +205,6 @@ class LlmSchema:
         return tuple(model.table_name() for model in cls.PLAYGROUND_TURN_MODELS)
 
     @classmethod
-    async def create_schema(cls, backend: Any, schema: str | None = None) -> None:
-        """Create the application schema (PostgreSQL only; SQLite has none)."""
-        target = schema or cls.SCHEMA
-        await backend.execute(f'CREATE SCHEMA IF NOT EXISTS "{target}"')
-
-    @classmethod
-    async def create_tables(
-        cls,
-        backend: Any,
-        models: tuple[Any, ...] | None = None,
-    ) -> None:
-        """Create each requested table from its model declaration."""
-        for model in models if models is not None else cls.MODELS:
-            await model.create_table(backend=backend)
-
-    @classmethod
-    async def create_indexes(
-        cls,
-        backend: Any,
-        indexes: tuple[Index, ...] | None = None,
-    ) -> None:
-        """Create the requested indexes (all of them by default)."""
-        selected = (
-            indexes
-            if indexes is not None
-            else cls.BASE_INDEXES
-            + cls.CONTENT_INDEXES
-            + cls.POLICY_INDEXES
-            + cls.EVAL_INDEXES
-            + cls.DELEGATION_INDEXES
-            + cls.ATTEMPT_INDEXES
-            + cls.USER_INDEXES
-            + cls.SETTINGS_INDEXES
-            + cls.PLAYGROUND_INDEXES
-            + cls.PLAYGROUND_TURN_INDEXES
-        )
-        unique = {entry[:2] for entry in cls.UNIQUE_INDEXES}
-        for table, name, columns in selected:
-            column_list = ", ".join(f'"{column}"' for column in columns)
-            keyword = "UNIQUE INDEX" if (table, name) in unique else "INDEX"
-            await backend.execute(
-                f'CREATE {keyword} IF NOT EXISTS "{name}" ON "{table}" ({column_list})'
-            )
-
-    @classmethod
-    async def create_all(cls, backend: Any, *, create_schema: bool = False) -> None:
-        """Provision schema (optional), tables and indexes."""
-        if create_schema:
-            await cls.create_schema(backend)
-        await cls.create_tables(backend)
-        await cls.create_indexes(backend)
-
-    @classmethod
-    async def drop_all(cls, backend: Any) -> None:
-        """Drop every table, indexes included, in reverse declaration order."""
-        for model in reversed(cls.MODELS):
-            await model.drop_table(if_exists=True, backend=backend)
-
-    @classmethod
     async def inspect(cls, backend: Any, *, schema: str | None = None) -> SchemaState:
         """Snapshot which tables are missing; computed once at startup."""
         missing: list[str] = []
@@ -555,7 +215,12 @@ class LlmSchema:
 
     # ---- content partitions (PostgreSQL only) ------------------------------
 
-    CONTENT_TABLE = "llm_content_records"
+    CONTENT_TABLE = CONTENT_TABLE
+
+    #: The PostgreSQL backend's own named expressions for child partitions.
+    POSTGRES_PARTITION_MODULE = (
+        "rhosocial.activerecord.backend.impl.postgres.named_expressions.partition"
+    )
 
     @classmethod
     def month_start(cls, moment: datetime) -> datetime:
@@ -574,18 +239,20 @@ class LlmSchema:
         return f"{cls.CONTENT_TABLE}_{month_start:%Y_%m}"
 
     @classmethod
-    def content_partition_statement(cls, month_start: datetime) -> str:
-        start = month_start.strftime("%Y-%m-%d")
-        end = cls.shift_month(month_start, 1).strftime("%Y-%m-%d")
-        name = cls.content_partition_name(month_start)
-        return (
-            f'CREATE TABLE IF NOT EXISTS "{name}" '
-            f'PARTITION OF "{cls.CONTENT_TABLE}" '
-            f"FOR VALUES FROM ('{start}') TO ('{end}')"
-        )
+    def content_partition_definition(cls) -> str:
+        """The named expression that creates one monthly PostgreSQL child."""
+        return f"{cls.POSTGRES_PARTITION_MODULE}.create_range_partition_for_month"
 
     @classmethod
     def content_default_partition_statement(cls) -> str:
+        """``CREATE TABLE ... DEFAULT`` as text.
+
+        This is the one DDL statement of this application that the typed
+        surface cannot spell: the PostgreSQL backend's
+        ``PostgresCreatePartitionStatement`` has no ``DEFAULT`` form and ships no
+        named expression for it, so the catch-all partition keeps its literal
+        form until the backend grows one.
+        """
         return (
             f'CREATE TABLE IF NOT EXISTS "{cls.CONTENT_TABLE}_default" '
             f'PARTITION OF "{cls.CONTENT_TABLE}" DEFAULT'
@@ -602,9 +269,13 @@ class LlmSchema:
     ) -> tuple[str, ...]:
         """Create the monthly partitions around today plus a default one.
 
-        A no-op on dialects without table partitioning (SQLite). The default
-        partition is the safety net: an insert never fails because an operator
-        forgot to pre-create next month.
+        A no-op on dialects without table partitioning (SQLite). The monthly
+        children come from the PostgreSQL backend's own named expression, so
+        this application does not carry a second spelling of that DDL; the
+        default partition is the reported gap (see
+        ``content_default_partition_statement``). The default partition is the
+        safety net: an insert never fails because an operator forgot to
+        pre-create next month.
         """
         if not backend.dialect.supports_table_partitioning():
             return ()
@@ -612,7 +283,17 @@ class LlmSchema:
         names: list[str] = []
         for offset in range(-months_back, months_ahead + 1):
             month = cls.shift_month(first, offset)
-            await backend.execute(cls.content_partition_statement(month))
+            statement = resolve_named_expression(
+                cls.content_partition_definition(),
+                backend.dialect,
+                {
+                    "parent_table": cls.CONTENT_TABLE,
+                    "year": month.year,
+                    "month": month.month,
+                    "schema": cls.SCHEMA,
+                },
+            )
+            await backend.execute(*statement.to_sql())
             names.append(cls.content_partition_name(month))
         await backend.execute(cls.content_default_partition_statement())
         backend.introspector.clear_cache()
@@ -654,7 +335,7 @@ class LlmSchema:
             except ValueError:
                 continue
             if cls.shift_month(month, 1) <= cls.month_start(cutoff):
-                await backend.execute(f'DROP TABLE IF EXISTS "{name}"')
+                await backend.execute(*drop_llm_content_partition(backend.dialect, name).to_sql())
                 dropped.append(name)
         if dropped:
             backend.introspector.clear_cache()
