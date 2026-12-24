@@ -271,8 +271,10 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   `llm.content:admin`; a caller without the scope is refused (403), never silently
   narrowed. User profiles are still never read: the filter matches only the opaque key
   in `llm` tables.
-- Schema changes go through `LlmMigrator` and `llm-center-db migrate`; never ad-hoc DDL in a
-  request path. `provision()` is only for tests/bootstrap.
+- Schema changes are named queries in `storage/ddl.py` (dialect-bound typed DDL: per-table
+  create/drop, per-index create, per-column upgrade), applied by the backend's own CLI
+  (`named-procedure ... ProvisionLlmSchema`) and by tests through `tests/ddl_support.py`.
+  Never ad-hoc DDL in a request path; the application authors no DDL at all.
 - Content retention is governed and off by default (`LLM_CENTER_CONTENT_RETENTION=off`;
   `response` or `both` when enabled). Payloads are AES-256-GCM encrypted with a versioned
   keyring, bound by AAD to `(request_id, kind, issuer, subject)`, TTL-limited and stored in

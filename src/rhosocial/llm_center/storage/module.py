@@ -5,6 +5,12 @@
 One pool per process; one pooled connection per scope. The pool publishes the
 acquired backend on a ``ContextVar`` that the record classes read, so
 concurrent requests cannot overwrite each other's connection.
+
+The module owns no DDL: the schema is defined as dialect-bound named queries in
+:mod:`rhosocial.llm_center.storage.ddl` and applied by the backend's own CLI
+(``named-procedure ... ProvisionLlmSchema``) or, in tests, by
+``tests/ddl_support.py``. What stays here is readiness inspection and the
+PostgreSQL content-partition maintenance a deployment runs on a schedule.
 """
 
 from __future__ import annotations
@@ -20,7 +26,6 @@ from rhosocial.agentplane.core.connection.async_ import DEFAULT_ACQUIRE_TIMEOUT_
 from rhosocial.agentplane.core.storage.async_ import AsyncStorageModule
 from rhosocial.agentplane.core.storage.base import SchemaState, TablePrefix
 
-from .migrations import LlmMigrator
 from .schema import LlmSchema
 
 
@@ -93,21 +98,6 @@ class LlmStorageModule(AsyncStorageModule):
             self._schema_state = await LlmSchema.inspect(backend, schema=self._schema)
         return self._schema_state
 
-    async def provision(self, *, create_schema: bool = False) -> None:
-        """Create tables and indexes; a deployment step, never a request path."""
-        async with self._pool.connection() as backend:
-            await LlmSchema.create_all(backend, create_schema=create_schema)
-            await LlmSchema.ensure_content_partitions(backend)
-            backend.introspector.clear_cache()
-
-    async def migrate(self) -> tuple[int, ...]:
-        """Apply pending migrations and refresh the schema snapshot."""
-        async with self._pool.connection() as backend:
-            applied = await LlmMigrator(backend, schema=self._schema).migrate()
-            await LlmSchema.ensure_content_partitions(backend)
-            self._schema_state = await LlmSchema.inspect(backend, schema=self._schema)
-        return applied
-
     async def ensure_content_partitions(self, *, months_ahead: int = 1) -> tuple[str, ...]:
         """Pre-create the monthly content partitions around today (PostgreSQL)."""
         async with self._pool.connection() as backend:
@@ -117,16 +107,6 @@ class LlmStorageModule(AsyncStorageModule):
         """Drop month partitions entirely older than ``cutoff`` (PostgreSQL)."""
         async with self._pool.connection() as backend:
             return await LlmSchema.drop_expired_content_partitions(backend, cutoff=cutoff)
-
-    async def migration_versions(self) -> set[int]:
-        """Versions already recorded in this database's history table."""
-        async with self._pool.connection() as backend:
-            return await LlmMigrator(backend, schema=self._schema).applied_versions()
-
-    async def drop(self) -> None:
-        """Drop every table; tests and deliberate teardown only."""
-        async with self._pool.connection() as backend:
-            await LlmSchema.drop_all(backend)
 
     async def close(self) -> None:
         """Close the pool and every connection in it."""
