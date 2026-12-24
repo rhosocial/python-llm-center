@@ -405,7 +405,11 @@ REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session k
   JWKS (PyJWT); `/logout` clears the session. No access token is kept or forwarded.
 - **Session**: one compact HMAC-SHA256-signed cookie carrying the principal key, scopes,
   issue/authentication times, a CSRF token and the language. `HttpOnly`, `SameSite=Lax`,
-  `Secure` when the public base URL is https, bounded `Max-Age`.
+  `Secure` when the public base URL is https, bounded `Max-Age`. Its name, and the names of
+  the two short-lived envelopes (pending login and CLI configuration session), are
+  deployment values: `LLM_CENTER_WEB_SESSION_COOKIE`, `LLM_CENTER_WEB_LOGIN_COOKIE` and
+  `LLM_CENTER_WEB_CONFIG_SESSION_COOKIE` default to the shipped
+  `LLM_CENTER_WEB_SESSION`, `LLM_CENTER_WEB_LOGIN` and `LLM_CENTER_CONFIG_SESSION`.
 - **CSRF**: every POST must echo the session-bound token in the form field (or
   `X-CSRF-Token`); a mismatch is a 403 page.
 - **Authorization**: page-level scope checks on the server. The developer portal shows only

@@ -134,6 +134,16 @@ class LlmCenterConfig(BaseModel):
     #: HMAC key of the signed Web session cookie; required when Web is enabled.
     web_session_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
     web_session_max_age_seconds: int = Field(default=28_800, ge=300, le=86_400)
+    #: Name of the signed Web session cookie. A deployment value: an installation
+    #: that needs a different browser namespace (a ``__Host-`` prefix, a co-hosted
+    #: instance) renames it here; the default is the shipped name.
+    web_session_cookie: str = Field(default="LLM_CENTER_WEB_SESSION", min_length=1, max_length=64)
+    #: Name of the short-lived envelope carrying the pending OIDC login.
+    web_login_cookie: str = Field(default="LLM_CENTER_WEB_LOGIN", min_length=1, max_length=64)
+    #: Name of the short-lived envelope of a CLI-started configuration session.
+    web_config_session_cookie: str = Field(
+        default="LLM_CENTER_CONFIG_SESSION", min_length=1, max_length=64
+    )
     #: Freshness window of ``auth_time`` for step-up pages (content reads).
     web_step_up_seconds: int = Field(default=300, ge=0, le=3_600)
     #: OIDC client of the Web surface (Keycloak).
@@ -401,6 +411,13 @@ class LlmCenterConfig(BaseModel):
             "web_session_key": source.get("LLM_CENTER_WEB_SESSION_KEY", ""),
             "web_session_max_age_seconds": source.get(
                 "LLM_CENTER_WEB_SESSION_MAX_AGE_SECONDS", "28800"
+            ),
+            "web_session_cookie": source.get(
+                "LLM_CENTER_WEB_SESSION_COOKIE", "LLM_CENTER_WEB_SESSION"
+            ),
+            "web_login_cookie": source.get("LLM_CENTER_WEB_LOGIN_COOKIE", "LLM_CENTER_WEB_LOGIN"),
+            "web_config_session_cookie": source.get(
+                "LLM_CENTER_WEB_CONFIG_SESSION_COOKIE", "LLM_CENTER_CONFIG_SESSION"
             ),
             "web_step_up_seconds": source.get("LLM_CENTER_WEB_STEP_UP_SECONDS", "300"),
             "web_client_id": source.get("LLM_CENTER_WEB_CLIENT_ID", "llm-center-web"),

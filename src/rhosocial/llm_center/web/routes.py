@@ -1370,7 +1370,6 @@ class WebTemplates:
 class WebRoutes:
     """All Web endpoints of the center, mounted on the shared FastAPI app."""
 
-    LOGIN_COOKIE = "LLM_CENTER_WEB_LOGIN"
     LOGIN_MAX_AGE_SECONDS = 600
     LANGUAGE_MAX_AGE_SECONDS = 31_536_000
     STATIC_PREFIX = "/static/web"
@@ -1468,7 +1467,10 @@ class WebRoutes:
             clock=self._clock,
         )
         self._secure = SessionCookie.secure_for(config.public_base_url)
-        self._session_cookie = SessionCookie(self._session_codec, secure=self._secure)
+        self._session_cookie = SessionCookie(
+            self._session_codec, secure=self._secure, name=config.web_session_cookie
+        )
+        self._login_cookie = config.web_login_cookie
         self._login_signer = SignedCookie(config.web_session_key, clock=self._clock)
         self._read_content = ReadContentAction(content)
 
@@ -1694,7 +1696,7 @@ class WebRoutes:
         response.headers.append(
             "set-cookie",
             self.cookie(
-                self.LOGIN_COOKIE,
+                self._login_cookie,
                 self._login_signer.sign(transaction.model_dump_json().encode("utf-8")),
                 max_age=self.LOGIN_MAX_AGE_SECONDS,
             ),
@@ -1724,7 +1726,7 @@ class WebRoutes:
                 code="invalid_login",
                 message=self.translate(request, "The login could not be completed. Start again."),
             )
-            response.headers.append("set-cookie", self.clear_cookie(self.LOGIN_COOKIE))
+            response.headers.append("set-cookie", self.clear_cookie(self._login_cookie))
             return response
         if self._identity is None:
             return self.error_page(
@@ -1750,7 +1752,7 @@ class WebRoutes:
                 http_only=False,
             ),
         )
-        response.headers.append("set-cookie", self.clear_cookie(self.LOGIN_COOKIE))
+        response.headers.append("set-cookie", self.clear_cookie(self._login_cookie))
         return response
 
     async def logout(self, request: Request) -> Response:
@@ -1799,7 +1801,7 @@ class WebRoutes:
 
     def login_transaction(self, request: Request) -> LoginTransaction | None:
         raw = self._login_signer.verify(
-            request.cookies.get(self.LOGIN_COOKIE),
+            request.cookies.get(self._login_cookie),
             max_age_seconds=self.LOGIN_MAX_AGE_SECONDS,
         )
         if raw is None:
@@ -3114,7 +3116,7 @@ class WebRoutes:
     # ---- request helpers ---------------------------------------------------
 
     def session(self, request: Request) -> WebSession | None:
-        return self._session_codec.verify(request.cookies.get(SessionCookie.NAME))
+        return self._session_codec.verify(request.cookies.get(self._session_cookie.name))
 
     def language_tag(self, request: Request) -> str:
         return self._i18n.resolve(
