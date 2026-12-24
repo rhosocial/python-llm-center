@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 from babel.messages.pofile import read_po
+from ddl_support import SchemaApplier
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
 from rhosocial.activerecord.backend.errors import DatabaseError
@@ -138,7 +139,7 @@ async def storage(tmp_path: Path) -> AsyncIterator[LlmStorageModule]:
         schema=None,
     )
     try:
-        await module.provision()
+        await SchemaApplier.provision_module(module)
         yield module
     finally:
         await module.close()
@@ -234,42 +235,39 @@ def every_part() -> tuple[MessagePart, ...]:
     )
 
 
-# ---- migration --------------------------------------------------------------
+# ---- provisioning ----------------------------------------------------------
 
 
-async def test_migrations_create_the_playground_tables(tmp_path: Path) -> None:
+async def test_provisioning_creates_the_playground_tables(tmp_path: Path) -> None:
     module = await LlmStorageModule.create(
         lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(tmp_path / "mig.db"))),
         schema=None,
     )
     try:
-        applied = await module.migrate()
-        assert applied == tuple(range(1, 21))
+        await SchemaApplier.provision_module(module)
         async with module.connection() as backend:
             for table in ("llm_playground_sessions", "llm_playground_messages"):
                 assert await backend.introspector.table_exists(table) is True
-        assert await module.migrate() == ()
+        await SchemaApplier.provision_module(module)
     finally:
         await module.close()
 
 
-async def test_migration_twelve_adds_the_turn_parameters(tmp_path: Path) -> None:
+async def test_provisioning_restores_the_turn_parameters(tmp_path: Path) -> None:
     module = await LlmStorageModule.create(
         lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(tmp_path / "m12.db"))),
         schema=None,
     )
     try:
-        assert await module.migrate() == tuple(range(1, 21))
-        # Rebuild the migration-11 shape: the message table predates the columns
-        # and the history no longer knows step 12, so migrate() must re-add both.
+        await SchemaApplier.provision_module(module)
+        # An older deployment without the columns: provisioning adds them back.
         async with module.connection() as backend:
             for column in ("provider", "reasoning_effort", "cached_tokens", "cost"):
                 await backend.execute(
                     f'ALTER TABLE "llm_playground_messages" DROP COLUMN "{column}"'
                 )
-            await backend.execute('DELETE FROM "llm_schema_migrations" WHERE "version" = 12')
             backend.introspector.clear_cache()
-        assert await module.migrate() == (12,)
+        await SchemaApplier.provision_module(module)
         async with module.connection() as backend:
             columns = {
                 info.name
@@ -280,22 +278,20 @@ async def test_migration_twelve_adds_the_turn_parameters(tmp_path: Path) -> None
         await module.close()
 
 
-async def test_migration_thirteen_adds_the_upstream_model(tmp_path: Path) -> None:
+async def test_provisioning_restores_the_upstream_model(tmp_path: Path) -> None:
     module = await LlmStorageModule.create(
         lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(tmp_path / "m13.db"))),
         schema=None,
     )
     try:
-        assert await module.migrate() == tuple(range(1, 21))
-        # Rebuild the migration-12 shape: the column is gone and the history no
-        # longer knows step 13, so migrate() must re-add it.
+        await SchemaApplier.provision_module(module)
+        # An older deployment without the column: provisioning adds it back.
         async with module.connection() as backend:
             await backend.execute(
                 'ALTER TABLE "llm_playground_messages" DROP COLUMN "upstream_model"'
             )
-            await backend.execute('DELETE FROM "llm_schema_migrations" WHERE "version" = 13')
             backend.introspector.clear_cache()
-        assert await module.migrate() == (13,)
+        await SchemaApplier.provision_module(module)
         async with module.connection() as backend:
             columns = {
                 info.name
@@ -312,14 +308,13 @@ async def test_migration_fourteen_adds_the_session_mode(tmp_path: Path) -> None:
         schema=None,
     )
     try:
-        assert await module.migrate() == tuple(range(1, 21))
-        # Rebuild the migration-13 shape: no mode column, no history entry for
-        # step 14, so migrate() must add the column (with its CHECK) again.
+        await SchemaApplier.provision_module(module)
+        # An older deployment without the column: provisioning adds it back,
+        # CHECK constraint included.
         async with module.connection() as backend:
             await backend.execute('ALTER TABLE "llm_playground_sessions" DROP COLUMN "mode"')
-            await backend.execute('DELETE FROM "llm_schema_migrations" WHERE "version" = 14')
             backend.introspector.clear_cache()
-        assert await module.migrate() == (14,)
+        await SchemaApplier.provision_module(module)
         async with module.connection() as backend:
             columns = {
                 info.name

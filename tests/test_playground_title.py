@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from ddl_support import SchemaApplier
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
 from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
@@ -105,7 +106,7 @@ async def storage(tmp_path: Path) -> AsyncIterator[LlmStorageModule]:
         schema=None,
     )
     try:
-        await module.provision()
+        await SchemaApplier.provision_module(module)
         yield module
     finally:
         await module.close()
@@ -151,7 +152,7 @@ def draft(role: Role, part: MessagePart) -> PlaygroundMessageDraft:
     return PlaygroundMessageDraft(role=role, parts=(part,))
 
 
-# ---- migration ---------------------------------------------------------------
+# ---- provisioning -----------------------------------------------------------
 
 
 async def test_migration_nineteen_adds_the_title_source(tmp_path: Path) -> None:
@@ -160,16 +161,14 @@ async def test_migration_nineteen_adds_the_title_source(tmp_path: Path) -> None:
         schema=None,
     )
     try:
-        assert await module.migrate() == tuple(range(1, 21))
-        # Rebuild the migration-18 shape: the column is gone and the history
-        # no longer knows step 19, so migrate() must re-add it.
+        await SchemaApplier.provision_module(module)
+        # An older deployment without the column: provisioning adds it back.
         async with module.connection() as backend:
             await backend.execute(
                 'ALTER TABLE "llm_playground_sessions" DROP COLUMN "title_source"'
             )
-            await backend.execute('DELETE FROM "llm_schema_migrations" WHERE "version" = 19')
             backend.introspector.clear_cache()
-        assert await module.migrate() == (19,)
+        await SchemaApplier.provision_module(module)
         async with module.connection() as backend:
             columns = {
                 info.name

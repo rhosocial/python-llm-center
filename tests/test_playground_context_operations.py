@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from babel.messages.pofile import read_po
+from ddl_support import SchemaApplier
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
@@ -129,7 +130,7 @@ async def storage(tmp_path: Path) -> AsyncIterator[LlmStorageModule]:
         schema=None,
     )
     try:
-        await module.provision()
+        await SchemaApplier.provision_module(module)
         yield module
     finally:
         await module.close()
@@ -213,23 +214,21 @@ def create_web_session(client: TestClient, session: WebSession) -> str:
     return response.headers["location"].rsplit("/", 1)[-1]
 
 
-# ---- migration --------------------------------------------------------------
+# ---- provisioning ----------------------------------------------------------
 
 
-async def test_migration_seventeen_adds_the_pin(tmp_path: Path) -> None:
+async def test_provisioning_restores_the_pinned_column(tmp_path: Path) -> None:
     module = await LlmStorageModule.create(
         lambda: AsyncSQLiteBackend(SQLiteConnectionConfig(database=str(tmp_path / "m17.db"))),
         schema=None,
     )
     try:
-        assert await module.migrate() == tuple(range(1, 21))
-        # Rebuild the migration-16 shape: the column is gone and the history no
-        # longer knows step 17, so migrate() must add it again.
+        await SchemaApplier.provision_module(module)
+        # An older deployment without the column: provisioning adds it back.
         async with module.connection() as backend:
             await backend.execute('ALTER TABLE "llm_playground_messages" DROP COLUMN "pinned"')
-            await backend.execute('DELETE FROM "llm_schema_migrations" WHERE "version" = 17')
             backend.introspector.clear_cache()
-        assert await module.migrate() == (17,)
+        await SchemaApplier.provision_module(module)
         async with module.connection() as backend:
             columns = {
                 info.name

@@ -373,7 +373,14 @@ class AsyncQuotaPolicyRecord(UtcTimestampMixin, DefaultTimestampMixin, AsyncActi
 
 
 class AsyncSchemaMigrationRecord(UtcTimestampMixin, AsyncActiveRecord):
-    """One applied schema migration; the history the migrator trusts."""
+    """The legacy application history: which step once created which object.
+
+    The schema is now a set of named-query definitions applied by the backend
+    CLI, so nothing writes this table any more. It stays declared (and stays
+    provisioned) because an installation that the earlier migrator had already
+    stamped keeps its rows, and dropping it would destroy that record for no
+    gain.
+    """
 
     __table_name__ = "llm_schema_migrations"
     __primary_key__ = "version"
@@ -446,15 +453,14 @@ class AsyncContentRecord(
             return None
         if not dialect.supports_table_partitioning():
             return None
-        from rhosocial.activerecord.backend.expression.core import Column
+        from rhosocial.activerecord.backend.expression import Column
         from rhosocial.activerecord.backend.expression.statements.ddl_partition import (
             PartitionClause,
-            PartitionStrategy,
         )
 
         return PartitionClause(
             dialect,
-            method=PartitionStrategy.RANGE,
+            method="RANGE",
             keys=[Column(dialect, "created_at")],
         )
 

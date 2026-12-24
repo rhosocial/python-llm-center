@@ -16,6 +16,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from ddl_support import SchemaApplier
 from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
 from rhosocial.activerecord.backend.impl.sqlite.config import SQLiteConnectionConfig
 
@@ -59,8 +60,11 @@ async def open_storage(database: Path) -> LlmStorageModule:
 async def migrated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("LLM_CENTER_DB_SCHEMA", "main")
     database = tmp_path / "catalog-cli.db"
-    cli = cli_for(database)
-    assert await cli.run(cli.build_parser().parse_args(["migrate"])) == 0
+    module = await open_storage(database)
+    try:
+        await SchemaApplier.provision_module(module, schema="main")
+    finally:
+        await module.close()
     return database
 
 

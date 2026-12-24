@@ -18,6 +18,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from ddl_support import SchemaApplier
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
@@ -155,7 +156,7 @@ async def storage(tmp_path: Path) -> AsyncIterator[LlmStorageModule]:
         schema=None,
     )
     try:
-        await module.provision()
+        await SchemaApplier.provision_module(module)
         yield module
     finally:
         await module.close()
@@ -217,11 +218,11 @@ async def test_migration_twenty_creates_the_turn_tables(tmp_path: Path) -> None:
         schema=None,
     )
     try:
-        assert await module.migrate() == tuple(range(1, 21))
+        await SchemaApplier.provision_module(module)
         async with module.connection() as backend:
             for table in ("llm_playground_turns", "llm_playground_turn_events"):
                 assert await backend.introspector.table_exists(table) is True
-        assert await module.migrate() == ()
+        await SchemaApplier.provision_module(module)
     finally:
         await module.close()
 
