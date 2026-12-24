@@ -32,7 +32,7 @@ class AsyncOpenAICompatibleEmbeddingsProvider:
         return self._settings
 
     def endpoint(self) -> str:
-        return f"{self._settings.base_url}/embeddings"
+        return self._settings.endpoint("embeddings")
 
     def request_headers(self) -> dict[str, str]:
         return self._settings.request_headers()

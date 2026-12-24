@@ -117,6 +117,56 @@ def test_settings_validation_and_secret_redaction() -> None:
         )
 
 
+def test_azure_style_settings_headers_and_endpoint() -> None:
+    azure = OpenAICompatibleSettings(
+        base_url="https://resource.openai.azure.com/openai/deployments/dep",
+        api_key=SecretStr("azure-key"),
+        auth_style="api_key_header",
+        api_version="2024-10-21",
+    )
+    assert azure.request_headers() == {"api-key": "azure-key"}
+    assert azure.endpoint("chat/completions") == (
+        "https://resource.openai.azure.com/openai/deployments/dep/chat/completions"
+        "?api-version=2024-10-21"
+    )
+    assert azure.endpoint("/embeddings") == (
+        "https://resource.openai.azure.com/openai/deployments/dep/embeddings"
+        "?api-version=2024-10-21"
+    )
+    # Without an api version the endpoint is unchanged.
+    assert settings().endpoint("chat/completions") == (
+        "https://provider.example/v1/chat/completions"
+    )
+    with pytest.raises(ValueError):
+        OpenAICompatibleSettings(base_url="https://x.example", auth_style="basic")
+
+
+def test_sync_complete_azure_header_and_api_version() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["api_key"] = request.headers.get("api-key")
+        captured["authorization"] = request.headers.get("authorization")
+        return httpx.Response(200, json=completion_body())
+
+    azure = OpenAICompatibleSettings(
+        base_url="https://resource.openai.azure.com/openai/deployments/dep",
+        api_key=SecretStr("azure-key"),
+        auth_style="api_key_header",
+        api_version="2024-10-21",
+    )
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        OpenAICompatibleProvider(azure, client=client).complete(make_call())
+
+    assert captured["url"] == (
+        "https://resource.openai.azure.com/openai/deployments/dep/chat/completions"
+        "?api-version=2024-10-21"
+    )
+    assert captured["api_key"] == "azure-key"
+    assert captured["authorization"] is None
+
+
 def test_sync_provider_uses_the_configured_max_tokens_field() -> None:
     captured: dict[str, Any] = {}
 

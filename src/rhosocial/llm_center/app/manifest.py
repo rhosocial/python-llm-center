@@ -135,7 +135,7 @@ class LlmCenterManifest:
             base = config.public_base_url
             entry_points = {
                 "rest": f"{base}/v1",
-                "mcp": f"{base}/mcp",
+                "mcp": config.mcp_resource_url(),
                 "manifest": f"{base}{cls.PATH}",
             }
             health = {
@@ -163,7 +163,7 @@ class LlmCenterManifest:
             entry_points=entry_points,
             health=health,
             identity={
-                "audience": config.keycloak_audience,
+                "audience": config.identity_oauth_audience,
                 "principal_types": ["user", "service"],
             },
             permissions=cls.permissions(),
