@@ -124,15 +124,15 @@ class McpServerRegistration(BaseModel):
                 raise ValueError("the server url must not carry userinfo")
         return self
 
-    def child_env(self, environ: Mapping[str, str]) -> dict[str, str]:
+    def child_env(self, values: Mapping[str, str]) -> dict[str, str]:
         """The environment of a stdio child: only the named variables that exist."""
-        return {name: environ[name] for name in self.env if name in environ}
+        return {name: values[name] for name in self.env if name in values}
 
-    def authorization_token(self, environ: Mapping[str, str]) -> str | None:
+    def authorization_token(self, values: Mapping[str, str]) -> str | None:
         """The bearer token of an HTTP server, read from its named variable."""
         if not self.authorization_env:
             return None
-        return environ.get(self.authorization_env) or None
+        return values.get(self.authorization_env) or None
 
 
 class McpServerRegistry(BaseModel):

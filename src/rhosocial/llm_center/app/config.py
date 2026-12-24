@@ -336,6 +336,16 @@ class LlmCenterConfig(BaseModel):
         ).strip()
         return raw or None
 
+    @staticmethod
+    def process_environment() -> Mapping[str, str]:
+        """The process environment: the one place a deployment's values are read.
+
+        Settings derive their fields here; every object that needs a raw lookup
+        (a provider secret resolver, an MCP child environment) is handed this
+        mapping by the composition root instead of reaching for ``os.environ``.
+        """
+        return os.environ
+
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> LlmCenterConfig:
         """Read ``LLM_CENTER_*`` variables; defaults keep a local demo runnable."""

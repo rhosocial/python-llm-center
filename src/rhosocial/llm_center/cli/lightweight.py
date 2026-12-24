@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
@@ -77,7 +76,7 @@ class LightweightCli:
         master_key: SecretStr | None = None,
         poll_interval: float = 1.0,
     ) -> None:
-        self._env: Mapping[str, str] = os.environ if env is None else env
+        self._env: Mapping[str, str] = LlmCenterConfig.process_environment() if env is None else env
         self._stdin = stdin or sys.stdin
         self._out = out or sys.stdout
         self._err = err or sys.stderr

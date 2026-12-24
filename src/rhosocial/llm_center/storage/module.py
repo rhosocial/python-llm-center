@@ -36,7 +36,7 @@ class LlmStorageModule(AsyncStorageModule):
         self,
         pool: AsyncBackendPool,
         *,
-        schema: str | None = LlmSchema.SCHEMA,
+        schema: str | None,
     ) -> None:
         self._pool = pool
         self._schema = schema
@@ -50,7 +50,7 @@ class LlmStorageModule(AsyncStorageModule):
         *,
         min_size: int = 1,
         max_size: int = 8,
-        schema: str | None = LlmSchema.SCHEMA,
+        schema: str | None,
     ) -> LlmStorageModule:
         """Build the pool this process will use."""
         pool = await AsyncBackendPool.create(

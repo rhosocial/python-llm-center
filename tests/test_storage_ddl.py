@@ -72,7 +72,9 @@ def test_indexes_are_idempotent_and_uniqueness_is_declared() -> None:
 
 
 def test_plan_order_is_schema_then_tables_then_upgrades_then_indexes() -> None:
-    steps = [definition for definition, _params in ddl.LlmSchemaPlan.provision_steps()]
+    steps = [
+        definition for definition, _params in ddl.LlmSchemaPlan.provision_steps(schema=ddl.SCHEMA)
+    ]
     assert steps[0].endswith(".create_llm_schema")
     table_steps = steps[1 : 1 + len(ddl.TABLES)]
     assert table_steps == [ddl.LlmSchemaPlan.qualify(f"create_{table}") for table in ddl.TABLES]
@@ -88,7 +90,7 @@ def test_plan_order_is_schema_then_tables_then_upgrades_then_indexes() -> None:
 
 
 def test_every_plan_step_resolves_and_renders() -> None:
-    for definition, params in ddl.LlmSchemaPlan.provision_steps():
+    for definition, params in ddl.LlmSchemaPlan.provision_steps(schema=ddl.SCHEMA):
         if definition.endswith(".create_llm_schema"):
             continue  # SQLite has no schemas; a PostgreSQL deployment owns it.
         statement = resolve_named_expression(definition, SQLITE, params)
@@ -112,9 +114,9 @@ def test_postgres_column_upgrades_are_idempotent_for_the_procedure() -> None:
 
 def test_provisioning_procedures_share_one_plan() -> None:
     assert ProvisionLlmSchema.schema == AsyncProvisionLlmSchema.schema == ddl.SCHEMA
-    assert [name for name, _params in ddl.LlmSchemaPlan.provision_steps()][0].endswith(
-        ".create_llm_schema"
-    )
+    assert [name for name, _params in ddl.LlmSchemaPlan.provision_steps(schema=ddl.SCHEMA)][
+        0
+    ].endswith(".create_llm_schema")
 
 
 def test_schema_definition_refuses_before_sqlite_sees_it() -> None:

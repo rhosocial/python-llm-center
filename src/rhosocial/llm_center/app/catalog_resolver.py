@@ -30,7 +30,6 @@ back to the environment: a missing account, key or model is an explicit
 from __future__ import annotations
 
 import asyncio
-import os
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Protocol, runtime_checkable
@@ -96,7 +95,10 @@ class EnvProviderSecretResolver:
 
     @property
     def env(self) -> Mapping[str, str]:
-        return os.environ if self._env is None else self._env
+        """The names are resolved against the settings module's environment."""
+        if self._env is None:
+            return LlmCenterConfig.process_environment()
+        return self._env
 
     async def resolve(self, reference: str, *, key_version: str) -> SecretStr:
         if not reference.startswith(self.PREFIX):

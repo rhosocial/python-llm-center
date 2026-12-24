@@ -411,7 +411,8 @@ class LlmCenterApp:
             catalog_resolver = CatalogResolver(
                 catalog=AsyncCatalogRepository(storage),
                 keys=AsyncProviderKeyRepository(storage),
-                secrets=secret_resolver or EnvProviderSecretResolver(),
+                secrets=secret_resolver
+                or EnvProviderSecretResolver(env=LlmCenterConfig.process_environment()),
                 config=settings,
                 ttl_seconds=(
                     CatalogResolver.DEFAULT_TTL_SECONDS
@@ -504,7 +505,8 @@ class LlmCenterApp:
         mcp_discovery = (
             AsyncMcpToolDiscovery(
                 settings.playground_mcp_servers,
-                mcp_client_factory or AsyncSdkMcpClientFactory(),
+                mcp_client_factory
+                or AsyncSdkMcpClientFactory(environment=LlmCenterConfig.process_environment()),
             )
             if settings.playground_mcp_servers.servers
             else None

@@ -2062,8 +2062,13 @@ class LlmSchemaPlan:
         return f"{__name__}.{name}"
 
     @classmethod
-    def provision_steps(cls, *, schema: str = SCHEMA) -> tuple[tuple[str, dict[str, Any]], ...]:
-        """Schema first, then tables, column upgrades and indexes."""
+    def provision_steps(cls, *, schema: str) -> tuple[tuple[str, dict[str, Any]], ...]:
+        """Schema first, then tables, column upgrades and indexes.
+
+        ``schema`` is the deployment's schema name; it is a required argument
+        because no module may hold a fallback that would silently ignore the
+        configured value.
+        """
         steps: list[tuple[str, dict[str, Any]]] = [
             (cls.qualify("create_llm_schema"), {"name": schema}),
         ]

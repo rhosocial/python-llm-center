@@ -125,14 +125,6 @@ class EnvContentKeyProvider(VersionedKeyring):
                 raise ValueError(f"content key {version!r} is not valid base64") from exc
         return cls(keys, active_version)
 
-    @classmethod
-    def from_env(cls, env: Mapping[str, str] | None = None) -> EnvContentKeyProvider:
-        source = os.environ if env is None else env
-        return cls.from_spec(
-            source.get("LLM_CENTER_CONTENT_KEYS", ""),
-            source.get("LLM_CENTER_CONTENT_ACTIVE_KEY", ""),
-        )
-
 
 class EncryptedPayload(BaseModel):
     """Ciphertext plus everything needed to decrypt and verify it."""

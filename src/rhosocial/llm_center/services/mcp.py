@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, Protocol, runtime_checkable
@@ -92,11 +91,11 @@ class AsyncSdkMcpClient:
         self,
         server: McpServerRegistration,
         *,
-        environ: Mapping[str, str] | None = None,
+        environment: Mapping[str, str],
         read_timeout_seconds: float = 30.0,
     ) -> None:
         self._server = server
-        self._environ = os.environ if environ is None else environ
+        self._environment = environment
         self._read_timeout_seconds = read_timeout_seconds
 
     @property
@@ -110,7 +109,7 @@ class AsyncSdkMcpClient:
             parameters = StdioServerParameters(
                 command=self._server.command,
                 args=list(self._server.args),
-                env=self._server.child_env(self._environ),
+                env=self._server.child_env(self._environment),
             )
             async with stdio_client(parameters) as (read, write):
                 async with ClientSession(
@@ -141,7 +140,7 @@ class AsyncSdkMcpClient:
 
     def headers(self) -> dict[str, str]:
         """The bearer header of an HTTP server, when its env var is set."""
-        token = self._server.authorization_token(self._environ)
+        token = self._server.authorization_token(self._environment)
         return {} if token is None else {"Authorization": f"Bearer {token}"}
 
     async def list_tools(self) -> tuple[McpToolDeclaration, ...]:
@@ -185,11 +184,11 @@ class AsyncSdkMcpClient:
 class AsyncSdkMcpClientFactory:
     """The deployment factory: every registration becomes an SDK client."""
 
-    def __init__(self, *, environ: Mapping[str, str] | None = None) -> None:
-        self._environ = environ
+    def __init__(self, *, environment: Mapping[str, str]) -> None:
+        self._environment = environment
 
     def client(self, server: McpServerRegistration) -> AsyncMcpClient:
-        return AsyncSdkMcpClient(server, environ=self._environ)
+        return AsyncSdkMcpClient(server, environment=self._environment)
 
 
 class AsyncMcpToolDiscovery:
