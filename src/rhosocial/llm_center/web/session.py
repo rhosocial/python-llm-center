@@ -210,13 +210,24 @@ class SessionCodec:
 
 
 class SessionCookie:
-    """The ``Set-Cookie`` values for the session, with browser-facing flags."""
+    """The ``Set-Cookie`` values for the session, with browser-facing flags.
+
+    ``name`` is the deployment's ``LLM_CENTER_WEB_SESSION_COOKIE``; :attr:`NAME`
+    is the shipped default every deployment starts from, so a value object
+    built by hand (the tests do) needs no configuration read.
+    """
 
     NAME = "LLM_CENTER_WEB_SESSION"
 
-    def __init__(self, codec: SessionCodec, *, secure: bool) -> None:
+    def __init__(self, codec: SessionCodec, *, secure: bool, name: str = NAME) -> None:
         self._codec = codec
         self._secure = secure
+        self._name = name
+
+    @property
+    def name(self) -> str:
+        """The cookie name this deployment reads and sets."""
+        return self._name
 
     @staticmethod
     def secure_for(base_url: str | None) -> bool:
@@ -231,7 +242,7 @@ class SessionCookie:
 
     def _header(self, value: str, *, max_age: int) -> str:
         parts = [
-            f"{self.NAME}={value}",
+            f"{self._name}={value}",
             "Path=/",
             "HttpOnly",
             "SameSite=Lax",

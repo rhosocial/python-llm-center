@@ -46,6 +46,7 @@ from rhosocial.llm_center.providers.base import (
     ProviderTextDelta,
 )
 from rhosocial.llm_center.storage import LlmStorageModule
+from rhosocial.llm_center.web.config_session import ConfigSessionCookieCodec
 from rhosocial.llm_center.web.csrf import CsrfProtector
 from rhosocial.llm_center.web.i18n import WebI18n
 from rhosocial.llm_center.web.identity import (
@@ -59,6 +60,7 @@ from rhosocial.llm_center.web.session import (
     FixedClock,
     SessionCodec,
     SessionCookie,
+    SignedCookie,
     WebSession,
 )
 
@@ -291,6 +293,48 @@ def test_session_cookie_flags_follow_the_public_base_url() -> None:
     assert SessionCookie.secure_for("https://llm.example.test") is True
     assert SessionCookie.secure_for("http://127.0.0.1:8000") is False
     assert SessionCookie.secure_for(None) is False
+
+
+def test_the_web_cookie_names_are_deployment_values() -> None:
+    """``LLM_CENTER_WEB_*_COOKIE`` renames the cookies; the defaults are unchanged."""
+    default = make_config()
+
+    assert default.web_session_cookie == "LLM_CENTER_WEB_SESSION"
+    assert default.web_login_cookie == "LLM_CENTER_WEB_LOGIN"
+    assert default.web_config_session_cookie == "LLM_CENTER_CONFIG_SESSION"
+
+    overridden = make_config(
+        LLM_CENTER_WEB_SESSION_COOKIE="tenant_session",
+        LLM_CENTER_WEB_LOGIN_COOKIE="tenant_login",
+        LLM_CENTER_WEB_CONFIG_SESSION_COOKIE="tenant_config_session",
+    )
+
+    assert overridden.web_session_cookie == "tenant_session"
+    assert overridden.web_login_cookie == "tenant_login"
+    assert overridden.web_config_session_cookie == "tenant_config_session"
+
+
+def test_the_cookies_carry_the_configured_name_on_the_wire() -> None:
+    configured = make_config(
+        LLM_CENTER_WEB_SESSION_COOKIE="tenant_session",
+        LLM_CENTER_WEB_CONFIG_SESSION_COOKIE="tenant_config_session",
+    )
+    session_cookie = SessionCookie(
+        SessionCodec(SecretStr(WEB_KEY)), secure=False, name=configured.web_session_cookie
+    )
+    config_cookie = ConfigSessionCookieCodec(
+        SignedCookie(SecretStr(WEB_KEY)),
+        secure=False,
+        name=configured.web_config_session_cookie,
+    )
+
+    assert session_cookie.clear_header().startswith("tenant_session=")
+    assert config_cookie.clear_header().startswith("tenant_config_session=")
+    assert SessionCookie(SessionCodec(SecretStr(WEB_KEY)), secure=False).name == SessionCookie.NAME
+    assert (
+        ConfigSessionCookieCodec(SignedCookie(SecretStr(WEB_KEY)), secure=False).name
+        == ConfigSessionCookieCodec.NAME
+    )
 
 
 # ---- language negotiation ---------------------------------------------------

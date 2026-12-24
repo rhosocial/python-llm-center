@@ -64,7 +64,8 @@ class ConfigSessionCookieCodec:
     The cookie is signed with the Web session key (one deployment key protects
     every Web envelope), is HttpOnly, ``SameSite=Lax`` and ``Secure`` when the
     public base URL is https. It expires with the configuration session, never
-    later.
+    later. ``name`` is the deployment's ``LLM_CENTER_WEB_CONFIG_SESSION_COOKIE``;
+    :attr:`NAME` is the shipped default.
     """
 
     NAME = "LLM_CENTER_CONFIG_SESSION"
@@ -75,11 +76,18 @@ class ConfigSessionCookieCodec:
         signer: SignedCookie,
         *,
         secure: bool,
+        name: str = NAME,
         clock: Clock | None = None,
     ) -> None:
         self._signer = signer
         self._secure = secure
+        self._name = name
         self._clock = clock or signer.clock
+
+    @property
+    def name(self) -> str:
+        """The cookie name this deployment reads and sets."""
+        return self._name
 
     @property
     def secure(self) -> bool:
@@ -126,7 +134,7 @@ class ConfigSessionCookieCodec:
 
     def header(self, value: str, max_age: int) -> str:
         parts = [
-            f"{self.NAME}={value}",
+            f"{self._name}={value}",
             "Path=/",
             "HttpOnly",
             "SameSite=Lax",
@@ -195,6 +203,7 @@ class ConfigSessionRoutes:
         self._cookie = ConfigSessionCookieCodec(
             SignedCookie(config.web_session_key, clock=self._clock),
             secure=SessionCookie.secure_for(config.public_base_url),
+            name=config.web_config_session_cookie,
             clock=self._clock,
         )
 
@@ -449,7 +458,7 @@ class ConfigSessionRoutes:
         return session, cookie
 
     def cookie(self, request: Request) -> ConfigSessionCookie | None:
-        return self._cookie.verify(request.cookies.get(ConfigSessionCookieCodec.NAME))
+        return self._cookie.verify(request.cookies.get(self._cookie.name))
 
     def allowed(self, request: Request, session: ConfigSessionView) -> bool:
         """Whether this request's source address is inside the session allowlist."""
