@@ -82,11 +82,22 @@ def test_plan_order_is_schema_then_tables_then_upgrades_then_indexes() -> None:
     assert upgrade_steps == [
         ddl.LlmSchemaPlan.qualify(definition) for _t, _c, definition in ddl.COLUMN_UPGRADES
     ]
-    assert steps[-len(ddl.INDEXES) :] == [
-        ddl.LlmSchemaPlan.qualify(definition) for definition in ddl.INDEXES
+    identity_at = len(steps) - len(ddl.LOCAL_IDENTITY_TABLES) - len(ddl.LOCAL_IDENTITY_INDEXES)
+    index_steps = steps[1 + len(ddl.TABLES) + len(ddl.COLUMN_UPGRADES) : identity_at]
+    assert index_steps == [ddl.LlmSchemaPlan.qualify(definition) for definition in ddl.INDEXES]
+    assert steps[identity_at : identity_at + len(ddl.LOCAL_IDENTITY_TABLES)] == [
+        ddl.LlmSchemaPlan.qualify("create_local_identity_table")
+        for _table in ddl.LOCAL_IDENTITY_TABLES
+    ]
+    assert steps[identity_at + len(ddl.LOCAL_IDENTITY_TABLES) :] == [
+        ddl.LlmSchemaPlan.qualify("create_local_identity_index")
+        for _table, _index in ddl.LOCAL_IDENTITY_INDEXES
     ]
     drops = [definition for definition, _params in ddl.LlmSchemaPlan.drop_steps()]
-    assert drops == [ddl.LlmSchemaPlan.qualify(f"drop_{table}") for table in reversed(ddl.TABLES)]
+    assert drops == [
+        ddl.LlmSchemaPlan.qualify("drop_local_identity_table")
+        for _table in reversed(ddl.LOCAL_IDENTITY_TABLES)
+    ] + [ddl.LlmSchemaPlan.qualify(f"drop_{table}") for table in reversed(ddl.TABLES)]
 
 
 def test_every_plan_step_resolves_and_renders() -> None:

@@ -38,6 +38,10 @@ dependencies = [
     # Shared design tokens and element styles of the Web surface. Installed
     # from a local path in development, hence the bare name.
     "rhosocial-webui",
+    # The standalone (``local``) identity system: the account row, the password
+    # credential and the opaque API token. Also installed from a local path in
+    # development, hence the bare name.
+    "rhosocial-user",
 ]
 
 [project.optional-dependencies]
@@ -138,6 +142,13 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["rhosocial.activerecord.*"]
 follow_imports = "skip"
+
+# The identity library ships no ``py.typed`` marker yet, so its imports are
+# opaque to strict mode. The seams this application uses are typed by their own
+# modules; this is the library's distribution gap, not a typing decision here.
+[[tool.mypy.overrides]]
+module = ["rhosocial.user.*"]
+ignore_missing_imports = true
 
 
 [tool.pytest.ini_options]

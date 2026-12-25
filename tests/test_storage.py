@@ -1,4 +1,4 @@
-# tests/test_storage.py
+﻿# tests/test_storage.py
 
 """Operational-state storage tests over an in-process SQLite database."""
 
@@ -476,7 +476,9 @@ async def test_named_schema_applies_once(tmp_path: Path) -> None:
         schema=None,
     )
     try:
-        assert (await module.inspect_schema()).missing_tables == tuple(LlmSchema.table_names())
+        assert (await module.inspect_schema()).missing_tables == tuple(
+            LlmSchema.expected_table_names()
+        )
         await SchemaApplier.provision_module(module)
         assert (await module.inspect_schema()).missing_tables == ()
         # The definitions are idempotent: a second run adds nothing.
@@ -535,7 +537,9 @@ async def test_database_cli_inspects_and_drops_sqlite(
         assert await cli.run(parser.parse_args(["inspect"])) == 0
         assert (await module.inspect_schema()).missing_tables == ()
         await SchemaApplier.drop_module(module, schema="main")
-        assert (await module.inspect_schema()).missing_tables == tuple(LlmSchema.table_names())
+        assert (await module.inspect_schema()).missing_tables == tuple(
+            LlmSchema.expected_table_names()
+        )
     finally:
         await module.close()
 

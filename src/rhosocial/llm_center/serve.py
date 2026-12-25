@@ -333,6 +333,8 @@ def create_mcp_asgi() -> Any:
     ``uvicorn rhosocial.llm_center.serve:create_mcp_asgi --factory``; the pool
     opens on startup, so the storage-backed self-service tools answer instead of
     returning 503, and the protected-resource metadata answers at
-    ``/.well-known/oauth-protected-resource``.
+    ``/.well-known/oauth-protected-resource`` when the deployment has an
+    authorization server to discover (``agentplane`` mode; a ``local``
+    deployment issues its own tokens and answers 404 there).
     """
     return Deployment.from_env().self_service_mcp()
