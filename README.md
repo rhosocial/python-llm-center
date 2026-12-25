@@ -31,7 +31,7 @@ audio/video/document parts are refused. The assistant message carries provider
 reasoning/thinking parts (text, an opaque signature and an opaque provider round-trip
 slot), the stream vocabulary includes `reasoning_delta`, and assistant history may echo
 reasoning back so multi-turn thinking requests stay valid. An optional server-rendered Web
-surface (Jinja, behind `LLM_CENTER_WEB_ENABLED`) adds a developer portal and an
+surface (Jinja, behind `RHOSOCIAL_LLM_CENTER_WEB_ENABLED`) adds a developer portal and an
 administration console with OIDC login, CSRF-checked forms, step-up content reads and
 six-language catalogs. One-time delegated access links let a user read their own usage on
 Web, REST or MCP without an account in the center; the token is stored only as its SHA-256
@@ -94,9 +94,9 @@ database, does not execute center auth/quota/audit**, and never persists or prin
 credentials. Provider settings come from CLI options and environment variables.
 
 ```powershell
-$env:LLM_CENTER_PROVIDER_BASE_URL = 'https://api.openai.com/v1'
-$env:LLM_CENTER_UPSTREAM_MODEL = 'gpt-4o-mini'
-$env:LLM_CENTER_PROVIDER_API_KEY = 'sk-...'
+$env:RHOSOCIAL_LLM_CENTER_PROVIDER_BASE_URL = 'https://api.openai.com/v1'
+$env:RHOSOCIAL_LLM_CENTER_UPSTREAM_MODEL = 'gpt-4o-mini'
+$env:RHOSOCIAL_LLM_CENTER_PROVIDER_API_KEY = 'sk-...'
 
 # single request (human, streaming, JSON)
 python -m rhosocial.llm_center "Explain the CAP theorem in one sentence"
@@ -122,8 +122,8 @@ The chat path above needs no database. Configuration, when persisted, is changed
 a CLI-started Web session instead of command-line flags:
 
 ```powershell
-$env:LLM_CENTER_MASTER_KEY = '<32+ character master key, kept outside the database>'
-$env:LLM_CENTER_PUBLIC_URL = 'http://127.0.0.1:8000'
+$env:RHOSOCIAL_LLM_CENTER_MASTER_KEY = '<32+ character master key, kept outside the database>'
+$env:RHOSOCIAL_LLM_CENTER_PUBLIC_URL = 'http://127.0.0.1:8000'
 llm-center-demo --configure                  # prints the Web URL and a rotating 6-digit code
 llm-center-demo --configure --allow-ip 10.0.0.0/8
 llm-center-demo --configure --configure-once # one code, then exit (scripts/tests)
@@ -149,9 +149,9 @@ Three wire protocols sit behind the same normalized `ProviderCall` / `ProviderRe
 | `openai_responses` | OpenAI Responses API | `POST {base_url}/responses` |
 | `anthropic_messages` | Anthropic Messages API | `POST {base_url}/messages` |
 
-Select one with `LLM_CENTER_PROVIDER_PROTOCOL`; `openai_chat` is the default, so existing
+Select one with `RHOSOCIAL_LLM_CENTER_PROVIDER_PROTOCOL`; `openai_chat` is the default, so existing
 deployments and the lightweight CLI are unchanged. `anthropic_messages` sends `x-api-key`
-and `anthropic-version` (configurable with `LLM_CENTER_ANTHROPIC_VERSION`) instead of a
+and `anthropic-version` (configurable with `RHOSOCIAL_LLM_CENTER_ANTHROPIC_VERSION`) instead of a
 bearer token.
 
 ### Known providers
@@ -185,14 +185,14 @@ capability gating must happen on the center's side; its optional `X-Title` /
 
 `azure_openai` has no fixed endpoint: the operator's base URL carries the resource and
 deployment (`https://{resource}.openai.azure.com/openai/deployments/{deployment}`), the
-credential is sent as the `api-key` header (`LLM_CENTER_PROVIDER_AUTH_STYLE=api_key_header`)
-and `LLM_CENTER_PROVIDER_API_VERSION` is appended to every endpoint as `api-version`.
+credential is sent as the `api-key` header (`RHOSOCIAL_LLM_CENTER_PROVIDER_AUTH_STYLE=api_key_header`)
+and `RHOSOCIAL_LLM_CENTER_PROVIDER_API_VERSION` is appended to every endpoint as `api-version`.
 
 ```powershell
-$env:LLM_CENTER_PROVIDER_BASE_URL = 'https://integrate.api.nvidia.com/v1'
-$env:LLM_CENTER_PROVIDER_PROTOCOL = 'openai_chat'
-$env:LLM_CENTER_UPSTREAM_MODEL = 'meta/llama-...'   # a model id from the catalog
-# The key stays in LLM_CENTER_PROVIDER_API_KEY (environment only), never in a file.
+$env:RHOSOCIAL_LLM_CENTER_PROVIDER_BASE_URL = 'https://integrate.api.nvidia.com/v1'
+$env:RHOSOCIAL_LLM_CENTER_PROVIDER_PROTOCOL = 'openai_chat'
+$env:RHOSOCIAL_LLM_CENTER_UPSTREAM_MODEL = 'meta/llama-...'   # a model id from the catalog
+# The key stays in RHOSOCIAL_LLM_CENTER_PROVIDER_API_KEY (environment only), never in a file.
 ```
 
 Each protocol has a pure codec (payload building, reply parsing, SSE stream decoding,
@@ -227,7 +227,7 @@ nothing is silently dropped.
 | `tool_choice` | `tool_choice` | `tool_choice` | `tool_choice` (`required` → `any`, named → `tool`) |
 | `max_output_tokens` | `max_completion_tokens` (default) or `max_tokens` | `max_output_tokens` | `max_tokens` |
 
-`LLM_CENTER_MAX_TOKENS_FIELD` selects the OpenAI Chat Completions output-budget field:
+`RHOSOCIAL_LLM_CENTER_MAX_TOKENS_FIELD` selects the OpenAI Chat Completions output-budget field:
 `max_completion_tokens` (default; the current OpenAI name, required by o-series models)
 or `max_tokens` for legacy OpenAI-compatible gateways that only accept the old name.
 `response_format`'s `name` and `description` are labels: each is sent only where the
@@ -254,16 +254,18 @@ mcp_app = center.self_service_mcp_asgi_app()  # fourth surface (served at the or
 shell = center.cli_shell()              # agentplane CLI shell
 ```
 
-Deployment configuration is read from `LLM_CENTER_*` environment variables (see
-`app/config.py`). The identity block selects exactly one system:
-`LLM_CENTER_IDENTITY_SYSTEM=agentplane` verifies centrally issued Keycloak JWTs locally
+Deployment configuration is read from `RHOSOCIAL_LLM_CENTER_*` environment variables (see
+`app/config.py`). The pre-brand `LLM_CENTER_*` names are accepted as aliases for one
+release: the branded name wins when both are set, and a read alias is logged. The identity
+block selects exactly one system:
+`RHOSOCIAL_LLM_CENTER_IDENTITY_SYSTEM=agentplane` verifies centrally issued Keycloak JWTs locally
 through `AsyncJwksCache` + `JwtTokenVerifier` (issuer, audience default `llm-center`, JWKS
 URI defaulting to `<issuer>/protocol/openid-connect/certs`); `local` verifies nothing
 central, so the REST surface keeps its deny-all development directory and the MCP surface
 refuses to start. One verifier object serves both REST and MCP; the MCP transport is
 assembled by `build_mcp_app`, so `/.well-known/oauth-protected-resource` is published at
 the origin root and each tool returns 403 `insufficient_scope` for its own scope.
-`LLM_CENTER_IDENTITY_RESOURCE` defaults to `<LLM_CENTER_PUBLIC_URL>/mcp`. The legacy
+`RHOSOCIAL_LLM_CENTER_IDENTITY_RESOURCE` defaults to `<RHOSOCIAL_LLM_CENTER_PUBLIC_URL>/mcp`. The legacy
 `LLM_CENTER_KEYCLOAK_ISSUER` / `_AUDIENCE` / `_JWKS_URI` and `LLM_CENTER_PUBLIC_BASE_URL`
 names remain documented aliases, read only when the canonical name is absent.
 
@@ -294,10 +296,10 @@ storage-backed instead of answering 503.
 
 ### Catalog modes
 
-`LLM_CENTER_CATALOG_MODE` decides where the runtime provider and model catalog come from:
+`RHOSOCIAL_LLM_CENTER_CATALOG_MODE` decides where the runtime provider and model catalog come from:
 
 - `env` (default, development): one provider account and one model from the
-  `LLM_CENTER_PROVIDER_*` / `LLM_CENTER_MODEL_*` variables, exactly as before.
+  `RHOSOCIAL_LLM_CENTER_PROVIDER_*` / `RHOSOCIAL_LLM_CENTER_MODEL_*` variables, exactly as before.
 - `db` (deployments): the active provider account, its active key version and the enabled
   model versions are read from operational storage through `CatalogResolver`. The account
   row supplies the protocol, base URL and key *reference*; the secret material is resolved
@@ -326,7 +328,7 @@ single definition. The same definitions are the only source of the schema: nothi
 application builds DDL. `config import-env` idempotently upserts the provider account, its
 key version and the
 catalog model with its price. It stores only the key reference, fingerprint and version --
-never the key. Then set `LLM_CENTER_CATALOG_MODE=db` and keep the secret itself available
+never the key. Then set `RHOSOCIAL_LLM_CENTER_CATALOG_MODE=db` and keep the secret itself available
 to the configured `ProviderSecretResolver`.
 
 ### Surfaces
@@ -368,7 +370,7 @@ to the configured `ProviderSecretResolver`.
 | MCP admin | `llm_providers_upsert`, `llm_providers_list`, `llm_providers_get`, `llm_providers_known`, `llm_models_upsert`, `llm_prices_upsert`, `llm_usage_summary`, `llm_evals_record`, `llm_evals_summary` | same actions over MCP |
 | Manifest | `GET /.well-known/agent-app.json` | `app_id="llm"`, permissions, capabilities |
 | Probes | `/livez`, `/readyz` | mounted by the agentplane REST surface |
-| Web | `/`, `/models`, `/docs`, `/playground`, `/requests`, `/requests/{request_id}` | optional (`LLM_CENTER_WEB_ENABLED`); signed session cookie from OIDC login; the request log is metadata only |
+| Web | `/`, `/models`, `/docs`, `/playground`, `/requests`, `/requests/{request_id}` | optional (`RHOSOCIAL_LLM_CENTER_WEB_ENABLED`); signed session cookie from OIDC login; the request log is metadata only |
 | Web | `/config` | CLI-started configuration session: rotating code -> grouped settings form; no OIDC login required |
 | Web | `/delegated/{token}` | one-time, login-free read-only usage page; consumes one use, `Referrer-Policy: no-referrer` |
 | Web admin | `/admin`, `/admin/usage`, `/admin/providers`, `/admin/content/{request_id}` | admin scopes; usage aggregation needs `llm.usage:read`; content read needs step-up and is audited |
@@ -381,22 +383,22 @@ App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.embeddings:invoke`,
 REST conventions: list endpoints paginate with bounded `limit`/`offset` and return `total`;
 `Idempotency-Key` may replace the body `idempotency_key` (a mismatch is 422); SSE emits
 keep-alive comments while the provider is idle; fixed-window rate limiting applies per
-principal when `LLM_CENTER_RATE_LIMIT` is set (in-memory, per process); FastAPI docs can be
-disabled with `LLM_CENTER_DOCS_ENABLED=false`. The key-version, quota-policy
+principal when `RHOSOCIAL_LLM_CENTER_RATE_LIMIT` is set (in-memory, per process); FastAPI docs can be
+disabled with `RHOSOCIAL_LLM_CENTER_DOCS_ENABLED=false`. The key-version, quota-policy
 and eval admin actions are REST-only; the older admin actions are also mounted on MCP
 and the agentplane CLI.
 
 ### Web surface (optional)
 
-`LLM_CENTER_WEB_ENABLED=true` mounts a server-rendered developer portal and administration
+`RHOSOCIAL_LLM_CENTER_WEB_ENABLED=true` mounts a server-rendered developer portal and administration
 console on the same FastAPI application (`rhosocial.llm_center.web`, Jinja templates, no SPA).
 It reads the application's own services and repositories in-process; a page never calls the
 REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session key
-(`LLM_CENTER_WEB_SESSION_KEY`, a `SecretStr`; an empty key refuses to start the surface).
+(`RHOSOCIAL_LLM_CENTER_WEB_SESSION_KEY`, a `SecretStr`; an empty key refuses to start the surface).
 
 - **Styles**: the pages load the shared `rhosocial-webui` design system (`tokens.css`
   then `base.css`) from the `/static/webui` mount before the application stylesheet;
-  `app.css` keeps only llm-center layout and components. `LLM_CENTER_WEB_ASSET_BASE_URL`
+  `app.css` keeps only llm-center layout and components. `RHOSOCIAL_LLM_CENTER_WEB_ASSET_BASE_URL`
   points the shared styles at a CDN instead (the CSP `style-src` follows the configured
   origin); empty keeps the local mount, so the default stays offline-first.
 
@@ -407,15 +409,15 @@ REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session k
   issue/authentication times, a CSRF token and the language. `HttpOnly`, `SameSite=Lax`,
   `Secure` when the public base URL is https, bounded `Max-Age`. Its name, and the names of
   the two short-lived envelopes (pending login and CLI configuration session), are
-  deployment values: `LLM_CENTER_WEB_SESSION_COOKIE`, `LLM_CENTER_WEB_LOGIN_COOKIE` and
-  `LLM_CENTER_WEB_CONFIG_SESSION_COOKIE` default to the shipped
-  `LLM_CENTER_WEB_SESSION`, `LLM_CENTER_WEB_LOGIN` and `LLM_CENTER_CONFIG_SESSION`.
+  deployment values: `RHOSOCIAL_LLM_CENTER_WEB_SESSION_COOKIE`, `RHOSOCIAL_LLM_CENTER_WEB_LOGIN_COOKIE` and
+  `RHOSOCIAL_LLM_CENTER_WEB_CONFIG_SESSION_COOKIE` default to the shipped
+  `RHOSOCIAL_LLM_CENTER_WEB_SESSION`, `RHOSOCIAL_LLM_CENTER_WEB_LOGIN` and `RHOSOCIAL_LLM_CENTER_CONFIG_SESSION`.
 - **CSRF**: every POST must echo the session-bound token in the form field (or
   `X-CSRF-Token`); a mismatch is a 403 page.
 - **Authorization**: page-level scope checks on the server. The developer portal shows only
   the caller's own usage; `/admin/*` needs the administration scopes. Retained content
   (`/admin/content/{request_id}`) additionally needs an `auth_time` younger than
-  `LLM_CENTER_WEB_STEP_UP_SECONDS` (default 300) and is read through the same audited
+  `RHOSOCIAL_LLM_CENTER_WEB_STEP_UP_SECONDS` (default 300) and is read through the same audited
   `content.read` action as REST.
 - **Request log**: `/requests` lists the caller's own request metadata, newest first, with
   filters (time window, model, status) and offset pagination; `/requests/{request_id}`
@@ -478,7 +480,7 @@ REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session k
 Settings may live in the database and win over the environment for the keys they carry
 (`LlmCenterConfig.with_overrides`); the environment stays the fallback. `llm_system_settings`
 holds one row per registry key: ordinary values as text, secrets as AES-256-GCM envelopes
-produced from `LLM_CENTER_MASTER_KEY` (a `SecretStr` that never enters the database, in a
+produced from `RHOSOCIAL_LLM_CENTER_MASTER_KEY` (a `SecretStr` that never enters the database, in a
 key namespace separate from content retention). Without a valid master key a secret is
 neither stored nor read -- the operation fails closed. The typed registry refuses unknown
 keys and validates every value; `llm_config_audit` records each `set`/`unset` plus the
@@ -563,7 +565,7 @@ and `trace_id`.
 - The OpenAI-compatible adapter (`/embeddings`) reuses the shared settings, bearer header,
   HTTP error normalization and upstream error vocabulary. `dimensions` is forwarded, never
   dropped.
-- The model version must declare the `embeddings` capability (`LLM_CENTER_EMBEDDINGS=true`
+- The model version must declare the `embeddings` capability (`RHOSOCIAL_LLM_CENTER_EMBEDDINGS=true`
   in the single-model configuration); otherwise selection fails with `invalid_request`.
 - No streaming: one batch in, one batch out.
 - With storage, the idempotency key is claimed, quota is reserved for the estimated input
@@ -679,12 +681,12 @@ database.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LLM_CENTER_CONTENT_RETENTION` | `off` | `off` / `response` (replay only) / `both` (request + response) |
-| `LLM_CENTER_CONTENT_TTL_SECONDS` | `604800` | Per-record expiry |
-| `LLM_CENTER_CONTENT_MAX_BYTES` | `1048576` | Larger payloads are refused and logged |
-| `LLM_CENTER_CONTENT_KEYS` | empty | `version:base64key[,version:base64key]` (`SecretStr`) |
-| `LLM_CENTER_CONTENT_ACTIVE_KEY` | empty | Version used for new writes |
-| `LLM_CENTER_CONTENT_REDACT_PATTERNS` | empty | Comma-separated regexes applied before encryption |
+| `RHOSOCIAL_LLM_CENTER_CONTENT_RETENTION` | `off` | `off` / `response` (replay only) / `both` (request + response) |
+| `RHOSOCIAL_LLM_CENTER_CONTENT_TTL_SECONDS` | `604800` | Per-record expiry |
+| `RHOSOCIAL_LLM_CENTER_CONTENT_MAX_BYTES` | `1048576` | Larger payloads are refused and logged |
+| `RHOSOCIAL_LLM_CENTER_CONTENT_KEYS` | empty | `version:base64key[,version:base64key]` (`SecretStr`) |
+| `RHOSOCIAL_LLM_CENTER_CONTENT_ACTIVE_KEY` | empty | Version used for new writes |
+| `RHOSOCIAL_LLM_CENTER_CONTENT_REDACT_PATTERNS` | empty | Comma-separated regexes applied before encryption |
 
 Semantics:
 
@@ -777,7 +779,7 @@ trace id when a traceparent arrived, otherwise the inbound request id.
 
 ## Operational metrics
 
-`LLM_CENTER_METRICS_ENABLED=true` mounts `GET /metrics`, a Prometheus text snapshot
+`RHOSOCIAL_LLM_CENTER_METRICS_ENABLED=true` mounts `GET /metrics`, a Prometheus text snapshot
 (`text/plain; version=0.0.4`) served by a custom FastAPI route. It is **off by default**:
 nothing is collected and the route does not exist unless a deployment asks for it.
 
@@ -789,59 +791,59 @@ facts the attempt rows persist) and the summary observations
 `llm_attempt_latency_seconds` (`_sum` / `_count`).
 
 Access: when enabled, the route requires the `llm.metrics:read` scope unless
-`LLM_CENTER_METRICS_PUBLIC=true` makes it unauthenticated. Only make it public behind
+`RHOSOCIAL_LLM_CENTER_METRICS_PUBLIC=true` makes it unauthenticated. Only make it public behind
 network-level protection (private ingress, firewall); the snapshot contains counters only,
 never prompts, responses or credentials.
 
 ### Configuration variables
 
-`LLM_CENTER_NAME`, `LLM_CENTER_APP_NAME`, `LLM_CENTER_APP_URL`,
-`LLM_CENTER_PROVIDER_NAME`, `LLM_CENTER_PROVIDER_PROTOCOL`
-(`openai_chat` | `openai_responses` | `anthropic_messages`), `LLM_CENTER_PROVIDER_BASE_URL`,
-`LLM_CENTER_PROVIDER_API_KEY` (kept as `SecretStr`),
-`LLM_CENTER_PROVIDER_AUTH_STYLE` (`bearer` | `api_key_header`),
-`LLM_CENTER_PROVIDER_API_VERSION` (appended as the `api-version` query parameter),
-`LLM_CENTER_CATALOG_MODE` (`env` | `db`; development default `env`, deployments set `db`),
-`LLM_CENTER_PROVIDER_ID` (known-provider id for `config import-env`; empty derives it from
-the provider name, falling back to `custom`), `LLM_CENTER_PROVIDER_KEY_REFERENCE` (where the
+`RHOSOCIAL_LLM_CENTER_NAME`, `RHOSOCIAL_LLM_CENTER_APP_NAME`, `RHOSOCIAL_LLM_CENTER_APP_URL`,
+`RHOSOCIAL_LLM_CENTER_PROVIDER_NAME`, `RHOSOCIAL_LLM_CENTER_PROVIDER_PROTOCOL`
+(`openai_chat` | `openai_responses` | `anthropic_messages`), `RHOSOCIAL_LLM_CENTER_PROVIDER_BASE_URL`,
+`RHOSOCIAL_LLM_CENTER_PROVIDER_API_KEY` (kept as `SecretStr`),
+`RHOSOCIAL_LLM_CENTER_PROVIDER_AUTH_STYLE` (`bearer` | `api_key_header`),
+`RHOSOCIAL_LLM_CENTER_PROVIDER_API_VERSION` (appended as the `api-version` query parameter),
+`RHOSOCIAL_LLM_CENTER_CATALOG_MODE` (`env` | `db`; development default `env`, deployments set `db`),
+`RHOSOCIAL_LLM_CENTER_PROVIDER_ID` (known-provider id for `config import-env`; empty derives it from
+the provider name, falling back to `custom`), `RHOSOCIAL_LLM_CENTER_PROVIDER_KEY_REFERENCE` (where the
 secret lives; default `env:LLM_CENTER_PROVIDER_API_KEY`) and
-`LLM_CENTER_PROVIDER_KEY_VERSION` (key version label, default `1`),
-`LLM_CENTER_MAX_TOKENS_FIELD` (`max_completion_tokens` | `max_tokens`),
-`LLM_CENTER_ANTHROPIC_VERSION`, `LLM_CENTER_MODEL_ID`,
-`LLM_CENTER_UPSTREAM_MODEL`, `LLM_CENTER_MODEL_REVISION`,
-`LLM_CENTER_MODEL_DISPLAY_NAME`, `LLM_CENTER_CONTEXT_WINDOW`,
-`LLM_CENTER_MODEL_MAX_OUTPUT_TOKENS`, `LLM_CENTER_TOOL_CALLING`,
-`LLM_CENTER_EMBEDDINGS`, `LLM_CENTER_RERANK`,
-`LLM_CENTER_PRICE_VERSION`, `LLM_CENTER_CURRENCY`, `LLM_CENTER_INPUT_PRICE_PER_MILLION`,
-`LLM_CENTER_OUTPUT_PRICE_PER_MILLION`, `LLM_CENTER_CACHED_INPUT_PRICE_PER_MILLION`,
-`LLM_CENTER_IDENTITY_SYSTEM` (`agentplane` | `local`), `LLM_CENTER_IDENTITY_OAUTH_ISSUER`,
-`LLM_CENTER_IDENTITY_OAUTH_AUDIENCE`, `LLM_CENTER_IDENTITY_OAUTH_JWKS_URI`,
-`LLM_CENTER_IDENTITY_RESOURCE`, `LLM_CENTER_PUBLIC_URL` (the canonical identity block;
+`RHOSOCIAL_LLM_CENTER_PROVIDER_KEY_VERSION` (key version label, default `1`),
+`RHOSOCIAL_LLM_CENTER_MAX_TOKENS_FIELD` (`max_completion_tokens` | `max_tokens`),
+`RHOSOCIAL_LLM_CENTER_ANTHROPIC_VERSION`, `RHOSOCIAL_LLM_CENTER_MODEL_ID`,
+`RHOSOCIAL_LLM_CENTER_UPSTREAM_MODEL`, `RHOSOCIAL_LLM_CENTER_MODEL_REVISION`,
+`RHOSOCIAL_LLM_CENTER_MODEL_DISPLAY_NAME`, `RHOSOCIAL_LLM_CENTER_CONTEXT_WINDOW`,
+`RHOSOCIAL_LLM_CENTER_MODEL_MAX_OUTPUT_TOKENS`, `RHOSOCIAL_LLM_CENTER_TOOL_CALLING`,
+`RHOSOCIAL_LLM_CENTER_EMBEDDINGS`, `RHOSOCIAL_LLM_CENTER_RERANK`,
+`RHOSOCIAL_LLM_CENTER_PRICE_VERSION`, `RHOSOCIAL_LLM_CENTER_CURRENCY`, `RHOSOCIAL_LLM_CENTER_INPUT_PRICE_PER_MILLION`,
+`RHOSOCIAL_LLM_CENTER_OUTPUT_PRICE_PER_MILLION`, `RHOSOCIAL_LLM_CENTER_CACHED_INPUT_PRICE_PER_MILLION`,
+`RHOSOCIAL_LLM_CENTER_IDENTITY_SYSTEM` (`agentplane` | `local`), `RHOSOCIAL_LLM_CENTER_IDENTITY_OAUTH_ISSUER`,
+`RHOSOCIAL_LLM_CENTER_IDENTITY_OAUTH_AUDIENCE`, `RHOSOCIAL_LLM_CENTER_IDENTITY_OAUTH_JWKS_URI`,
+`RHOSOCIAL_LLM_CENTER_IDENTITY_RESOURCE`, `RHOSOCIAL_LLM_CENTER_PUBLIC_URL` (the canonical identity block;
 `LLM_CENTER_KEYCLOAK_ISSUER` / `_AUDIENCE` / `_JWKS_URI` and `LLM_CENTER_PUBLIC_BASE_URL`
 are aliases read only when the canonical name is absent),
-`LLM_CENTER_QUOTA_WINDOW_KIND` (`minute` | `hour` | `day`),
-`LLM_CENTER_QUOTA_WINDOW_TOKENS` (the global default policy; 0 disables enforcement
+`RHOSOCIAL_LLM_CENTER_QUOTA_WINDOW_KIND` (`minute` | `hour` | `day`),
+`RHOSOCIAL_LLM_CENTER_QUOTA_WINDOW_TOKENS` (the global default policy; 0 disables enforcement
 unless a stored policy matches the principal),
-`LLM_CENTER_SAMPLING` and `LLM_CENTER_STRUCTURED_OUTPUT` (comma-separated capability
-declarations for the configured model), `LLM_CENTER_MODALITIES` (input modalities,
-default `text`; add `image` for image input), `LLM_CENTER_IMAGE_SOURCES` (`url`, `base64`)
-and `LLM_CENTER_IMAGE_DETAIL` (whether a non-default image detail hint is forwarded),
-`LLM_CENTER_METRICS_ENABLED` and
-`LLM_CENTER_METRICS_PUBLIC` (the optional metrics route), `LLM_CENTER_RATE_LIMIT`
+`RHOSOCIAL_LLM_CENTER_SAMPLING` and `RHOSOCIAL_LLM_CENTER_STRUCTURED_OUTPUT` (comma-separated capability
+declarations for the configured model), `RHOSOCIAL_LLM_CENTER_MODALITIES` (input modalities,
+default `text`; add `image` for image input), `RHOSOCIAL_LLM_CENTER_IMAGE_SOURCES` (`url`, `base64`)
+and `RHOSOCIAL_LLM_CENTER_IMAGE_DETAIL` (whether a non-default image detail hint is forwarded),
+`RHOSOCIAL_LLM_CENTER_METRICS_ENABLED` and
+`RHOSOCIAL_LLM_CENTER_METRICS_PUBLIC` (the optional metrics route), `RHOSOCIAL_LLM_CENTER_RATE_LIMIT`
 (fixed-window per-principal rate, e.g. `60/minute`; empty disables),
-`LLM_CENTER_SSE_HEARTBEAT_SECONDS` (keep-alive comment interval; 0 disables),
-`LLM_CENTER_DOCS_ENABLED` (FastAPI docs/openapi), the `LLM_CENTER_WEB_*` variables
+`RHOSOCIAL_LLM_CENTER_SSE_HEARTBEAT_SECONDS` (keep-alive comment interval; 0 disables),
+`RHOSOCIAL_LLM_CENTER_DOCS_ENABLED` (FastAPI docs/openapi), the `RHOSOCIAL_LLM_CENTER_WEB_*` variables
 (`WEB_ENABLED`, `WEB_SESSION_KEY`, `WEB_SESSION_MAX_AGE_SECONDS`, `WEB_STEP_UP_SECONDS`,
 `WEB_CLIENT_ID`, `WEB_CLIENT_SECRET`, `WEB_REDIRECT_URI`, `WEB_ASSET_BASE_URL`) for the
 optional Web surface,
-`LLM_CENTER_MASTER_KEY` (the `SecretStr` that encrypts stored settings; 32+ characters,
-never persisted) and `LLM_CENTER_CONFIG_SESSION_TTL_SECONDS` (lifetime of a CLI-started
-configuration session, default 600), and the `LLM_CENTER_CONTENT_*` variables above.
+`RHOSOCIAL_LLM_CENTER_MASTER_KEY` (the `SecretStr` that encrypts stored settings; 32+ characters,
+never persisted) and `RHOSOCIAL_LLM_CENTER_CONFIG_SESSION_TTL_SECONDS` (lifetime of a CLI-started
+configuration session, default 600), and the `RHOSOCIAL_LLM_CENTER_CONTENT_*` variables above.
 
-The database CLI reads `LLM_CENTER_DB_HOST`, `LLM_CENTER_DB_PORT`,
-`LLM_CENTER_DB_USERNAME`, `LLM_CENTER_DB_PASSWORD`, `LLM_CENTER_DB_NAME`,
-`LLM_CENTER_DB_SSLMODE`, `LLM_CENTER_DB_SSLROOTCERT`, `LLM_CENTER_DB_SCHEMA`,
-`LLM_CENTER_DB_POOL_MIN` and `LLM_CENTER_DB_POOL_MAX`.
+The database CLI reads `RHOSOCIAL_LLM_CENTER_DB_HOST`, `RHOSOCIAL_LLM_CENTER_DB_PORT`,
+`RHOSOCIAL_LLM_CENTER_DB_USERNAME`, `RHOSOCIAL_LLM_CENTER_DB_PASSWORD`, `RHOSOCIAL_LLM_CENTER_DB_NAME`,
+`RHOSOCIAL_LLM_CENTER_DB_SSLMODE`, `RHOSOCIAL_LLM_CENTER_DB_SSLROOTCERT`, `RHOSOCIAL_LLM_CENTER_DB_SCHEMA`,
+`RHOSOCIAL_LLM_CENTER_DB_POOL_MIN` and `RHOSOCIAL_LLM_CENTER_DB_POOL_MAX`.
 
 ```powershell
 python -m rhosocial.activerecord.backend.impl.postgres named-procedure `
