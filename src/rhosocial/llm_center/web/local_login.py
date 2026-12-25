@@ -8,7 +8,10 @@ Two halves meet here:
   (``GET/POST /auth/login``, ``POST /auth/logout``), configured with this
   deployment's cookie names, secret, CSRF cookie, language catalogues and the
   application's own base shell. Nothing about the form is reimplemented, so the
-  center serves exactly the page the library ships.
+  center serves exactly the page the library ships. The sign-in name is the
+  account's profile ``username`` (``user_infos``), resolved through the library's
+  own profile-backed lookup; the account state the form re-reads before issuing a
+  cookie is that profile's ``status``, so a disabled account is refused.
 * the **session gate** verifies the signed cookie the surface writes on every
   request: signature, expiry and -- re-read from the database each time -- the
   account's ``session_epoch`` and state. The library's
@@ -198,7 +201,14 @@ class LocalLoginMount:
         return self._surface
 
     def build(self) -> LocalLoginSurface:
-        """Assemble the library surface from this deployment's values."""
+        """Assemble the library surface from this deployment's values.
+
+        ``usernames`` is this application's seam rather than the library's
+        default: both resolve ``user_infos.username``, but the surface calls a
+        seam outside any connection scope, so the deployment's pooled connection
+        has to be opened around the lookup (that is what
+        :class:`~rhosocial.llm_center.app.local_identity.LocalAccountSeams` adds).
+        """
         return LocalLoginSurface(
             usernames=self._accounts,
             passwords=self._accounts,

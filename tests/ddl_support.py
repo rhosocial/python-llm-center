@@ -59,7 +59,7 @@ class SchemaApplier:
 
     async def drop(self) -> None:
         """Drop every table this application owns, in reverse order."""
-        for definition, params in ddl.LlmSchemaPlan.drop_steps():
+        for definition, params in ddl.LlmSchemaPlan.drop_steps(schema=self._schema):
             await self._execute(definition, params)
 
     async def _applies(self, definition: str, params: dict[str, Any]) -> bool:

@@ -262,9 +262,10 @@ block selects exactly one system:
 through `AsyncJwksCache` + `JwtTokenVerifier` (issuer, audience default `llm-center`, JWKS
 URI defaulting to `<issuer>/protocol/openid-connect/certs`).
 `RHOSOCIAL_LLM_CENTER_IDENTITY_SYSTEM=local` (the default) is the standalone system: the
-account row, the password credential and the opaque API token live in this deployment's own
-database (`users` / `password_auths` / `local_tokens`, created by `ProvisionLlmSchema` in the
-`llm` schema), browsers sign in through the `rhosocial.user` login surface at `/auth/login`,
+account row, its profile, the password credential and the opaque API token live in this
+deployment's own database (`users` / `user_infos` / `password_auths` / `local_tokens`, created
+by `ProvisionLlmSchema` in the `llm` schema and qualified with it explicitly), browsers sign
+in through the `rhosocial.user` login surface at `/auth/login` with the profile's `username`,
 and REST plus both MCP surfaces verify one opaque token through one
 `AsyncLocalTokenVerifier` over that account table. There is no authorization server to
 discover, so `/.well-known/oauth-protected-resource` answers 404 — a fact a client can act
@@ -413,19 +414,27 @@ REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session k
   Keycloak at `/login`; `/callback` exchanges the code and verifies the ID token locally
   against the issuer's JWKS (PyJWT); `/logout` clears the session. `local` mode mounts the
   `rhosocial.user` sign-in form at `/auth/login` (the library's own page, extending this
-  application's base shell), checked against `password_auths`; `/login` redirects there,
-  and `max_age=0` (the step-up path) also drops the current cookie so the form appears.
-  No access token is kept or forwarded in either mode.
+  application's base shell), which asks for the account's profile `username` and checks it
+  against `password_auths`; `/login` redirects there, and `max_age=0` (the step-up path)
+  also drops the current cookie so the form appears. No access token is kept or forwarded
+  in either mode.
 - **Standalone session**: a local browser session is the same host-only
   `RHOSOCIAL_LLM_CENTER_WEB_SESSION` cookie, signed by `LocalSessionCodec` and verified
-  against the account row on every request (signature, expiry, `session_epoch`, account
-  state). A password change or deactivation bumps the epoch and revokes every outstanding
-  cookie. The signed-in account owns the deployment, so its Web session carries the whole
+  against the account row on every request (signature, expiry, `session_epoch`, the profile's
+  `status`). A password change bumps the epoch, and either an epoch bump or a
+  `user_infos.status` of `disabled` revokes every outstanding cookie and the account's API
+  tokens. The signed-in account owns the deployment, so its Web session carries the whole
   `llm.*` scope vocabulary; API tokens are narrow (issued per scope with `rar-user token
   issue --user <id> --scope llm.models:read,...`, stored only as SHA-256, revocable).
-  The standalone identity row has no profile table, so the sign-in name is the numeric
-  local account id; a deployment that wants real usernames adopts the library's
-  `user_infos` profile table.
+  The sign-in name is `user_infos.username` -- never the numeric account id, which is an
+  internal key; a `disabled` profile may not sign in at all. Accounts are created out of
+  band, with the identity library's own CLI against this deployment's database
+  (`rar-user user create --username <name> --password <secret>`), and
+  `rar-user user deactivate --id <id>` is the switch that revokes its cookies and tokens;
+  the center ships no account administration of its own. An account created before the
+  profile was adopted needs its `user_infos` row (a `username`, an `email`) before it can
+  sign in again; its existing tokens keep verifying, because a missing profile row reads as
+  `active`.
 - **Session**: one compact HMAC-SHA256-signed cookie carrying the principal key, scopes,
   issue/authentication times, a CSRF token and the language. `HttpOnly`, `SameSite=Lax`,
   `Secure` when the public base URL is https, bounded `Max-Age`. Its name, and the names of
@@ -617,8 +626,11 @@ stores prompt or response content. `evals.record` (`POST /v1/admin/eval-scores`,
 
 `storage/` is the PostgreSQL operational state behind `AsyncStorageModule`. Tables live in
 the independent schema `llm`; the deployment pins `search_path=llm,public` on the
-connection, so unqualified DDL lands in the application schema. Local tests run the same
-models on SQLite.
+connection, so unqualified DDL lands in the application schema. The `local` identity tables
+are the exception: the `rhosocial.user` named queries are called with the deployment schema,
+so their statements name `llm` explicitly, foreign-key references included. Local tests run
+the same models on SQLite, where a qualified name is impossible and the database is the
+namespace.
 
 | Table | Holds |
 |---|---|
@@ -640,6 +652,7 @@ models on SQLite.
 | `llm_users` | local user identity: opaque `(issuer, subject, principal_type)` key, client id, status, first/last seen |
 | `llm_user_audit` | local-user lifecycle audit: provisioned, seen or disabled, with the actor key |
 | `users` | `local` mode: the standalone account row (id, `session_epoch`), from `rhosocial.user` |
+| `user_infos` | `local` mode: the account profile -- unique `username`, unique `email`, display name, `active`/`disabled` status |
 | `password_auths` | `local` mode: versioned scrypt password credentials, one active row per account |
 | `local_tokens` | `local` mode: SHA-256 token digest, scopes, expiry and revocation (never the raw token) |
 | `llm_system_settings` | stored deployment settings, one row per registry key; secret values are AES-GCM envelopes |
