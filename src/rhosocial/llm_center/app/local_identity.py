@@ -5,10 +5,11 @@
 ``local`` means there is no authorization server: accounts live in this
 deployment's own database, browsers sign in with a username and a password, and
 API callers present an opaque token this deployment issued. The account model,
-the credential storage, the signed session cookie and the opaque token are the
-``rhosocial.user`` library's; what this module adds is the one thing the library
-cannot know -- *where* those rows live (this application's pooled connection)
-and *what a local caller may do* (this application's closed scope vocabulary).
+the login profile, the credential storage, the signed session cookie and the
+opaque token are the ``rhosocial.user`` library's; what this module adds is the
+one thing the library cannot know -- *where* those rows live (this application's
+pooled connection) and *what a local caller may do* (this application's closed
+scope vocabulary).
 
 One object answers "who presented this credential" for every surface of a local
 deployment: the REST shell resolves through
@@ -18,18 +19,21 @@ surface's browser session is a second, separate credential (a signed cookie)
 verified against the same account row. That is the local counterpart of the
 single JWKS verifier of ``agentplane`` mode.
 
-Two library facts shape this module, and neither is worked around here:
+Three library facts shape this module:
 
-* the minimal identity row (``users``) carries no profile, so there is **no
-  username column**. The standalone center therefore signs in by the numeric
-  local account id -- the value the account's row carries and the value its
-  tokens name. A deployment that wants names adopts the library's profile table
-  (``user_infos``); this application deliberately keeps only the three tables
-  the library's minimal identity needs.
-* the row carries no status either: ``session_epoch`` and row deletion are the
-  revocation switches. An operator's "disable" of an ``llm_users`` row is a
-  *different* table (the center's opaque caller key) and does not revoke a local
-  token or cookie; the identity schema's epoch does.
+* the sign-in name is the profile's ``username``. The minimal identity row
+  (``users``) carries only an id and its session epoch, so the human-readable
+  half of an identity lives in the library's optional profile table
+  (``user_infos``: ``username``, ``email``, ``display_name``, ``status``), which
+  this deployment provisions and resolves through the library's own
+  ``LocalProfileUsernameLookup``. Nothing here signs anyone in by a numeric id.
+* the account's state is that profile's ``status``. ``AsyncUserAccountSource``
+  is built over the profile model, so a ``disabled`` row stops a sign-in, a
+  browser session and an API token in the same read the library performs --
+  ``session_epoch`` and row deletion remain the other revocation switches.
+* the ``resource`` identifier belongs to the verifier. ``AsyncLocalTokenVerifier``
+  stamps it on the principal and on the SDK-shaped access token, which is what
+  the MCP transport compares; this module therefore never rewrites it.
 
 Async only, for the same reason the rest of the storage seam is: every consumer
 is an ASGI coroutine, and the library's verifiers are the async twins.
@@ -45,15 +49,18 @@ from typing import Any
 from mcp.server.auth.provider import AccessToken
 from rhosocial.agentplane.errors import ServiceUnavailable
 from rhosocial.agentplane.security.base import Principal
-from rhosocial.user.identity.models import AsyncUser
 from rhosocial.user.identity.password import check_password_async, verify_secret
+from rhosocial.user.identity.profile import AsyncUserInfo
 from rhosocial.user.identity.session import AccountState, AsyncUserAccountSource
 from rhosocial.user.identity.token import (
     LOCAL_ISSUER,
     SELF_ISSUED,
     AsyncLocalTokenVerifier,
 )
-from rhosocial.user.identity.web.seams import UNKNOWN_USER_HASH
+from rhosocial.user.identity.web.seams import (
+    UNKNOWN_USER_HASH,
+    LocalProfileUsernameLookup,
+)
 
 from ..contracts.principal import PrincipalKey
 from ..contracts.scopes import Scopes
@@ -73,19 +80,34 @@ class LocalAccountSeams:
     acquiring a second one, so one credential check never costs two pooled
     connections.
 
-    The class is the async implementation of all three seams the library
-    declares (``UsernameLookup``, ``PasswordCheck`` and
-    ``AsyncSessionAccountSource``), so the surface, the cookie verifier and the
-    token verifier cannot ask three different questions of the same account.
+    The class serves all three seams the library declares (``UsernameLookup``,
+    ``PasswordCheck`` and ``AsyncSessionAccountSource``) over the same rows, so
+    the surface, the cookie verifier and the token verifier cannot ask three
+    different questions of the same account. The username answer delegates to
+    the library's ``LocalProfileUsernameLookup`` (``user_infos.username`` →
+    ``users``); the account state reads ``user_infos.status`` through
+    ``AsyncUserAccountSource``. What this class adds to both is only the
+    connection scope around them.
     """
 
     def __init__(self, storage: LlmStorageModule) -> None:
         self._storage = storage
-        self._accounts = AsyncUserAccountSource()
+        self._usernames = LocalProfileUsernameLookup()
+        self._accounts = AsyncUserAccountSource(status_model=AsyncUserInfo)
 
     @property
     def storage(self) -> LlmStorageModule:
         return self._storage
+
+    @property
+    def usernames(self) -> LocalProfileUsernameLookup:
+        """The library's profile-backed login-name lookup."""
+        return self._usernames
+
+    @property
+    def accounts(self) -> AsyncUserAccountSource:
+        """The library's account-state source, reading the profile's status."""
+        return self._accounts
 
     @staticmethod
     def current_backend() -> Any | None:
@@ -95,19 +117,16 @@ class LocalAccountSeams:
         return get_current_async_backend()
 
     async def find_user(self, username: str) -> Any | None:
-        """The account row a typed username names, or ``None``.
+        """The account whose profile carries *username*, or ``None``.
 
-        The minimal identity row has no username, so the sign-in name is the
-        local account id in its decimal spelling: the same value a token's
-        ``sub`` carries. A non-numeric name is simply not an account (the
-        surface spends the same verification time either way).
+        The login name is ``user_infos.username``: a profile row's ``user_id``
+        names the ``users`` row. There is no other spelling -- the numeric id is
+        an internal key, not something a browser is asked to type -- and an
+        unknown name spends the same verification time as a wrong password
+        (the surface calls :meth:`refuse`).
         """
-        try:
-            user_id = int(username.strip())
-        except (TypeError, ValueError):
-            return None
         async with self._storage.connection():
-            return await AsyncUser.find_one(user_id)
+            return await self._usernames.find_user(username)
 
     async def check(self, user: Any, password: str) -> bool:
         """Whether *password* is the active credential of *user* (scrypt, constant time)."""
@@ -136,10 +155,11 @@ class LocalTokenCredentialSource:
     vocabulary. Unknown scopes are dropped rather than refused: a token may be
     issued for several services, and that is not grounds for rejecting it here.
 
-    ``resource`` is the RFC 8707 identifier of this deployment's MCP endpoint.
-    A local token is issued without one, and the MCP SDK refuses any token whose
-    ``resource`` does not equal the server's, so the deployment's own identifier
-    is what the projection reports.
+    The verifier is constructed by the composition root with the deployment's
+    ``resource`` identifier and stamps it on its own answers (principal and SDK
+    access token). This class therefore adds nothing to the resource -- the MCP
+    transport compares what the verifier reported -- and its only reason to exist
+    is the connection scope plus the framework projection.
 
     ``metadata()`` answers ``None``: this deployment issues its own credentials
     and there is no authorization server to discover, so the RFC 9728 document
@@ -151,23 +171,17 @@ class LocalTokenCredentialSource:
         self,
         *,
         storage: LlmStorageModule,
-        seams: LocalAccountSeams,
-        resource: str,
+        verifier: AsyncLocalTokenVerifier,
         scopes: frozenset[str],
     ) -> None:
         self._storage = storage
-        self._resource = resource
+        self._verifier = verifier
         self._scopes = scopes
-        self._verifier = AsyncLocalTokenVerifier(seams)
 
     @property
     def verifier(self) -> AsyncLocalTokenVerifier:
         """The library verifier; one instance serves every surface."""
         return self._verifier
-
-    @property
-    def resource(self) -> str:
-        return self._resource
 
     @property
     def scopes(self) -> frozenset[str]:
@@ -233,7 +247,7 @@ class LocalTokenCredentialSource:
             claims=claims,
             client_id=found.client_id,
             issuer=found.issuer,
-            resource=self._resource,
+            resource=found.resource,
             expires_at=found.expires_at,
             token_id=found.token_id,
         )
@@ -260,12 +274,12 @@ class LocalIdentity:
     def build(cls, *, storage: LlmStorageModule, config: Any) -> LocalIdentity:
         """The local identity of one deployment over its pooled storage."""
         seams = LocalAccountSeams(storage)
+        tokens = AsyncLocalTokenVerifier(seams, resource=config.credential_resource())
         return cls(
             seams=seams,
             verifier=LocalTokenCredentialSource(
                 storage=storage,
-                seams=seams,
-                resource=config.credential_resource(),
+                verifier=tokens,
                 scopes=frozenset(Scopes.ALL),
             ),
         )

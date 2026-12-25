@@ -26,10 +26,12 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   HTTP, and it changes nothing for REST/MCP when disabled. Its login follows the identity
   switch: an OIDC code flow against Keycloak in `agentplane` mode, the `rhosocial.user`
   standalone sign-in form at `/auth/login` in `local` mode (with `/login` redirecting
-  there). Its session is one HMAC-signed HttpOnly cookie in both modes -- the local
-  format is a different versioned codec, verified against the account row on every
-  request (signature, expiry, `session_epoch`, account state) -- every POST is
-  CSRF-checked, and retained-content reads need step-up and reuse `ReadContentAction`.
+  there); in `local` mode the name typed into that form is the account's profile
+  `username`, never the numeric account id. Its session is one HMAC-signed HttpOnly cookie
+  in both modes -- the local format is a different versioned codec, verified against the
+  account row on every request (signature, expiry, `session_epoch`, profile `status`) --
+  every POST is CSRF-checked, and retained-content reads need step-up and reuse
+  `ReadContentAction`.
   The request log pages show metadata only (the caller's own principal unless
   `llm.usage:read`, and a principal filter without that scope is refused, not ignored).
   `/admin/usage` aggregates the same rows into UTC buckets with server-rendered SVG
@@ -64,9 +66,10 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - The center is the only counter owner for usage/quota/rate: never add a second RBAC, never
   store user profile/roles/groups, never query console or another service's identity
   schema. Console consumes typed interfaces, never `llm` tables directly. The one
-  exception is the `local` identity system: it hosts the `rhosocial.user` minimal identity
-  tables *in this application's own schema* (accounts, password credentials, opaque
-  tokens -- still never profiles, roles or groups), so it never reads a peer's database.
+  exception is the `local` identity system: it hosts the `rhosocial.user` identity tables
+  *in this application's own schema* (the account row, its login profile
+  `user_infos` -- username, email, display name, status -- the password credentials and the
+  opaque tokens; never roles or groups), so it never reads a peer's database.
 - Single-tenant premise: no `tenant_id` fields, no tenant claim. Principal keys are opaque:
   users `(issuer, subject)`, services `(issuer, client_id)`; principal types `user | service`.
 - Local users are identifiers, not profiles: `llm_users` stores the opaque key, the
@@ -82,12 +85,19 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   surface and the self-service one (`verify` / `verify_token`). Its tokens are opaque,
   SHA-256-stored, scoped, expireable and revocable; a revoked or expired token is a
   401, and a token's unknown scopes are dropped. There is no authorization server, so
-  `metadata()` is `None` and the RFC 9728 document is a 404. Browser sessions are
-  `AsyncLocalSessionVerifier` over the same account table. The identity tables
-  (`users`, `password_auths`, `local_tokens`) are provisioned by `ProvisionLlmSchema`
-  from the library's own named queries; the library takes no schema parameter, so
-  qualification follows the provisioning connection's `search_path` (`llm,public`) --
-  the reported gap, never a `public`-schema install.
+  `metadata()` is `None` and the RFC 9728 document is a 404. The verifier is constructed
+  with the deployment's `resource`, stamps it on its own principal and SDK answers (the
+  MCP transport compares that, and no wrapper rewrites it), and re-reads the account's
+  profile `status`, so a disabled account refuses a sign-in, a browser session and a token
+  alike. Browser sessions are `AsyncLocalSessionVerifier` over the same account table.
+  An account is nameable only through its profile row, so a `users` row without a
+  `user_infos` row can still present a token but cannot sign a browser in.
+  The identity tables (`users`, `user_infos`, `password_auths`, `local_tokens`) are
+  provisioned by `ProvisionLlmSchema` from the library's own named queries, which are
+  called with the deployment schema: every statement names the table *and* the tables its
+  foreign keys reference (`"llm"."user_infos"` -> `"llm"."users"`), so a deployment does
+  not depend on `search_path` and a reference cannot bind to another schema. A backend
+  without a schema namespace (SQLite, the local test backend) keeps the unqualified name.
 - Trace context is W3C Trace Context: continue a valid `traceparent` (new span, inbound
   span as parent), ignore an invalid one, fill the request id from `X-Request-Id` or
   generate it. The response `trace_id` keeps the earlier semantics (W3C trace id >
@@ -263,7 +273,9 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 ## Storage discipline
 
 - Tables live in schema `llm`; a deployment pins `search_path=llm,public`. Never store
-  plaintext credentials, prompt/response content or user profile data.
+  plaintext credentials, prompt/response content or user profile data -- except the
+  `local` identity profile (`user_infos`), which *is* this deployment's account record and
+  exists only so browsers have a login name and an account can be disabled.
 - Repositories own their unit of work: one pooled connection, a transaction when they write
   more than one row, and `FOR UPDATE` only where the dialect supports it (PostgreSQL locks;
   SQLite serializes differently).

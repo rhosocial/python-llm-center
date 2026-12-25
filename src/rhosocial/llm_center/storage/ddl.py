@@ -27,13 +27,14 @@ EXISTS`` is emitted only when the dialect advertises it, which is why the applie
 used by tests also guards a column upgrade with introspection.
 ``DropLlmSchema`` / ``AsyncDropLlmSchema`` tear the tables down in reverse order.
 
-The identity tables (``users``, ``password_auths``, ``local_tokens``) are the
-``rhosocial.user`` library's declarations, applied through this deployment's
-provisioning procedure so a ``local`` identity system has somewhere to store
-accounts. See :class:`LlmLocalIdentityDdl` for the one gap of that arrangement:
-the library's named queries do not carry a schema name, so the tables are
-qualified by the provisioning connection's ``search_path`` (``llm,public``),
-exactly like the rest of this schema.
+The identity tables (``users``, ``user_infos``, ``password_auths``,
+``local_tokens``) are the ``rhosocial.user`` library's declarations, applied
+through this deployment's provisioning procedure so a ``local`` identity system
+has somewhere to store accounts, the login profile, password credentials and
+opaque tokens. See :class:`LlmLocalIdentityDdl`: the library's named queries take
+``schema``, so these statements name the deployment schema explicitly -- the
+table *and* every table its foreign keys reference -- instead of leaving it to
+the provisioning connection's ``search_path``.
 
 ``named-procedure ... --describe`` shows the procedure and its parameters
 without connecting::
@@ -1961,15 +1962,25 @@ def add_llm_playground_sessions_title_source(dialect: Any) -> AlterTableStatemen
 
 #: The identity tables of ``local`` mode, defined by the ``rhosocial.user``
 #: library's own named queries. They are not this application's declaration:
-#: the account row, the password credential and the opaque token belong to the
-#: identity library, and re-declaring them here would be a second definition
-#: that drifts the first time a column changes there.
-LOCAL_IDENTITY_TABLES: tuple[str, ...] = ("users", "password_auths", "local_tokens")
+#: the account row, its profile (the login name and the status), the password
+#: credential and the opaque token belong to the identity library, and
+#: re-declaring them here would be a second definition that drifts the first
+#: time a column changes there. The order is the creation order: ``users`` first,
+#: because every other row references it.
+LOCAL_IDENTITY_TABLES: tuple[str, ...] = (
+    "users",
+    "user_infos",
+    "password_auths",
+    "local_tokens",
+)
 
 #: Their declared indexes, as ``(table, index)``; every other uniqueness rule
-#: (``uq_local_token_hash``) is an inline table constraint of the library's
-#: ``CREATE TABLE``.
-LOCAL_IDENTITY_INDEXES: tuple[tuple[str, str], ...] = (("local_tokens", "idx_local_tokens_user"),)
+#: (``uq_local_token_hash``, ``uq_user_infos_username``, ``uq_user_infos_email``)
+#: is an inline table constraint of the library's ``CREATE TABLE``.
+LOCAL_IDENTITY_INDEXES: tuple[tuple[str, str], ...] = (
+    ("local_tokens", "idx_local_tokens_user"),
+    ("user_infos", "idx_user_infos_status"),
+)
 
 #: The library module whose named queries define those tables.
 LOCAL_IDENTITY_QUERIES = "rhosocial.user.ddl.queries"
@@ -1984,19 +1995,16 @@ class LlmLocalIdentityDdl:
     with the library's DDL source registry, which happens when the capability
     modules are imported.
 
-    **Reported gap (schema qualification).** The library's named queries take no
-    schema parameter and its minimal models declare none, so the rendered
-    ``CREATE TABLE`` carries an unqualified name (``"users"``, not
-    ``"llm"."users"``). These tables therefore land in the deployment's schema
-    only because the provisioning connection pins it -- the same
-    ``search_path`` the rest of this application's DDL relies on
-    (``PostgresSettings.search_path()`` puts ``llm`` first). A deployment that
-    provisions over a connection with a bare ``public`` search path would
-    create them in ``public``. That is the library's limitation, not a choice
-    made here; this application does not re-qualify the statement, because
-    rewriting only the table name would leave the foreign key's target
-    (``REFERENCES "users"``) unqualified and able to bind to a different
-    schema's table.
+    **Schema qualification.** Every statement names the deployment schema, and
+    the library's named queries apply it to the table *and* to every table its
+    foreign keys reference (``"llm"."user_infos"`` referencing
+    ``"llm"."users"``). The identity tables therefore land in this application's
+    schema whatever the provisioning connection's ``search_path`` says, and a
+    reference can never bind to a table of another schema. A dialect without a
+    schema namespace (SQLite, which the tests run on) cannot carry the
+    qualification and would refuse the statement; there the name stays
+    unqualified and the table lives in that database's single schema, exactly as
+    this application's own tables do (see :meth:`qualification`).
     """
 
     TABLES = LOCAL_IDENTITY_TABLES
@@ -2006,10 +2014,29 @@ class LlmLocalIdentityDdl:
     @classmethod
     def register(cls) -> None:
         """Import the library's capability modules so their DDL sources exist."""
-        from rhosocial.user.identity import models, password, token  # noqa: F401
+        from rhosocial.user.identity import models, password, profile, token  # noqa: F401
 
     @classmethod
-    def create(cls, dialect: Any, table: str, if_not_exists: bool | None = None) -> Any:
+    def qualification(cls, dialect: Any, schema: str | None) -> str | None:
+        """The schema *dialect* can actually qualify names with, or ``None``.
+
+        A backend that declares no schema namespace refuses a qualified name
+        outright, so asking for one there is not a stricter statement but an
+        impossible one: the name stays unqualified, which is what puts it in
+        that backend's single namespace.
+        """
+        if schema is None or not dialect.supports_schema():
+            return None
+        return schema
+
+    @classmethod
+    def create(
+        cls,
+        dialect: Any,
+        table: str,
+        if_not_exists: bool | None = None,
+        schema: str | None = None,
+    ) -> Any:
         """The library's ``CREATE TABLE`` for one identity table.
 
         ``if_not_exists=None`` asks the dialect, exactly like every other
@@ -2023,10 +2050,15 @@ class LlmLocalIdentityDdl:
         emit = (
             bool(dialect.supports_if_not_exists_table()) if if_not_exists is None else if_not_exists
         )
-        return create_table(dialect, table, if_not_exists=emit)
+        return create_table(
+            dialect,
+            table,
+            if_not_exists=emit,
+            schema=cls.qualification(dialect, schema),
+        )
 
     @classmethod
-    def create_index(cls, dialect: Any, table: str, index: str) -> Any:
+    def create_index(cls, dialect: Any, table: str, index: str, schema: str | None = None) -> Any:
         """The library's ``CREATE INDEX`` for one declared identity index.
 
         ``IF NOT EXISTS`` is forced: the library leaves the clause to the model's
@@ -2038,36 +2070,52 @@ class LlmLocalIdentityDdl:
         from rhosocial.user.ddl.queries import create_index
 
         cls.register()
-        statement = create_index(dialect, table, index)
+        statement = create_index(
+            dialect,
+            table,
+            index,
+            schema=cls.qualification(dialect, schema),
+        )
         statement.if_not_exists = True
         return statement
 
     @classmethod
-    def drop(cls, dialect: Any, table: str) -> Any:
+    def drop(cls, dialect: Any, table: str, schema: str | None = None) -> Any:
         """The library's ``DROP TABLE`` for one identity table."""
         from rhosocial.user.ddl.queries import drop_table
 
         cls.register()
-        return drop_table(dialect, table, if_exists=True)
+        return drop_table(
+            dialect,
+            table,
+            if_exists=True,
+            schema=cls.qualification(dialect, schema),
+        )
 
 
 def create_local_identity_table(
     dialect: Any,
     table: str,
     if_not_exists: bool | None = None,
+    schema: str | None = None,
 ) -> Any:
     """``CREATE TABLE`` for one ``local`` identity table (the library's definition)."""
-    return LlmLocalIdentityDdl.create(dialect, table, if_not_exists=if_not_exists)
+    return LlmLocalIdentityDdl.create(dialect, table, if_not_exists=if_not_exists, schema=schema)
 
 
-def create_local_identity_index(dialect: Any, table: str, index: str) -> Any:
+def create_local_identity_index(
+    dialect: Any,
+    table: str,
+    index: str,
+    schema: str | None = None,
+) -> Any:
     """``CREATE INDEX`` for one declared index of a ``local`` identity table."""
-    return LlmLocalIdentityDdl.create_index(dialect, table, index)
+    return LlmLocalIdentityDdl.create_index(dialect, table, index, schema=schema)
 
 
-def drop_local_identity_table(dialect: Any, table: str) -> Any:
+def drop_local_identity_table(dialect: Any, table: str, schema: str | None = None) -> Any:
     """``DROP TABLE`` for one ``local`` identity table (idempotent)."""
-    return LlmLocalIdentityDdl.drop(dialect, table)
+    return LlmLocalIdentityDdl.drop(dialect, table, schema=schema)
 
 
 #: The tables in declaration order; each one is created by ``create_<table>``.
@@ -2201,20 +2249,29 @@ class LlmSchemaPlan:
         )
         steps.extend((cls.qualify(definition), {}) for definition in INDEXES)
         steps.extend(
-            (cls.qualify("create_local_identity_table"), {"table": table})
+            (cls.qualify("create_local_identity_table"), {"table": table, "schema": schema})
             for table in LOCAL_IDENTITY_TABLES
         )
         steps.extend(
-            (cls.qualify("create_local_identity_index"), {"table": table, "index": index})
+            (
+                cls.qualify("create_local_identity_index"),
+                {"table": table, "index": index, "schema": schema},
+            )
             for table, index in LOCAL_IDENTITY_INDEXES
         )
         return tuple(steps)
 
     @classmethod
-    def drop_steps(cls) -> tuple[tuple[str, dict[str, Any]], ...]:
-        """Drop the identity tables (they depend on nothing else), then the rest."""
+    def drop_steps(cls, *, schema: str | None = None) -> tuple[tuple[str, dict[str, Any]], ...]:
+        """Drop the identity tables (they depend on nothing else), then the rest.
+
+        ``schema`` is the deployment's schema name and qualifies the identity
+        drops, exactly like :meth:`provision_steps`; ``None`` leaves them
+        unqualified (a backend without a schema namespace, or a caller that
+        relies on the connection's own resolution).
+        """
         steps: list[tuple[str, dict[str, Any]]] = [
-            (cls.qualify("drop_local_identity_table"), {"table": table})
+            (cls.qualify("drop_local_identity_table"), {"table": table, "schema": schema})
             for table in reversed(LOCAL_IDENTITY_TABLES)
         ]
         steps.extend((cls.qualify(f"drop_{table}"), {}) for table in reversed(TABLES))
@@ -2252,16 +2309,20 @@ class AsyncProvisionLlmSchema(AsyncProcedure):
 class DropLlmSchema(Procedure):
     """Drop every operational table, in reverse declaration order."""
 
+    schema: str = SCHEMA
+
     def run(self, ctx: ProcedureContext) -> None:
         """Drop the tables this application owns."""
-        for definition, params in LlmSchemaPlan.drop_steps():
+        for definition, params in LlmSchemaPlan.drop_steps(schema=self.schema):
             ctx.execute(definition, params=params)
 
 
 class AsyncDropLlmSchema(AsyncProcedure):
     """Drop every operational table asynchronously; same steps, same order."""
 
+    schema: str = SCHEMA
+
     async def run(self, ctx: AsyncProcedureContext) -> None:
         """Drop the tables this application owns."""
-        for definition, params in LlmSchemaPlan.drop_steps():
+        for definition, params in LlmSchemaPlan.drop_steps(schema=self.schema):
             await ctx.execute(definition, params=params)

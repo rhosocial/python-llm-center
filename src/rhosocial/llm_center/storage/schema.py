@@ -13,7 +13,10 @@ The models declare no schema of their own: a PostgreSQL deployment pins
 ``search_path=llm,public`` on the connection, so unqualified DDL lands in the
 application schema while extension objects stay reachable in ``public``.
 SQLite ignores the schema entirely, which is what makes the same models
-testable locally.
+testable locally. The ``local`` identity tables are the one exception and are
+not declared here at all: the ``rhosocial.user`` library's named queries are
+called *with* the deployment schema, so their statements name ``llm`` explicitly
+(see :class:`~rhosocial.llm_center.storage.ddl.LlmLocalIdentityDdl`).
 
 Tables are grouped by the step that introduced them: ``BASE_MODELS`` is the
 operational state, ``CONTENT_MODELS`` the optional governed content retention,
@@ -171,9 +174,11 @@ class LlmSchema:
         """The ``local`` identity tables, which this application provisions but does not declare.
 
         They belong to the ``rhosocial.user`` library (see
-        :class:`~rhosocial.llm_center.storage.ddl.LlmLocalIdentityDdl`); they are
-        listed separately so "which tables of ours" keeps one answer, while
-        readiness still reports them missing when they were never provisioned.
+        :class:`~rhosocial.llm_center.storage.ddl.LlmLocalIdentityDdl`): the
+        account row, its login profile, the password credential and the opaque
+        token. They are listed separately so "which tables of ours" keeps one
+        answer, while readiness still reports them missing when they were never
+        provisioned.
         """
         return LOCAL_IDENTITY_TABLES
 
