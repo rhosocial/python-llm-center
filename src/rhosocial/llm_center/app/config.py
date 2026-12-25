@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Mapping
 from decimal import Decimal
@@ -36,6 +37,8 @@ from ..providers.registry import (
     ProviderSettings,
 )
 
+logger = logging.getLogger(__name__)
+
 #: Where the runtime catalog comes from: the environment or the database.
 CatalogMode = Literal["env", "db"]
 
@@ -47,6 +50,88 @@ IdentitySystem = Literal["agentplane", "local"]
 
 #: Hosts an issuer may name over plain http (local development only).
 LOOPBACK_MARKERS = ("localhost", "127.0.0.1", "[::1]")
+
+
+class DeploymentNames:
+    """Every environment name this package reads: ``<BRAND>_LLM_CENTER_<FIELD>``.
+
+    The brand is not compiled in. One bootstrap variable, ``APP_BRAND`` (default
+    ``RHOSOCIAL``), is read once and every name is composed from that value, so
+    a deployer running under its own brand sets ``APP_BRAND=ACME`` and gets
+    ``ACME_LLM_CENTER_WEB_SESSION_KEY`` without patching code.
+
+    Every lookup goes through :meth:`read` — there is one resolver, never two.
+    A rename ships an alias for one release: the composed name wins, the retired
+    name is read only when the composed one is absent, and every read of a
+    retired name is logged so it can be removed in the following release.
+    """
+
+    #: The one bootstrap variable; the brand segment of every other name.
+    BRAND_VARIABLE = "APP_BRAND"
+    #: The brand a deployment gets when it says nothing.
+    DEFAULT_BRAND = "RHOSOCIAL"
+    #: The application segment this service owns.
+    APP = "LLM_CENTER"
+
+    def __init__(self, brand: str) -> None:
+        self._brand = brand
+
+    @property
+    def brand(self) -> str:
+        """The brand this deployment composes its names with."""
+        return self._brand
+
+    @classmethod
+    def from_environment(cls, source: Mapping[str, str]) -> DeploymentNames:
+        """Compose names for the deployment's brand, or for the default one."""
+        return cls(cls.validate_brand(source.get(cls.BRAND_VARIABLE, "")))
+
+    @classmethod
+    def validate_brand(cls, value: str) -> str:
+        """A brand is one bare name segment; blank means the default brand."""
+        brand = value.strip().upper()
+        if not brand:
+            return cls.DEFAULT_BRAND
+        if not brand[0].isalpha() or not all(
+            character.isalnum() or character == "_" for character in brand
+        ):
+            raise ValueError(
+                f"{cls.BRAND_VARIABLE} must be a bare name segment "
+                "(letters, digits and underscores, starting with a letter)"
+            )
+        return brand
+
+    def key(self, field: str) -> str:
+        """The composed name of one settings field."""
+        return f"{self._brand}_{self.APP}_{field}"
+
+    def read(
+        self,
+        source: Mapping[str, str],
+        field: str,
+        default: str | None = None,
+        *,
+        retired: tuple[str, ...] = (),
+    ) -> str | None:
+        """The configured value: the composed name wins, then the retired ones.
+
+        ``retired`` holds names that a rename left behind; the un-branded
+        ``LLM_CENTER_<FIELD>`` spelling is always the first of those, because
+        every name gained its brand segment in the same release.
+        """
+        value = source.get(self.key(field))
+        if value is not None:
+            return value
+        for name in (f"{self.APP}_{field}", *retired):
+            value = source.get(name)
+            if value is not None:
+                logger.warning(
+                    "environment name %s is retired; set %s instead",
+                    name,
+                    self.key(field),
+                )
+                return value
+        return default
 
 
 class LlmCenterConfig(BaseModel):
@@ -116,8 +201,8 @@ class LlmCenterConfig(BaseModel):
     #: Lifetime of a CLI-started configuration session.
     config_session_ttl_seconds: int = Field(default=600, ge=60, le=3600)
     #: Which identity system this deployment uses for its lifetime. The
-    #: canonical block below is what a deployment sets; the ``LLM_CENTER_KEYCLOAK_*``
-    #: names are documented aliases read only when the canonical name is absent.
+    #: ``IDENTITY_*`` names are the canonical block a deployment sets; the
+    #: ``KEYCLOAK_*`` names are retired aliases read only when it is absent.
     identity_system: IdentitySystem = "local"
     #: Authorization server that issued the JWTs this service trusts.
     identity_oauth_issuer: str | None = None
@@ -327,16 +412,6 @@ class LlmCenterConfig(BaseModel):
         return tuple(item.strip() for item in value.split(",") if item.strip())
 
     @staticmethod
-    def identity_issuer_from(source: Mapping[str, str]) -> str | None:
-        """The configured issuer: canonical name first, documented alias second."""
-        raw = (
-            source.get("LLM_CENTER_IDENTITY_OAUTH_ISSUER")
-            or source.get("LLM_CENTER_KEYCLOAK_ISSUER")
-            or ""
-        ).strip()
-        return raw or None
-
-    @staticmethod
     def process_environment() -> Mapping[str, str]:
         """The process environment: the one place a deployment's values are read.
 
@@ -348,104 +423,110 @@ class LlmCenterConfig(BaseModel):
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> LlmCenterConfig:
-        """Read ``LLM_CENTER_*`` variables; defaults keep a local demo runnable."""
-        source = os.environ if env is None else env
+        """Read ``<BRAND>_LLM_CENTER_*`` variables; defaults keep a local demo runnable."""
+        source = cls.process_environment() if env is None else env
+        names = DeploymentNames.from_environment(source)
+        issuer = (
+            names.read(source, "IDENTITY_OAUTH_ISSUER", retired=("LLM_CENTER_KEYCLOAK_ISSUER",))
+            or ""
+        ).strip()
         raw: dict[str, object] = {
-            "name": source.get("LLM_CENTER_NAME", "LLM Center"),
-            "app_name": source.get("LLM_CENTER_APP_NAME", ""),
-            "app_url": source.get("LLM_CENTER_APP_URL", ""),
-            "provider_name": source.get("LLM_CENTER_PROVIDER_NAME", "openai-compatible"),
-            "provider_protocol": source.get("LLM_CENTER_PROVIDER_PROTOCOL", "openai_chat"),
-            "base_url": source.get("LLM_CENTER_PROVIDER_BASE_URL", "https://api.openai.com/v1"),
-            "api_key": source.get("LLM_CENTER_PROVIDER_API_KEY", ""),
-            "provider_auth_style": source.get("LLM_CENTER_PROVIDER_AUTH_STYLE", "bearer"),
-            "provider_api_version": source.get("LLM_CENTER_PROVIDER_API_VERSION", ""),
-            "max_tokens_field": source.get("LLM_CENTER_MAX_TOKENS_FIELD", "max_completion_tokens"),
-            "anthropic_version": source.get("LLM_CENTER_ANTHROPIC_VERSION", "2023-06-01"),
-            "model_id": source.get("LLM_CENTER_MODEL_ID", "default"),
-            "upstream_model": source.get("LLM_CENTER_UPSTREAM_MODEL", "gpt-4o-mini"),
-            "revision": source.get("LLM_CENTER_MODEL_REVISION", "1"),
-            "display_name": source.get("LLM_CENTER_MODEL_DISPLAY_NAME", "Default chat model"),
-            "context_window": source.get("LLM_CENTER_CONTEXT_WINDOW", "128000"),
-            "model_max_output_tokens": source.get("LLM_CENTER_MODEL_MAX_OUTPUT_TOKENS", "16384"),
-            "tool_calling": source.get("LLM_CENTER_TOOL_CALLING", "true"),
-            "embeddings": source.get("LLM_CENTER_EMBEDDINGS", "false"),
-            "rerank": source.get("LLM_CENTER_RERANK", "false"),
-            "sampling": cls.csv(source.get("LLM_CENTER_SAMPLING", "")),
-            "structured_output": cls.csv(source.get("LLM_CENTER_STRUCTURED_OUTPUT", "")),
-            "modalities": cls.csv(source.get("LLM_CENTER_MODALITIES", "text")),
-            "image_sources": cls.csv(source.get("LLM_CENTER_IMAGE_SOURCES", "")),
-            "image_detail": source.get("LLM_CENTER_IMAGE_DETAIL", "false"),
-            "price_version": source.get("LLM_CENTER_PRICE_VERSION", "v1"),
-            "currency": source.get("LLM_CENTER_CURRENCY", "USD"),
-            "input_per_million": source.get("LLM_CENTER_INPUT_PRICE_PER_MILLION", "0"),
-            "output_per_million": source.get("LLM_CENTER_OUTPUT_PRICE_PER_MILLION", "0"),
-            "cached_input_per_million": source.get("LLM_CENTER_CACHED_INPUT_PRICE_PER_MILLION")
+            "name": names.read(source, "NAME", "LLM Center"),
+            "app_name": names.read(source, "APP_NAME", ""),
+            "app_url": names.read(source, "APP_URL", ""),
+            "provider_name": names.read(source, "PROVIDER_NAME", "openai-compatible"),
+            "provider_protocol": names.read(source, "PROVIDER_PROTOCOL", "openai_chat"),
+            "base_url": names.read(source, "PROVIDER_BASE_URL", "https://api.openai.com/v1"),
+            "api_key": names.read(source, "PROVIDER_API_KEY", ""),
+            "provider_auth_style": names.read(source, "PROVIDER_AUTH_STYLE", "bearer"),
+            "provider_api_version": names.read(source, "PROVIDER_API_VERSION", ""),
+            "max_tokens_field": names.read(source, "MAX_TOKENS_FIELD", "max_completion_tokens"),
+            "anthropic_version": names.read(source, "ANTHROPIC_VERSION", "2023-06-01"),
+            "model_id": names.read(source, "MODEL_ID", "default"),
+            "upstream_model": names.read(source, "UPSTREAM_MODEL", "gpt-4o-mini"),
+            "revision": names.read(source, "MODEL_REVISION", "1"),
+            "display_name": names.read(source, "MODEL_DISPLAY_NAME", "Default chat model"),
+            "context_window": names.read(source, "CONTEXT_WINDOW", "128000"),
+            "model_max_output_tokens": names.read(source, "MODEL_MAX_OUTPUT_TOKENS", "16384"),
+            "tool_calling": names.read(source, "TOOL_CALLING", "true"),
+            "embeddings": names.read(source, "EMBEDDINGS", "false"),
+            "rerank": names.read(source, "RERANK", "false"),
+            "sampling": cls.csv(names.read(source, "SAMPLING", "") or ""),
+            "structured_output": cls.csv(names.read(source, "STRUCTURED_OUTPUT", "") or ""),
+            "modalities": cls.csv(names.read(source, "MODALITIES", "text") or "text"),
+            "image_sources": cls.csv(names.read(source, "IMAGE_SOURCES", "") or ""),
+            "image_detail": names.read(source, "IMAGE_DETAIL", "false"),
+            "price_version": names.read(source, "PRICE_VERSION", "v1"),
+            "currency": names.read(source, "CURRENCY", "USD"),
+            "input_per_million": names.read(source, "INPUT_PRICE_PER_MILLION", "0"),
+            "output_per_million": names.read(source, "OUTPUT_PRICE_PER_MILLION", "0"),
+            "cached_input_per_million": names.read(source, "CACHED_INPUT_PRICE_PER_MILLION")
             or None,
-            "quota_window_kind": source.get("LLM_CENTER_QUOTA_WINDOW_KIND", "minute"),
-            "quota_window_tokens": source.get("LLM_CENTER_QUOTA_WINDOW_TOKENS", "0"),
-            "content_retention": source.get("LLM_CENTER_CONTENT_RETENTION", "off"),
-            "content_ttl_seconds": source.get("LLM_CENTER_CONTENT_TTL_SECONDS", "604800"),
-            "content_max_bytes": source.get("LLM_CENTER_CONTENT_MAX_BYTES", "1048576"),
-            "content_keys": source.get("LLM_CENTER_CONTENT_KEYS", ""),
-            "content_active_key": source.get("LLM_CENTER_CONTENT_ACTIVE_KEY", ""),
+            "quota_window_kind": names.read(source, "QUOTA_WINDOW_KIND", "minute"),
+            "quota_window_tokens": names.read(source, "QUOTA_WINDOW_TOKENS", "0"),
+            "content_retention": names.read(source, "CONTENT_RETENTION", "off"),
+            "content_ttl_seconds": names.read(source, "CONTENT_TTL_SECONDS", "604800"),
+            "content_max_bytes": names.read(source, "CONTENT_MAX_BYTES", "1048576"),
+            "content_keys": names.read(source, "CONTENT_KEYS", ""),
+            "content_active_key": names.read(source, "CONTENT_ACTIVE_KEY", ""),
             "content_redact_patterns": tuple(
                 item.strip()
-                for item in source.get("LLM_CENTER_CONTENT_REDACT_PATTERNS", "").split(",")
+                for item in (names.read(source, "CONTENT_REDACT_PATTERNS", "") or "").split(",")
                 if item.strip()
             ),
-            "master_key": source.get("LLM_CENTER_MASTER_KEY", ""),
-            "config_session_ttl_seconds": source.get(
-                "LLM_CENTER_CONFIG_SESSION_TTL_SECONDS", "600"
+            "master_key": names.read(source, "MASTER_KEY", ""),
+            "config_session_ttl_seconds": names.read(source, "CONFIG_SESSION_TTL_SECONDS", "600"),
+            "identity_system": names.read(source, "IDENTITY_SYSTEM")
+            or ("agentplane" if issuer else "local"),
+            "identity_oauth_issuer": issuer or None,
+            "identity_oauth_audience": names.read(
+                source,
+                "IDENTITY_OAUTH_AUDIENCE",
+                retired=("LLM_CENTER_KEYCLOAK_AUDIENCE",),
+            )
+            or "llm-center",
+            "identity_oauth_jwks_uri": names.read(
+                source,
+                "IDENTITY_OAUTH_JWKS_URI",
+                retired=("LLM_CENTER_KEYCLOAK_JWKS_URI",),
+            )
+            or None,
+            "identity_resource": names.read(source, "IDENTITY_RESOURCE") or None,
+            "public_base_url": names.read(
+                source,
+                "PUBLIC_URL",
+                retired=("LLM_CENTER_PUBLIC_BASE_URL",),
+            )
+            or None,
+            "web_enabled": names.read(source, "WEB_ENABLED", "false"),
+            "web_session_key": names.read(source, "WEB_SESSION_KEY", ""),
+            "web_session_max_age_seconds": names.read(
+                source, "WEB_SESSION_MAX_AGE_SECONDS", "28800"
             ),
-            "identity_system": source.get("LLM_CENTER_IDENTITY_SYSTEM")
-            or ("agentplane" if cls.identity_issuer_from(source) else "local"),
-            "identity_oauth_issuer": cls.identity_issuer_from(source),
-            "identity_oauth_audience": (
-                source.get("LLM_CENTER_IDENTITY_OAUTH_AUDIENCE")
-                or source.get("LLM_CENTER_KEYCLOAK_AUDIENCE")
-                or "llm-center"
+            "web_session_cookie": names.read(
+                source, "WEB_SESSION_COOKIE", "LLM_CENTER_WEB_SESSION"
             ),
-            "identity_oauth_jwks_uri": (
-                source.get("LLM_CENTER_IDENTITY_OAUTH_JWKS_URI")
-                or source.get("LLM_CENTER_KEYCLOAK_JWKS_URI")
-                or None
+            "web_login_cookie": names.read(source, "WEB_LOGIN_COOKIE", "LLM_CENTER_WEB_LOGIN"),
+            "web_config_session_cookie": names.read(
+                source, "WEB_CONFIG_SESSION_COOKIE", "LLM_CENTER_CONFIG_SESSION"
             ),
-            "identity_resource": source.get("LLM_CENTER_IDENTITY_RESOURCE") or None,
-            "public_base_url": (
-                source.get("LLM_CENTER_PUBLIC_URL")
-                or source.get("LLM_CENTER_PUBLIC_BASE_URL")
-                or None
-            ),
-            "web_enabled": source.get("LLM_CENTER_WEB_ENABLED", "false"),
-            "web_session_key": source.get("LLM_CENTER_WEB_SESSION_KEY", ""),
-            "web_session_max_age_seconds": source.get(
-                "LLM_CENTER_WEB_SESSION_MAX_AGE_SECONDS", "28800"
-            ),
-            "web_session_cookie": source.get(
-                "LLM_CENTER_WEB_SESSION_COOKIE", "LLM_CENTER_WEB_SESSION"
-            ),
-            "web_login_cookie": source.get("LLM_CENTER_WEB_LOGIN_COOKIE", "LLM_CENTER_WEB_LOGIN"),
-            "web_config_session_cookie": source.get(
-                "LLM_CENTER_WEB_CONFIG_SESSION_COOKIE", "LLM_CENTER_CONFIG_SESSION"
-            ),
-            "web_step_up_seconds": source.get("LLM_CENTER_WEB_STEP_UP_SECONDS", "300"),
-            "web_client_id": source.get("LLM_CENTER_WEB_CLIENT_ID", "llm-center-web"),
-            "web_client_secret": source.get("LLM_CENTER_WEB_CLIENT_SECRET", ""),
-            "web_redirect_uri": source.get("LLM_CENTER_WEB_REDIRECT_URI") or None,
-            "web_asset_base_url": source.get("LLM_CENTER_WEB_ASSET_BASE_URL", ""),
-            "playground_media_dir": source.get("LLM_CENTER_PLAYGROUND_MEDIA_DIR", ""),
-            "playground_mcp_servers": source.get("LLM_CENTER_PLAYGROUND_MCP_SERVERS", ""),
-            "playground_skills": source.get("LLM_CENTER_PLAYGROUND_SKILLS", ""),
-            "metrics_enabled": source.get("LLM_CENTER_METRICS_ENABLED", "false"),
-            "metrics_public": source.get("LLM_CENTER_METRICS_PUBLIC", "false"),
-            "rate_limit": source.get("LLM_CENTER_RATE_LIMIT", ""),
-            "sse_heartbeat_seconds": source.get("LLM_CENTER_SSE_HEARTBEAT_SECONDS", "15"),
-            "docs_enabled": source.get("LLM_CENTER_DOCS_ENABLED", "true"),
-            "catalog_mode": source.get("LLM_CENTER_CATALOG_MODE", "env"),
-            "provider_id": source.get("LLM_CENTER_PROVIDER_ID", ""),
-            "provider_key_reference": source.get("LLM_CENTER_PROVIDER_KEY_REFERENCE", ""),
-            "provider_key_version": source.get("LLM_CENTER_PROVIDER_KEY_VERSION", "1"),
+            "web_step_up_seconds": names.read(source, "WEB_STEP_UP_SECONDS", "300"),
+            "web_client_id": names.read(source, "WEB_CLIENT_ID", "llm-center-web"),
+            "web_client_secret": names.read(source, "WEB_CLIENT_SECRET", ""),
+            "web_redirect_uri": names.read(source, "WEB_REDIRECT_URI") or None,
+            "web_asset_base_url": names.read(source, "WEB_ASSET_BASE_URL", ""),
+            "playground_media_dir": names.read(source, "PLAYGROUND_MEDIA_DIR", ""),
+            "playground_mcp_servers": names.read(source, "PLAYGROUND_MCP_SERVERS", ""),
+            "playground_skills": names.read(source, "PLAYGROUND_SKILLS", ""),
+            "metrics_enabled": names.read(source, "METRICS_ENABLED", "false"),
+            "metrics_public": names.read(source, "METRICS_PUBLIC", "false"),
+            "rate_limit": names.read(source, "RATE_LIMIT", ""),
+            "sse_heartbeat_seconds": names.read(source, "SSE_HEARTBEAT_SECONDS", "15"),
+            "docs_enabled": names.read(source, "DOCS_ENABLED", "true"),
+            "catalog_mode": names.read(source, "CATALOG_MODE", "env"),
+            "provider_id": names.read(source, "PROVIDER_ID", ""),
+            "provider_key_reference": names.read(source, "PROVIDER_KEY_REFERENCE", ""),
+            "provider_key_version": names.read(source, "PROVIDER_KEY_VERSION", "1"),
         }
         return cls.model_validate(raw)
 
