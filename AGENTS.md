@@ -23,8 +23,12 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - `web/` is the optional Web adapter (developer portal + administration console) over the
   same services and repositories: server-rendered Jinja pages mounted on the FastAPI app
   when `LLM_CENTER_WEB_ENABLED` is set. It never calls the center's own REST surface over
-  HTTP, and it changes nothing for REST/MCP when disabled. Its login is an OIDC code flow
-  against Keycloak, its session is one HMAC-signed HttpOnly cookie, every POST is
+  HTTP, and it changes nothing for REST/MCP when disabled. Its login follows the identity
+  switch: an OIDC code flow against Keycloak in `agentplane` mode, the `rhosocial.user`
+  standalone sign-in form at `/auth/login` in `local` mode (with `/login` redirecting
+  there). Its session is one HMAC-signed HttpOnly cookie in both modes -- the local
+  format is a different versioned codec, verified against the account row on every
+  request (signature, expiry, `session_epoch`, account state) -- every POST is
   CSRF-checked, and retained-content reads need step-up and reuse `ReadContentAction`.
   The request log pages show metadata only (the caller's own principal unless
   `llm.usage:read`, and a principal filter without that scope is refused, not ignored).
@@ -58,14 +62,32 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   ignored, never a 400) and records `caller_app_id` / `parent_request_id` on the request
   row; REST and SSE responses echo `X-Request-Id` and our `traceparent`.
 - The center is the only counter owner for usage/quota/rate: never add a second RBAC, never
-  store user profile/roles/groups, never query console or `python-user` tables. Console
-  consumes typed interfaces, never `llm` tables directly.
+  store user profile/roles/groups, never query console or another service's identity
+  schema. Console consumes typed interfaces, never `llm` tables directly. The one
+  exception is the `local` identity system: it hosts the `rhosocial.user` minimal identity
+  tables *in this application's own schema* (accounts, password credentials, opaque
+  tokens -- still never profiles, roles or groups), so it never reads a peer's database.
 - Single-tenant premise: no `tenant_id` fields, no tenant claim. Principal keys are opaque:
   users `(issuer, subject)`, services `(issuer, client_id)`; principal types `user | service`.
 - Local users are identifiers, not profiles: `llm_users` stores the opaque key, the
   presenting client id, a status and timestamps; `llm_user_audit` records provisioned /
   seen / disabled with the actor key. JIT provisioning is idempotent and race-safe under
   the unique key; a disabled user is never re-enabled by a request.
+- The identity switch selects exactly one system per deployment
+  (`LLM_CENTER_IDENTITY_SYSTEM`). `agentplane` mode has one JWKS verifier serving REST
+  and both MCP surfaces and never constructs a local verifier. `local` mode (the
+  default) is the standalone system: `app/local_identity.py` builds one
+  `LocalTokenCredentialSource` over `rhosocial.user.identity.token.AsyncLocalTokenVerifier`
+  and the pooled connection, and that one object answers REST (`resolve`), the full MCP
+  surface and the self-service one (`verify` / `verify_token`). Its tokens are opaque,
+  SHA-256-stored, scoped, expireable and revocable; a revoked or expired token is a
+  401, and a token's unknown scopes are dropped. There is no authorization server, so
+  `metadata()` is `None` and the RFC 9728 document is a 404. Browser sessions are
+  `AsyncLocalSessionVerifier` over the same account table. The identity tables
+  (`users`, `password_auths`, `local_tokens`) are provisioned by `ProvisionLlmSchema`
+  from the library's own named queries; the library takes no schema parameter, so
+  qualification follows the provisioning connection's `search_path` (`llm,public`) --
+  the reported gap, never a `public`-schema install.
 - Trace context is W3C Trace Context: continue a valid `traceparent` (new span, inbound
   span as parent), ignore an invalid one, fill the request id from `X-Request-Id` or
   generate it. The response `trace_id` keeps the earlier semantics (W3C trace id >

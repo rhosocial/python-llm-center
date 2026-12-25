@@ -9,12 +9,17 @@ caches, two ``aud`` decisions and two answers to the row-owner question, and the
 first symptom would be a usage row attributed to a different principal on one
 surface than on the other.
 
-The verification itself is ``JwtTokenVerifier``: signature, issuer, audience
-and expiry checked locally against an ``AsyncJwksCache``, with no round trip to
-the issuer. What is added here is the method name the REST seam uses. The
-agentplane access feature resolves a principal through ``resolve``; the MCP
-transport verifies a credential through ``verify``. Both are the same operation
-on the same object.
+In ``agentplane`` mode the verification itself is ``JwtTokenVerifier``:
+signature, issuer, audience and expiry checked locally against an
+``AsyncJwksCache``, with no round trip to the issuer. What is added here is the
+method name the REST seam uses. The agentplane access feature resolves a
+principal through ``resolve``; the MCP transport verifies a credential through
+``verify``. Both are the same operation on the same object.
+
+In ``local`` mode there is no issuer to verify against, and this module
+deliberately builds nothing: the one verifier is
+:class:`~rhosocial.llm_center.app.local_identity.LocalTokenCredentialSource`,
+which answers the same two seams from the deployment's own token table.
 """
 
 from __future__ import annotations
@@ -122,11 +127,14 @@ class CredentialSources:
 
     @classmethod
     def for_config(cls, config: LlmCenterConfig) -> Any | None:
-        """The verifier the identity switch selects, or ``None`` for ``local``.
+        """The centrally issued-JWT verifier, or ``None`` in ``local`` mode.
 
-        ``local`` means no central issuer is configured, so there is no
-        credential a verifier could accept; the REST surface keeps its deny-all
-        development directory and the MCP assembly refuses to start.
+        ``local`` means no central issuer is configured; its credential is an
+        opaque token this deployment issued, verified by
+        :class:`~rhosocial.llm_center.app.local_identity.LocalTokenCredentialSource`
+        over the account table -- never by this JWKS verifier. The local
+        verifier is built by the composition root because it needs storage,
+        which a configuration object does not have.
         """
         if config.identity_enabled():
             return LlmCenterVerifier.from_config(config)

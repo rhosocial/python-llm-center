@@ -1,0 +1,291 @@
+# src/rhosocial/llm_center/app/local_identity.py
+
+"""The standalone (``local``) identity system of one deployment.
+
+``local`` means there is no authorization server: accounts live in this
+deployment's own database, browsers sign in with a username and a password, and
+API callers present an opaque token this deployment issued. The account model,
+the credential storage, the signed session cookie and the opaque token are the
+``rhosocial.user`` library's; what this module adds is the one thing the library
+cannot know -- *where* those rows live (this application's pooled connection)
+and *what a local caller may do* (this application's closed scope vocabulary).
+
+One object answers "who presented this credential" for every surface of a local
+deployment: the REST shell resolves through
+:meth:`LocalTokenCredentialSource.resolve`, the two MCP transports verify through
+:meth:`~LocalTokenCredentialSource.verify` and its SDK projection, and the Web
+surface's browser session is a second, separate credential (a signed cookie)
+verified against the same account row. That is the local counterpart of the
+single JWKS verifier of ``agentplane`` mode.
+
+Two library facts shape this module, and neither is worked around here:
+
+* the minimal identity row (``users``) carries no profile, so there is **no
+  username column**. The standalone center therefore signs in by the numeric
+  local account id -- the value the account's row carries and the value its
+  tokens name. A deployment that wants names adopts the library's profile table
+  (``user_infos``); this application deliberately keeps only the three tables
+  the library's minimal identity needs.
+* the row carries no status either: ``session_epoch`` and row deletion are the
+  revocation switches. An operator's "disable" of an ``llm_users`` row is a
+  *different* table (the center's opaque caller key) and does not revoke a local
+  token or cookie; the identity schema's epoch does.
+
+Async only, for the same reason the rest of the storage seam is: every consumer
+is an ASGI coroutine, and the library's verifiers are the async twins.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Mapping
+from typing import Any
+
+from mcp.server.auth.provider import AccessToken
+from rhosocial.agentplane.errors import ServiceUnavailable
+from rhosocial.agentplane.security.base import Principal
+from rhosocial.user.identity.models import AsyncUser
+from rhosocial.user.identity.password import check_password_async, verify_secret
+from rhosocial.user.identity.session import AccountState, AsyncUserAccountSource
+from rhosocial.user.identity.token import (
+    LOCAL_ISSUER,
+    SELF_ISSUED,
+    AsyncLocalTokenVerifier,
+)
+from rhosocial.user.identity.web.seams import UNKNOWN_USER_HASH
+
+from ..contracts.principal import PrincipalKey
+from ..contracts.scopes import Scopes
+from ..storage.module import LlmStorageModule
+
+logger = logging.getLogger(__name__)
+
+
+class LocalAccountSeams:
+    """The three database answers the library's login surface and verifiers ask.
+
+    Every answer runs inside one pooled connection, because the library's models
+    read their backend from the connection context the storage module publishes;
+    called outside that scope they would fall back to a class-level backend this
+    application never configures. An answer asked *from inside* an existing
+    scope (the token verifier, which already holds one) reuses it instead of
+    acquiring a second one, so one credential check never costs two pooled
+    connections.
+
+    The class is the async implementation of all three seams the library
+    declares (``UsernameLookup``, ``PasswordCheck`` and
+    ``AsyncSessionAccountSource``), so the surface, the cookie verifier and the
+    token verifier cannot ask three different questions of the same account.
+    """
+
+    def __init__(self, storage: LlmStorageModule) -> None:
+        self._storage = storage
+        self._accounts = AsyncUserAccountSource()
+
+    @property
+    def storage(self) -> LlmStorageModule:
+        return self._storage
+
+    @staticmethod
+    def current_backend() -> Any | None:
+        """The pooled backend this task is already working on, when there is one."""
+        from rhosocial.activerecord.connection.pool import get_current_async_backend
+
+        return get_current_async_backend()
+
+    async def find_user(self, username: str) -> Any | None:
+        """The account row a typed username names, or ``None``.
+
+        The minimal identity row has no username, so the sign-in name is the
+        local account id in its decimal spelling: the same value a token's
+        ``sub`` carries. A non-numeric name is simply not an account (the
+        surface spends the same verification time either way).
+        """
+        try:
+            user_id = int(username.strip())
+        except (TypeError, ValueError):
+            return None
+        async with self._storage.connection():
+            return await AsyncUser.find_one(user_id)
+
+    async def check(self, user: Any, password: str) -> bool:
+        """Whether *password* is the active credential of *user* (scrypt, constant time)."""
+        async with self._storage.connection():
+            return bool(await check_password_async(user, password))
+
+    async def refuse(self, password: str) -> None:
+        """Spend one verification on an unknown username, in a worker thread."""
+        await asyncio.to_thread(verify_secret, password, UNKNOWN_USER_HASH)
+
+    async def load(self, subject: str) -> AccountState | None:
+        """The account state the session and token verifiers re-read."""
+        if self.current_backend() is not None:
+            return await self._accounts.load(subject)
+        async with self._storage.connection():
+            return await self._accounts.load(subject)
+
+
+class LocalTokenCredentialSource:
+    """The one credential verifier REST and both MCP surfaces of ``local`` mode share.
+
+    ``rhosocial.user.identity.token.AsyncLocalTokenVerifier`` does the work
+    (digest lookup, expiry, revocation, account state); this class supplies the
+    pooled connection it needs, projects its answer onto the framework's
+    :class:`Principal`, and narrows the token's scopes to this center's closed
+    vocabulary. Unknown scopes are dropped rather than refused: a token may be
+    issued for several services, and that is not grounds for rejecting it here.
+
+    ``resource`` is the RFC 8707 identifier of this deployment's MCP endpoint.
+    A local token is issued without one, and the MCP SDK refuses any token whose
+    ``resource`` does not equal the server's, so the deployment's own identifier
+    is what the projection reports.
+
+    ``metadata()`` answers ``None``: this deployment issues its own credentials
+    and there is no authorization server to discover, so the RFC 9728 document
+    is a 404 (a fact a client can act on, unlike a document naming a server that
+    does not exist).
+    """
+
+    def __init__(
+        self,
+        *,
+        storage: LlmStorageModule,
+        seams: LocalAccountSeams,
+        resource: str,
+        scopes: frozenset[str],
+    ) -> None:
+        self._storage = storage
+        self._resource = resource
+        self._scopes = scopes
+        self._verifier = AsyncLocalTokenVerifier(seams)
+
+    @property
+    def verifier(self) -> AsyncLocalTokenVerifier:
+        """The library verifier; one instance serves every surface."""
+        return self._verifier
+
+    @property
+    def resource(self) -> str:
+        return self._resource
+
+    @property
+    def scopes(self) -> frozenset[str]:
+        return self._scopes
+
+    def metadata(self) -> None:
+        """No authorization server to advertise (the RFC 9728 document is a 404)."""
+        return None
+
+    async def resolve(self, credential: str | None) -> Principal | None:
+        """The REST seam's name: the caller a bearer credential names, or ``None``."""
+        if not credential:
+            return None
+        return await self.verify(credential)
+
+    async def verify(self, token: str) -> Principal | None:
+        """The principal *token* names, or ``None`` when it is not usable.
+
+        A storage failure is :class:`ServiceUnavailable` (fail-closed), never a
+        silent ``None``: an unreachable account table is not the same answer as
+        a revoked token.
+        """
+        if not token:
+            return None
+        try:
+            async with self._storage.connection():
+                found = await self._verifier.verify(token)
+        except Exception as exc:  # noqa: BLE001 - mapped to the normalized envelope
+            logger.warning("local identity storage unavailable", exc_info=exc)
+            raise ServiceUnavailable(
+                "local identity storage unavailable",
+                details={"error": type(exc).__name__},
+            ) from exc
+        if found is None:
+            return None
+        return self._principal(found)
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        """The SDK shape of :meth:`verify` (the MCP transport's ``TokenVerifier``)."""
+        principal = await self.verify(token)
+        if principal is None:
+            return None
+        return AccessToken(
+            token=token,
+            client_id=principal.client_id,
+            scopes=sorted(principal.scopes),
+            expires_at=principal.expires_at,
+            resource=principal.resource,
+            subject=principal.subject,
+            claims=dict(principal.claims),
+        )
+
+    def _principal(self, found: Any) -> Principal:
+        """Project a library ``LocalTokenPrincipal`` onto the framework principal."""
+        granted = frozenset(scope for scope in found.scopes if scope in self._scopes)
+        claims: Mapping[str, Any] = {
+            "iss": found.issuer,
+            "principal_type": "user",
+        }
+        return Principal(
+            subject=found.subject,
+            scopes=granted,
+            claims=claims,
+            client_id=found.client_id,
+            issuer=found.issuer,
+            resource=self._resource,
+            expires_at=found.expires_at,
+            token_id=found.token_id,
+        )
+
+
+class LocalIdentity:
+    """What ``local`` mode needs beyond configuration: the seams and the verifier.
+
+    ``agentplane`` mode never constructs this object: its one verifier is the
+    JWKS-backed :class:`~rhosocial.llm_center.app.verification.LlmCenterVerifier`
+    and local token rows are not part of that deployment at all.
+    """
+
+    def __init__(
+        self,
+        *,
+        seams: LocalAccountSeams,
+        verifier: LocalTokenCredentialSource,
+    ) -> None:
+        self._seams = seams
+        self._verifier = verifier
+
+    @classmethod
+    def build(cls, *, storage: LlmStorageModule, config: Any) -> LocalIdentity:
+        """The local identity of one deployment over its pooled storage."""
+        seams = LocalAccountSeams(storage)
+        return cls(
+            seams=seams,
+            verifier=LocalTokenCredentialSource(
+                storage=storage,
+                seams=seams,
+                resource=config.credential_resource(),
+                scopes=frozenset(Scopes.ALL),
+            ),
+        )
+
+    @property
+    def seams(self) -> LocalAccountSeams:
+        return self._seams
+
+    @property
+    def verifier(self) -> LocalTokenCredentialSource:
+        """The one verifier REST, the full MCP surface and the self-service one share."""
+        return self._verifier
+
+    @classmethod
+    def principal_key(cls, subject: str) -> PrincipalKey:
+        """The stored opaque key of one local account, shared by cookie and token.
+
+        A browser session and an API token for the same account must name the
+        same principal, or a usage row would be attributed to two callers. The
+        issuer is the library's non-URL ``local`` name and the client is the
+        self-issued marker, exactly what a local token reports.
+        """
+        return PrincipalKey(issuer=LOCAL_ISSUER, subject=str(subject), client_id=SELF_ISSUED)

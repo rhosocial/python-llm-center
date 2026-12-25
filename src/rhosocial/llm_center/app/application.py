@@ -35,7 +35,6 @@ from rhosocial.agentplane.errors import (
     Unauthenticated,
 )
 from rhosocial.agentplane.registry import AppManifest
-from rhosocial.agentplane.security.async_ import AsyncInMemoryUserDirectory
 from rhosocial.agentplane.security.base import Principal, RateLimit
 from rhosocial.agentplane.shell.rest.errors import error_payload, headers_for, status_for
 from rhosocial.agentplane.surfaces.async_ import acommand_surface, arest_surface
@@ -186,6 +185,7 @@ from .catalog_resolver import (
 )
 from .config import LlmCenterConfig
 from .identity import LocalUserGate
+from .local_identity import LocalIdentity
 from .manifest import LlmCenterManifest
 from .tracing import HttpTrace
 from .verification import CredentialSources
@@ -225,6 +225,7 @@ class LlmCenterApp:
         settings_repository: AsyncSettingsRepository | None = None,
         config_sessions: AsyncConfigSessionRepository | None = None,
         catalog_resolver: CatalogResolver | None = None,
+        local_identity: LocalIdentity | None = None,
     ) -> None:
         self._config = config
         self._catalog = catalog
@@ -249,6 +250,7 @@ class LlmCenterApp:
         self._settings_repository = settings_repository
         self._config_sessions = config_sessions
         self._catalog_resolver = catalog_resolver
+        self._local_identity = local_identity
         self._manifest = LlmCenterManifest.build(
             config,
             specs=tuple(mounted.spec for mounted in application.actions),
@@ -284,12 +286,18 @@ class LlmCenterApp:
     def credential_source(self) -> Any:
         """The one verifier REST and MCP share; ``None`` when no identity is wired.
 
-        ``None`` is a real answer: the ``local`` identity system verifies
-        nothing central, so the REST surface keeps its deny-all development
-        directory and the MCP assembly refuses to start rather than serve every
-        tool to every caller.
+        ``None`` is a real answer: a ``local`` deployment without operational
+        storage has no account table to verify against, so the MCP assembly
+        refuses to start rather than serve every tool to every caller, and the
+        REST surface refuses every credential (there is nothing that could
+        authenticate one).
         """
         return self._credential_source
+
+    @property
+    def local_identity(self) -> LocalIdentity | None:
+        """The standalone identity system of this deployment, absent in ``agentplane``."""
+        return self._local_identity
 
     @property
     def application(self) -> AsyncApplication:
@@ -354,9 +362,20 @@ class LlmCenterApp:
         return self._manifest
 
     @classmethod
-    def default_credential_source(cls, config: LlmCenterConfig) -> Any | None:
-        """The verifier the identity switch selects, or ``None`` for ``local``."""
-        return CredentialSources.for_config(config)
+    def default_credential_source(cls, config: LlmCenterConfig, storage: Any = None) -> Any | None:
+        """The verifier the identity switch selects, or ``None`` without storage.
+
+        ``agentplane`` mode builds the JWKS verifier and never constructs a
+        local verifier. ``local`` mode builds the opaque-token verifier over the
+        operational storage it needs -- the identity tables live there -- and
+        answers ``None`` when this deployment has no database, because nothing
+        could verify an account then.
+        """
+        if config.identity_enabled():
+            return CredentialSources.for_config(config)
+        if storage is None:
+            return None
+        return LocalIdentity.build(storage=storage, config=config).verifier
 
     @classmethod
     def build(
@@ -391,7 +410,10 @@ class LlmCenterApp:
         ``resolver`` is the credential-verification seam: a test or embedder
         injects its own principal resolver, and it becomes the one verifier both
         REST and MCP ask. Without one the identity switch decides — the
-        deployment verifier in ``agentplane`` mode, nothing in ``local`` mode.
+        JWKS-backed deployment verifier in ``agentplane`` mode, and the
+        opaque-token verifier over ``storage`` in ``local`` mode (``None`` when
+        that deployment has no database, in which case no credential exists to
+        verify).
 
         ``secret_resolver`` resolves a stored key reference into secret
         material in ``db`` catalog mode (the environment resolver by default);
@@ -538,11 +560,26 @@ class LlmCenterApp:
             embeddings_accounting,
             refresher=catalog_resolver,
         )
-        source = resolver if resolver is not None else cls.default_credential_source(settings)
-        credential_source = CredentialSources.normalize(source) if source is not None else None
-        principal_resolver = (
-            credential_source if credential_source is not None else AsyncInMemoryUserDirectory({})
+        source: Any | None
+        # The standalone identity system is built whenever ``local`` mode has
+        # storage, even if an embedder injected its own credential resolver: the
+        # browser sign-in and its session still need the account table.
+        local_identity: LocalIdentity | None = (
+            LocalIdentity.build(storage=storage, config=settings)
+            if not settings.identity_enabled() and storage is not None
+            else None
         )
+        if resolver is not None:
+            source = resolver
+        elif settings.identity_enabled():
+            source = cls.default_credential_source(settings)
+        else:
+            source = local_identity.verifier if local_identity is not None else None
+        credential_source = CredentialSources.normalize(source) if source is not None else None
+        # One resolver for REST and MCP: the deployment verifier itself. ``None``
+        # means no credential can be verified, and the access feature refuses
+        # every presented one instead of admitting an unnamed caller.
+        principal_resolver = credential_source
         user_repository = AsyncUserRepository(storage) if storage is not None else None
         user_gate = LocalUserGate(user_repository)
         list_models = ListModelsAction(service, catalog_resolver)
@@ -723,6 +760,7 @@ class LlmCenterApp:
             settings_repository=settings_repository,
             config_sessions=config_sessions,
             catalog_resolver=catalog_resolver,
+            local_identity=local_identity,
         )
 
     @classmethod
@@ -1528,13 +1566,25 @@ class LlmCenterApp:
         Disabled by default. It shares the FastAPI app with REST but reads the
         application's services and repositories in-process; a deployment
         without the ``web`` extra simply leaves the flag off.
+
+        The browser identity follows the identity switch. ``agentplane`` mode
+        keeps the OIDC code flow against Keycloak; ``local`` mode mounts the
+        library's standalone sign-in form and verifies its signed cookie
+        against the account row on every request. An injected ``web_identity``
+        always wins, so a test (or an embedder) can drive the OIDC pages
+        without a real issuer.
         """
         if not self._config.web_enabled:
             return
+        from ..web.i18n import WebI18n
         from ..web.identity import KeycloakIdentityProvider
+        from ..web.local_login import LocalLoginMount, LocalWebSessions
         from ..web.routes import WebRoutes
 
+        i18n = WebI18n.discover()
         identity: Any = None
+        local_login: LocalLoginMount | None = None
+        local_sessions: LocalWebSessions | None = None
         redirect_uri = self._config.web_redirect_uri_value()
         if self._web_identity is not None:
             identity = self._web_identity
@@ -1545,6 +1595,18 @@ class LlmCenterApp:
                 client_secret=self._config.web_client_secret,
                 redirect_uri=redirect_uri,
             )
+        elif not self._config.identity_enabled() and self._local_identity is not None:
+            # A local deployment signs browsers in itself. Without operational
+            # storage there is no account table to sign anyone in from, and the
+            # login endpoint keeps answering 503 rather than showing a form
+            # that could never succeed.
+            local = self._local_identity
+            local_login = LocalLoginMount(
+                config=self._config,
+                accounts=local.seams,
+                i18n=i18n,
+            )
+            local_sessions = local_login.sessions(i18n)
         routes = WebRoutes(
             config=self._config,
             identity=identity,
@@ -1555,8 +1617,14 @@ class LlmCenterApp:
             delegation=self._delegation,
             playground=self._playground,
             turns=self._playground_turns,
+            i18n=i18n,
+            local_session=local_sessions,
+            local_login_path=local_login.login_path if local_login is not None else None,
         )
         routes.mount(app)
+        if local_login is not None and local_sessions is not None:
+            local_login.mount(app)
+            app.middleware("http")(local_sessions.middleware)
         from ..web.config_session import ConfigSessionRoutes
 
         ConfigSessionRoutes(
@@ -1633,6 +1701,11 @@ class LlmCenterApp:
 
     async def authenticate(self, request: Request, scope: str) -> Principal:
         """Verify the bearer credential and one required scope."""
+        if self._resolver is None:
+            raise Unauthenticated(
+                "this deployment has no credential verifier",
+                details={"reason": "identity_unavailable"},
+            )
         header = request.headers.get("authorization", "")
         if not header.lower().startswith("bearer "):
             raise Unauthenticated("missing bearer credential", details={"scheme": "bearer"})
@@ -1800,9 +1873,11 @@ class LlmCenterApp:
         """The one verifier an MCP surface needs, or a named configuration error."""
         if self._credential_source is None:
             raise ConfigurationError(
-                "the MCP surface needs a credential verifier; set "
+                "the MCP surface needs a credential verifier: set "
                 "LLM_CENTER_IDENTITY_SYSTEM=agentplane together with "
-                "LLM_CENTER_IDENTITY_OAUTH_ISSUER"
+                "LLM_CENTER_IDENTITY_OAUTH_ISSUER for centrally issued JWTs, or "
+                "run the local identity system with operational storage so its "
+                "opaque tokens can be verified"
             )
         return self._credential_source
 

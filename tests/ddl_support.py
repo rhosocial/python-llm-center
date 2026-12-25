@@ -67,6 +67,20 @@ class SchemaApplier:
         name = definition.rsplit(".", 1)[-1]
         if name == "create_llm_schema":
             return bool(self._backend.dialect.supports_schema())
+        if name == "create_local_identity_table":
+            # The library's ``CREATE TABLE`` has no introspection of its own;
+            # the applier asks the backend, exactly as it does for our tables.
+            return not await self._backend.introspector.table_exists(
+                params["table"], schema=self._schema
+            )
+        if name == "create_local_identity_index":
+            existing = {
+                info.name
+                for info in await self._backend.introspector.list_indexes(
+                    params["table"], schema=self._schema
+                )
+            }
+            return params["index"] not in existing
         if name.startswith("create_"):
             table = name[len("create_") :]
             return not await self._backend.introspector.table_exists(table, schema=self._schema)

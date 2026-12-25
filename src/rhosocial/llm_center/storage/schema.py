@@ -24,7 +24,9 @@ behind provider health, ``USER_MODELS`` the local users with their lifecycle
 audit, ``SETTINGS_MODELS`` the stored deployment settings, their audit trail and
 the CLI-started configuration sessions and ``PLAYGROUND_MODELS`` the Playground
 conversations with their typed messages. ``MODELS`` is the union used by
-inspection.
+inspection, and ``identity_table_names()`` adds the ``local`` identity tables,
+which the ``rhosocial.user`` library declares and this deployment provisions
+(``expected_table_names()`` is what readiness checks for).
 
 Uniqueness is part of the design, not an optimization: one catalog entry per
 ``(model_id, revision)``, one price per version, one idempotency key per
@@ -39,7 +41,7 @@ from typing import Any
 from rhosocial.activerecord.backend.named_expression import resolve_named_expression
 from rhosocial.agentplane.core.storage.base import SchemaState
 
-from .ddl import CONTENT_TABLE, drop_llm_content_partition
+from .ddl import CONTENT_TABLE, LOCAL_IDENTITY_TABLES, drop_llm_content_partition
 from .records import (
     AsyncConfigAuditRecord,
     AsyncConfigSessionRecord,
@@ -165,6 +167,22 @@ class LlmSchema:
         return tuple(model.table_name() for model in cls.MODELS)
 
     @classmethod
+    def identity_table_names(cls) -> tuple[str, ...]:
+        """The ``local`` identity tables, which this application provisions but does not declare.
+
+        They belong to the ``rhosocial.user`` library (see
+        :class:`~rhosocial.llm_center.storage.ddl.LlmLocalIdentityDdl`); they are
+        listed separately so "which tables of ours" keeps one answer, while
+        readiness still reports them missing when they were never provisioned.
+        """
+        return LOCAL_IDENTITY_TABLES
+
+    @classmethod
+    def expected_table_names(cls) -> tuple[str, ...]:
+        """Every table a provisioned deployment carries: ours, then the identity rows."""
+        return cls.table_names() + cls.identity_table_names()
+
+    @classmethod
     def base_table_names(cls) -> tuple[str, ...]:
         return tuple(model.table_name() for model in cls.BASE_MODELS)
 
@@ -208,7 +226,7 @@ class LlmSchema:
     async def inspect(cls, backend: Any, *, schema: str | None = None) -> SchemaState:
         """Snapshot which tables are missing; computed once at startup."""
         missing: list[str] = []
-        for table in cls.table_names():
+        for table in cls.expected_table_names():
             if not await backend.introspector.table_exists(table, schema=schema):
                 missing.append(table)
         return SchemaState(missing_tables=tuple(missing))

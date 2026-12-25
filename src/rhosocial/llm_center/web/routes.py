@@ -92,7 +92,15 @@ from .i18n import WebI18n
 from .identity import IdentityError, IdentityProvider, LoginTransaction, Pkce, WebIdentity
 from .next_steps import PlaygroundNextSteps
 from .playground import PlaygroundRunRecord, PlaygroundTurn, PlaygroundTurnResult
-from .session import Clock, SessionCodec, SessionCookie, SignedCookie, SystemClock, WebSession
+from .session import (
+    Clock,
+    LocalSessionReader,
+    SessionCodec,
+    SessionCookie,
+    SignedCookie,
+    SystemClock,
+    WebSession,
+)
 from .turns import AsyncTurnEventStream
 
 logger = logging.getLogger(__name__)
@@ -1448,6 +1456,8 @@ class WebRoutes:
         i18n: WebI18n | None = None,
         templates: WebTemplates | None = None,
         clock: Clock | None = None,
+        local_session: LocalSessionReader | None = None,
+        local_login_path: str | None = None,
     ) -> None:
         self._config = config
         self._identity = identity
@@ -1461,6 +1471,8 @@ class WebRoutes:
         self._clock = clock or SystemClock()
         self._i18n = i18n or WebI18n.discover()
         self._templates = templates or WebTemplates(self._i18n)
+        self._local_session = local_session
+        self._local_login_path = local_login_path
         self._session_codec = SessionCodec(
             config.web_session_key,
             max_age_seconds=config.web_session_max_age_seconds,
@@ -1671,7 +1683,23 @@ class WebRoutes:
         next_path: str = Query(default="/", alias="next"),
         max_age: int | None = None,
     ) -> Response:
-        """Start the OIDC code flow (``max_age=0`` forces a step-up login)."""
+        """Start the OIDC code flow (``max_age=0`` forces a step-up login).
+
+        A local deployment has no issuer to redirect to: its sign-in is the
+        library's own form, so this endpoint sends the browser there. A
+        ``max_age=0`` request (the step-up path) also drops the current session
+        cookie, because the form would otherwise skip itself for a still-valid
+        session and never produce fresh authentication.
+        """
+        if self._local_login_path:
+            target = self.safe_next(next_path)
+            response = RedirectResponse(
+                f"{self._local_login_path}?next={quote(target, safe='')}",
+                status_code=303,
+            )
+            if max_age == 0:
+                response.headers.append("set-cookie", self._session_cookie.clear_header())
+            return response
         if self._identity is None:
             return self.error_page(
                 request,
@@ -3116,7 +3144,21 @@ class WebRoutes:
     # ---- request helpers ---------------------------------------------------
 
     def session(self, request: Request) -> WebSession | None:
-        return self._session_codec.verify(request.cookies.get(self._session_cookie.name))
+        """The signed-in session of this request, whichever system issued it.
+
+        ``agentplane`` mode keeps its own HMAC-signed cookie; a local
+        deployment's browser cookie is verified asynchronously by the local
+        gate and already published on the request by the time a page runs. The
+        two formats cannot verify as each other, so trying both is not a
+        fallback in the security sense -- it is one deployment accepting the
+        one cookie its selected identity system is able to issue.
+        """
+        session = self._session_codec.verify(request.cookies.get(self._session_cookie.name))
+        if session is not None:
+            return session
+        if self._local_session is not None:
+            return self._local_session.read(request)
+        return None
 
     def language_tag(self, request: Request) -> str:
         return self._i18n.resolve(

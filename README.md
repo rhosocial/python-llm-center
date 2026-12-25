@@ -260,11 +260,18 @@ release: the branded name wins when both are set, and a read alias is logged. Th
 block selects exactly one system:
 `RHOSOCIAL_LLM_CENTER_IDENTITY_SYSTEM=agentplane` verifies centrally issued Keycloak JWTs locally
 through `AsyncJwksCache` + `JwtTokenVerifier` (issuer, audience default `llm-center`, JWKS
-URI defaulting to `<issuer>/protocol/openid-connect/certs`); `local` verifies nothing
-central, so the REST surface keeps its deny-all development directory and the MCP surface
-refuses to start. One verifier object serves both REST and MCP; the MCP transport is
-assembled by `build_mcp_app`, so `/.well-known/oauth-protected-resource` is published at
-the origin root and each tool returns 403 `insufficient_scope` for its own scope.
+URI defaulting to `<issuer>/protocol/openid-connect/certs`).
+`RHOSOCIAL_LLM_CENTER_IDENTITY_SYSTEM=local` (the default) is the standalone system: the
+account row, the password credential and the opaque API token live in this deployment's own
+database (`users` / `password_auths` / `local_tokens`, created by `ProvisionLlmSchema` in the
+`llm` schema), browsers sign in through the `rhosocial.user` login surface at `/auth/login`,
+and REST plus both MCP surfaces verify one opaque token through one
+`AsyncLocalTokenVerifier` over that account table. There is no authorization server to
+discover, so `/.well-known/oauth-protected-resource` answers 404 — a fact a client can act
+on. One verifier object serves both REST and MCP; the MCP transport is
+assembled by `build_mcp_app`, so the RFC 9728 document is served at
+the origin root (when there is one) and each tool returns 403 `insufficient_scope` for its
+own scope.
 `RHOSOCIAL_LLM_CENTER_IDENTITY_RESOURCE` defaults to `<RHOSOCIAL_LLM_CENTER_PUBLIC_URL>/mcp`. The legacy
 `LLM_CENTER_KEYCLOAK_ISSUER` / `_AUDIENCE` / `_JWKS_URI` and `LLM_CENTER_PUBLIC_BASE_URL`
 names remain documented aliases, read only when the canonical name is absent.
@@ -402,9 +409,23 @@ REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session k
   points the shared styles at a CDN instead (the CSP `style-src` follows the configured
   origin); empty keeps the local mount, so the default stays offline-first.
 
-- **Login**: `/login` starts the OIDC authorization-code flow with PKCE against Keycloak;
-  `/callback` exchanges the code and verifies the ID token locally against the issuer's
-  JWKS (PyJWT); `/logout` clears the session. No access token is kept or forwarded.
+- **Login**: `agentplane` mode starts the OIDC authorization-code flow with PKCE against
+  Keycloak at `/login`; `/callback` exchanges the code and verifies the ID token locally
+  against the issuer's JWKS (PyJWT); `/logout` clears the session. `local` mode mounts the
+  `rhosocial.user` sign-in form at `/auth/login` (the library's own page, extending this
+  application's base shell), checked against `password_auths`; `/login` redirects there,
+  and `max_age=0` (the step-up path) also drops the current cookie so the form appears.
+  No access token is kept or forwarded in either mode.
+- **Standalone session**: a local browser session is the same host-only
+  `RHOSOCIAL_LLM_CENTER_WEB_SESSION` cookie, signed by `LocalSessionCodec` and verified
+  against the account row on every request (signature, expiry, `session_epoch`, account
+  state). A password change or deactivation bumps the epoch and revokes every outstanding
+  cookie. The signed-in account owns the deployment, so its Web session carries the whole
+  `llm.*` scope vocabulary; API tokens are narrow (issued per scope with `rar-user token
+  issue --user <id> --scope llm.models:read,...`, stored only as SHA-256, revocable).
+  The standalone identity row has no profile table, so the sign-in name is the numeric
+  local account id; a deployment that wants real usernames adopts the library's
+  `user_infos` profile table.
 - **Session**: one compact HMAC-SHA256-signed cookie carrying the principal key, scopes,
   issue/authentication times, a CSRF token and the language. `HttpOnly`, `SameSite=Lax`,
   `Secure` when the public base URL is https, bounded `Max-Age`. Its name, and the names of
@@ -618,6 +639,9 @@ models on SQLite.
 | `llm_delegated_uses` | append-only redemption audit: link, channel, outcome, actor key and time (never a token) |
 | `llm_users` | local user identity: opaque `(issuer, subject, principal_type)` key, client id, status, first/last seen |
 | `llm_user_audit` | local-user lifecycle audit: provisioned, seen or disabled, with the actor key |
+| `users` | `local` mode: the standalone account row (id, `session_epoch`), from `rhosocial.user` |
+| `password_auths` | `local` mode: versioned scrypt password credentials, one active row per account |
+| `local_tokens` | `local` mode: SHA-256 token digest, scopes, expiry and revocation (never the raw token) |
 | `llm_system_settings` | stored deployment settings, one row per registry key; secret values are AES-GCM envelopes |
 | `llm_config_audit` | configuration events (`set`/`unset`/`session_started`/`session_completed`), never a secret value |
 | `llm_config_sessions` | CLI-started Web configuration sessions: encrypted code secret, IP allowlist, expiry, completion |

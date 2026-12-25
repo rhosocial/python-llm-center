@@ -33,6 +33,18 @@ class Clock(Protocol):
     def now(self) -> datetime: ...
 
 
+class LocalSessionReader(Protocol):
+    """Reads the browser session a local identity gate verified for this request.
+
+    A local deployment signs browsers in with the ``rhosocial.user`` login
+    surface, whose cookie is checked asynchronously against the account row
+    before a handler runs. The Web pages themselves stay synchronous, so the
+    gate publishes its answer and this protocol is the one method they ask.
+    """
+
+    def read(self, request: object) -> WebSession | None: ...
+
+
 class SystemClock:
     """The wall clock, always in UTC."""
 
