@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from .schema import LlmSchema
+
+if TYPE_CHECKING:
+    from ..app.config import DeploymentNames
 
 
 class PostgresSettings(BaseModel):
@@ -35,22 +38,35 @@ class PostgresSettings(BaseModel):
     pool_max_size: int = Field(default=8, ge=1)
 
     @classmethod
-    def from_env(cls, env: Mapping[str, str] | None = None) -> PostgresSettings:
-        """Read ``LLM_CENTER_DB_*`` variables; the defaults are a local server."""
+    def from_env(
+        cls,
+        env: Mapping[str, str] | None = None,
+        *,
+        names: DeploymentNames | None = None,
+    ) -> PostgresSettings:
+        """Read ``<BRAND>_LLM_CENTER_DB_*`` variables; defaults are a local server."""
         source = os.environ if env is None else env
+        resolved = names or cls.deployment_names(source)
         raw: dict[str, Any] = {
-            "host": source.get("LLM_CENTER_DB_HOST", "localhost"),
-            "port": source.get("LLM_CENTER_DB_PORT", "5432"),
-            "username": source.get("LLM_CENTER_DB_USERNAME", "root"),
-            "password": source.get("LLM_CENTER_DB_PASSWORD", ""),
-            "database": source.get("LLM_CENTER_DB_NAME", "llm_center"),
-            "sslmode": source.get("LLM_CENTER_DB_SSLMODE", "require"),
-            "sslrootcert": source.get("LLM_CENTER_DB_SSLROOTCERT") or None,
-            "schema_name": source.get("LLM_CENTER_DB_SCHEMA", LlmSchema.SCHEMA),
-            "pool_min_size": source.get("LLM_CENTER_DB_POOL_MIN", "1"),
-            "pool_max_size": source.get("LLM_CENTER_DB_POOL_MAX", "8"),
+            "host": resolved.read(source, "DB_HOST", "localhost"),
+            "port": resolved.read(source, "DB_PORT", "5432"),
+            "username": resolved.read(source, "DB_USERNAME", "root"),
+            "password": resolved.read(source, "DB_PASSWORD", ""),
+            "database": resolved.read(source, "DB_NAME", "llm_center"),
+            "sslmode": resolved.read(source, "DB_SSLMODE", "require"),
+            "sslrootcert": resolved.read(source, "DB_SSLROOTCERT") or None,
+            "schema_name": resolved.read(source, "DB_SCHEMA", LlmSchema.SCHEMA),
+            "pool_min_size": resolved.read(source, "DB_POOL_MIN", "1"),
+            "pool_max_size": resolved.read(source, "DB_POOL_MAX", "8"),
         }
         return cls.model_validate(raw)
+
+    @staticmethod
+    def deployment_names(source: Mapping[str, str]) -> DeploymentNames:
+        """The deployment's name composer, imported here so settings stay a leaf."""
+        from ..app.config import DeploymentNames
+
+        return DeploymentNames.from_environment(source)
 
     def search_path(self) -> str:
         """The schema first, ``public`` second for extension objects."""
