@@ -26,7 +26,6 @@
     {% endif %}
   </nav>
   <div class="topbar-tools">
-    {% if not delegated_page %}
     <form class="language" method="get" action="/language">
       <input type="hidden" name="next" value="{{ path }}">
       <label class="sr-only" for="language-select">{{ _("Language") }}</label>
@@ -37,7 +36,6 @@
       </select>
       <button type="submit" class="link-button">{{ _("Apply") }}</button>
     </form>
-    {% endif %}
     {% if session %}
       <form method="post" action="/logout" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

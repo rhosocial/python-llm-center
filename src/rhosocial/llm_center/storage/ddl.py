@@ -618,60 +618,6 @@ def create_llm_eval_scores(dialect: Any) -> CreateTableStatement:
     )
 
 
-def create_llm_delegated_links(dialect: Any) -> CreateTableStatement:
-    """Create the ``llm_delegated_links`` table (idempotent).
-
-    ``llm_delegated_links`` belongs to this application; the dialect decides how each
-    declared column is spelled, so one definition covers whichever backend
-    this deployment runs.
-    """
-    return CreateTableStatement(
-        dialect,
-        table=Table(dialect, "llm_delegated_links"),
-        columns=[
-            _column(dialect, "created_at", TimestampType(dialect, precision=3)),
-            _column(dialect, "updated_at", TimestampType(dialect, precision=3)),
-            _column(dialect, "principal_issuer", VarCharType(dialect, length=200)),
-            _column(dialect, "principal_subject", VarCharType(dialect, length=200)),
-            _column(dialect, "principal_type", VarCharType(dialect, length=16)),
-            _generated_column(dialect, "id"),
-            _column(dialect, "token_hash", VarCharType(dialect, length=64)),
-            _column(dialect, "principal_client_id", VarCharType(dialect, length=200)),
-            _column(dialect, "scopes", VarCharType(dialect, length=1000)),
-            _column(dialect, "purpose", VarCharType(dialect, length=200)),
-            _column(dialect, "state", VarCharType(dialect, length=16)),
-            _column(dialect, "max_uses", IntegerType(dialect)),
-            _column(dialect, "used_count", IntegerType(dialect)),
-            _column(dialect, "expires_at", DateTimeType(dialect), not_null=False),
-        ],
-        if_not_exists=dialect.supports_if_not_exists_table(),
-    )
-
-
-def create_llm_delegated_uses(dialect: Any) -> CreateTableStatement:
-    """Create the ``llm_delegated_uses`` table (idempotent).
-
-    ``llm_delegated_uses`` belongs to this application; the dialect decides how each
-    declared column is spelled, so one definition covers whichever backend
-    this deployment runs.
-    """
-    return CreateTableStatement(
-        dialect,
-        table=Table(dialect, "llm_delegated_uses"),
-        columns=[
-            _generated_column(dialect, "id"),
-            _column(dialect, "link_id", IntegerType(dialect), not_null=False),
-            _column(dialect, "channel", VarCharType(dialect, length=16)),
-            _column(dialect, "outcome", VarCharType(dialect, length=16)),
-            _column(dialect, "actor_issuer", VarCharType(dialect, length=200)),
-            _column(dialect, "actor_subject", VarCharType(dialect, length=200)),
-            _column(dialect, "actor_type", VarCharType(dialect, length=16)),
-            _column(dialect, "created_at", DateTimeType(dialect), not_null=False),
-        ],
-        if_not_exists=dialect.supports_if_not_exists_table(),
-    )
-
-
 def create_llm_request_attempts(dialect: Any) -> CreateTableStatement:
     """Create the ``llm_request_attempts`` table (idempotent).
 
@@ -1090,24 +1036,6 @@ def drop_llm_eval_scores(dialect: Any) -> DropTableStatement:
     )
 
 
-def drop_llm_delegated_links(dialect: Any) -> DropTableStatement:
-    """Drop the ``llm_delegated_links`` table when it exists."""
-    return DropTableStatement(
-        dialect,
-        table=Table(dialect, "llm_delegated_links"),
-        if_exists=True,
-    )
-
-
-def drop_llm_delegated_uses(dialect: Any) -> DropTableStatement:
-    """Drop the ``llm_delegated_uses`` table when it exists."""
-    return DropTableStatement(
-        dialect,
-        table=Table(dialect, "llm_delegated_uses"),
-        if_exists=True,
-    )
-
-
 def drop_llm_request_attempts(dialect: Any) -> DropTableStatement:
     """Drop the ``llm_request_attempts`` table when it exists."""
     return DropTableStatement(
@@ -1432,39 +1360,6 @@ def create_ix_llm_eval_scores_metric(dialect: Any) -> CreateIndexStatement:
         "llm_eval_scores",
         "ix_llm_eval_scores_metric",
         ["metric_name", "source", "created_at"],
-        unique=False,
-    )
-
-
-def create_uq_llm_delegated_links_token(dialect: Any) -> CreateIndexStatement:
-    """Create the ``uq_llm_delegated_links_token`` index on its table (idempotent)."""
-    return _index(
-        dialect,
-        "llm_delegated_links",
-        "uq_llm_delegated_links_token",
-        ["token_hash"],
-        unique=True,
-    )
-
-
-def create_ix_llm_delegated_links_principal(dialect: Any) -> CreateIndexStatement:
-    """Create the ``ix_llm_delegated_links_principal`` index on its table (idempotent)."""
-    return _index(
-        dialect,
-        "llm_delegated_links",
-        "ix_llm_delegated_links_principal",
-        ["principal_issuer", "principal_subject", "created_at"],
-        unique=False,
-    )
-
-
-def create_ix_llm_delegated_uses_link(dialect: Any) -> CreateIndexStatement:
-    """Create the ``ix_llm_delegated_uses_link`` index on its table (idempotent)."""
-    return _index(
-        dialect,
-        "llm_delegated_uses",
-        "ix_llm_delegated_uses_link",
-        ["link_id", "created_at"],
         unique=False,
     )
 
@@ -2133,8 +2028,6 @@ TABLES: tuple[str, ...] = (
     "llm_provider_key_versions",
     "llm_quota_policies",
     "llm_eval_scores",
-    "llm_delegated_links",
-    "llm_delegated_uses",
     "llm_request_attempts",
     "llm_users",
     "llm_user_audit",
@@ -2171,9 +2064,6 @@ INDEXES: tuple[str, ...] = (
     "create_ix_llm_quota_policies_issuer",
     "create_ix_llm_eval_scores_request",
     "create_ix_llm_eval_scores_metric",
-    "create_uq_llm_delegated_links_token",
-    "create_ix_llm_delegated_links_principal",
-    "create_ix_llm_delegated_uses_link",
     "create_ix_llm_request_attempts_request",
     "create_ix_llm_request_attempts_provider",
     "create_uq_llm_users_identity",

@@ -33,6 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from rhosocial.agentplane import assist
+from rhosocial.agentplane.actions import ActionSpec
 from rhosocial.agentplane.context import ActionContext
 from rhosocial.agentplane.errors import AgentplaneError, NotFound, ServiceUnavailable
 from rhosocial.agentplane.shell.rest.errors import status_for
@@ -42,10 +43,10 @@ from starlette.datastructures import UploadFile
 
 from ..app.actions import ReadContentAction
 from ..app.config import LlmCenterConfig
+from ..app.declarations import PermissionCatalogue
 from ..contracts.admin import UsageQuery
 from ..contracts.attempts import ProviderHealthQuery
 from ..contracts.content import ContentReadInput
-from ..contracts.errors import InvalidRequest, NotEntitled
 from ..contracts.mcp import (
     McpServerAvailability,
     McpServerRegistration,
@@ -81,7 +82,6 @@ from ..contracts.principal import PrincipalKey
 from ..contracts.scopes import Scopes
 from ..contracts.skills import SkillCatalog, SkillRunRequest
 from ..services.async_ import AsyncChatService
-from ..services.delegation import AsyncDelegatedAccessService
 from ..services.playground import AsyncPlaygroundService
 from ..services.turns import AsyncPlaygroundTurnExecutor
 from ..storage.content import AsyncContentRepository
@@ -1450,7 +1450,6 @@ class WebRoutes:
         content: AsyncContentRepository | None = None,
         catalog: AsyncCatalogRepository | None = None,
         usage: AsyncUsageRepository | None = None,
-        delegation: AsyncDelegatedAccessService | None = None,
         playground: AsyncPlaygroundService | None = None,
         turns: AsyncPlaygroundTurnExecutor | None = None,
         i18n: WebI18n | None = None,
@@ -1458,6 +1457,7 @@ class WebRoutes:
         clock: Clock | None = None,
         local_session: LocalSessionReader | None = None,
         local_login_path: str | None = None,
+        action_specs: tuple[ActionSpec, ...] = (),
     ) -> None:
         self._config = config
         self._identity = identity
@@ -1465,7 +1465,6 @@ class WebRoutes:
         self._content = content
         self._catalog = catalog
         self._usage = usage
-        self._delegation = delegation
         self._playground = playground
         self._turns = turns
         self._clock = clock or SystemClock()
@@ -1473,6 +1472,10 @@ class WebRoutes:
         self._templates = templates or WebTemplates(self._i18n)
         self._local_session = local_session
         self._local_login_path = local_login_path
+        #: The mounted action declarations: the permission page derives its
+        #: enforcement column from them, so the page cannot drift from the
+        #: tools and routes actually exposed.
+        self._action_specs = action_specs
         self._session_codec = SessionCodec(
             config.web_session_key,
             max_age_seconds=config.web_session_max_age_seconds,
@@ -1502,7 +1505,6 @@ class WebRoutes:
         )
         routes: tuple[tuple[str, Any, list[str]], ...] = (
             ("/health", self.health, ["GET"]),
-            ("/delegated/{token}", self.delegated, ["GET"]),
             ("/login", self.login, ["GET"]),
             ("/callback", self.callback, ["GET"]),
             ("/logout", self.logout, ["POST"]),
@@ -1596,6 +1598,7 @@ class WebRoutes:
                 ["POST"],
             ),
             ("/admin", self.admin, ["GET"]),
+            ("/admin/permissions", self.admin_permissions, ["GET"]),
             ("/admin/usage", self.admin_usage, ["GET"]),
             ("/admin/providers", self.admin_providers, ["GET"]),
             ("/admin/content", self.admin_content_lookup, ["GET"]),
@@ -1619,61 +1622,6 @@ class WebRoutes:
     async def health(self) -> dict[str, str]:
         """A plain liveness alias; the REST probes stay authoritative."""
         return {"status": "ok"}
-
-    # ---- delegated access --------------------------------------------------
-
-    async def delegated(self, request: Request, token: str) -> Response:
-        """The one-time, read-only usage page opened by a delegated link.
-
-        No login is required or started: the token in the path is the whole
-        credential, and one use is consumed on every successful open, so a
-        second visit renders the terminal page. The token is never passed to
-        the template, an error message or a log line here -- the page only
-        receives the redeemed usage view.
-        """
-        if self._delegation is None:
-            raise ServiceUnavailable("operational storage is not configured")
-        session = self.session(request)
-        try:
-            view = await self._delegation.redeem_usage(
-                token,
-                channel="web",
-                actor=session.principal if session is not None else None,
-            )
-        except (InvalidRequest, NotEntitled) as exc:
-            return self.delegated_invalid(request, exc)
-        response = self.render(
-            request,
-            "delegated_usage.html",
-            delegated_page=True,
-            path="/",
-            view=view,
-        )
-        response.headers["Referrer-Policy"] = "no-referrer"
-        return response
-
-    def delegated_invalid(self, request: Request, exc: AgentplaneError) -> Response:
-        """One terminal page for every unusable link.
-
-        Unknown, expired, revoked and exhausted links answer alike (410, one
-        message) so the page is not an existence oracle; the REST and MCP
-        surfaces keep their documented error distinction for programmatic
-        clients. The exception's own message never carries the token.
-        """
-        response = self.render(
-            request,
-            "delegated_invalid.html",
-            status=410,
-            delegated_page=True,
-            path="/",
-            code=exc.code,
-            message=self.translate(
-                request,
-                "This link is invalid, expired, revoked or already used.",
-            ),
-        )
-        response.headers["Referrer-Policy"] = "no-referrer"
-        return response
 
     # ---- login flow --------------------------------------------------------
 
@@ -2920,6 +2868,13 @@ class WebRoutes:
                     href="/admin/providers",
                 )
             )
+        sections.append(
+            AdminSection(
+                title="Permissions",
+                description="What this application can be asked to do, and who should hold it.",
+                href="/admin/permissions",
+            )
+        )
         return self.render(
             request,
             "admin.html",
@@ -2963,6 +2918,46 @@ class WebRoutes:
             "admin_providers.html",
             session=session,
             accounts=accounts,
+        )
+
+    async def admin_permissions(self, request: Request) -> Response:
+        """The human-readable half of the permission declaration.
+
+        The page and the manifest are generated from one scope vocabulary: the
+        rows are ``PermissionCatalogue.rows`` over the mounted action specs and
+        every row's prose is the declaration's, so an action cannot appear here
+        under an undeclared scope. Access follows the rest of ``/admin``: a
+        signed-in caller holding any of ``ADMIN_SCOPES``; no separate
+        ``*.permissions:read`` scope exists. It answers a person, reads no
+        database and shows no secret; this application does not enumerate other
+        applications of the deployment itself.
+        """
+        session = self.require_any_scope(
+            self.session(request), self.ADMIN_SCOPES, next_path=request.url.path
+        )
+        related: dict[str, str] = {}
+        issuer = self._config.identity_oauth_issuer
+        if issuer:
+            related["Issuer"] = issuer
+        related["Sign-in"] = self._local_login_path or "/login"
+        return self.render(
+            request,
+            "admin_permissions.html",
+            session=session,
+            rows=PermissionCatalogue.rows(self._action_specs),
+            application={
+                "id": Scopes.APP_ID,
+                "purpose": (
+                    "A provider-neutral LLM access center: chat, embeddings and a model "
+                    "catalog with usage accounting, quota and governed retention, for the "
+                    "principals this deployment authenticates. It only counts what it "
+                    "serves and never decides who a caller is."
+                ),
+                "base": self._config.public_base_url or "",
+                "scopes": len(Scopes.ALL),
+            },
+            related=related,
+            other_apps=None,
         )
 
     async def admin_content_lookup(self, request: Request, request_id: int) -> Response:

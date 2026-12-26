@@ -80,14 +80,13 @@
     listing, and the step-up content read (fresh vs stale `auth_time`) with its audit row
     plus principal scoping. Keycloak itself is exercised only over `httpx.MockTransport`
     with a locally generated RSA key -- never a real issuer.
-  - `tests/test_delegation.py`: delegated-link contracts (scope allowlist refusal of
-    every `llm.content:*` scope, TTL/use bounds, token minimum length, no token fields on
-    the views), storage (only the SHA-256 hash stored, one-time redemption, expiry,
-    revocation, `max_uses`, unknown-token audit, metadata-only listing), the REST
-    create/list/revoke scope matrix with the one-time token answer, unauthenticated
-    delegated usage over REST and MCP (spent, expired, unknown, missing usage scope, no
-    storage), and the one-time Web page (valid render, consumed second view, 410
-    terminal page, `Referrer-Policy: no-referrer`, no token leak).
+  - `tests/test_permissions_page.py`: the permission declaration against the tables it
+    mirrors -- every scope declared exactly once and covering `Scopes.ALL`, every mounted
+    action's scope declared, every declaration enforced somewhere (tool, route or page),
+    every MCP tool gated by a declared scope, the rendered page (app, rows, enforcement
+    points, related systems, "not enumerated by this application", no credential-shaped
+    value), the Arabic `dir="rtl"` page, and the declaration strings present in all five
+    shipped catalogs.
   - `tests/test_identity_trace.py`: `TraceContext` parsing (valid/invalid W3C
     traceparent), generated ids, child contexts and legacy trace-id semantics; on SQLite
     the local-user repository's idempotent provisioning, concurrent-safe unique key,

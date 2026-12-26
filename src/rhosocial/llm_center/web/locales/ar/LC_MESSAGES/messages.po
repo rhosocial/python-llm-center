@@ -438,14 +438,6 @@ msgstr "إصدار السعر"
 msgid "Your requests, newest first. Content is never shown here."
 msgstr "طلباتك، الأحدث أولًا. لا يُعرض المحتوى هنا أبدًا."
 
-msgid "Delegated access"
-msgstr "الوصول المفوَّض"
-
-msgid ""
-"This read-only page was opened with a one-time delegated link. It shows one "
-"principal's usage and never any request content."
-msgstr "فُتحت هذه الصفحة للقراءة فقط برابط تفويض لمرة واحدة. تعرض استخدام أصل واحد ولا تعرض محتوى أي طلب أبدًا."
-
 msgid "Issuer"
 msgstr "الجهة المُصدِرة"
 
@@ -460,15 +452,6 @@ msgstr "ملخص الاستخدام"
 
 msgid "Recent requests"
 msgstr "الطلبات الأخيرة"
-
-msgid "Delegated link unavailable"
-msgstr "رابط التفويض غير متاح"
-
-msgid "This link is invalid, expired, revoked or already used."
-msgstr "هذا الرابط غير صالح أو منتهٍ أو ملغى أو مستخدَم بالفعل."
-
-msgid "Ask the person who issued the link for a new one."
-msgstr "اطلب رابطًا جديدًا من الشخص الذي أصدره."
 
 
 msgid "Provider health"
@@ -1208,3 +1191,68 @@ msgstr "اختصر"
 
 msgid "Check accessibility"
 msgstr "تحقق من إمكانية الوصول"
+
+msgid "Permissions"
+msgstr "الصلاحيات"
+
+msgid ""
+"What this application can be asked to do, and what each permission "
+"means. The same table is published machine-readably in the application "
+"manifest."
+msgstr ""
+"ما يمكن أن يُطلب من هذا التطبيق، وما تعنيه كل صلاحية. يُنشر الجدول نفسه "
+"بشكل قابل للقراءة آليًا في بيان التطبيق."
+
+msgid "This application"
+msgstr "هذا التطبيق"
+
+msgid "Scopes"
+msgstr "نطاقات الصلاحيات"
+
+msgid "What it allows"
+msgstr "ما تسمح به"
+
+msgid "Suggested holder"
+msgstr "الجهة المقترحة للحمل"
+
+msgid "Risk"
+msgstr "المخاطر"
+
+msgid "Enforced on"
+msgstr "مطبَّقة على"
+
+msgid "Related systems"
+msgstr "الأنظمة المرتبطة"
+
+msgid "Other applications"
+msgstr "تطبيقات أخرى"
+
+msgid "No related systems are configured."
+msgstr "لا توجد أنظمة مرتبطة مضبوطة."
+
+msgid "Not enumerated by this application"
+msgstr "لا يسردها هذا التطبيق"
+
+msgid "Who may view this page: signed-in callers holding any of %(scopes)s, the same gate as /admin. Read-only, no database lookup and no secret."
+msgstr "من يمكنه عرض هذه الصفحة: المستخدمون المسجّلون الذين يحملون أياً من %(scopes)s، وهو نفس شرط الوصول إلى /admin. للقراءة فقط، دون استعلام قاعدة بيانات أو عرض أسرار."
+
+msgid "Sign-in"
+msgstr "تسجيل الدخول"
+
+msgid "user"
+msgstr "مستخدم"
+
+msgid "operator"
+msgstr "مشغّل"
+
+msgid "agent"
+msgstr "وكيل (Agent)"
+
+msgid "low"
+msgstr "منخفضة"
+
+msgid "medium"
+msgstr "متوسطة"
+
+msgid "high"
+msgstr "عالية"

@@ -22,7 +22,6 @@ class Scopes:
     METRICS_READ = "llm.metrics:read"
     EVALS_ADMIN = "llm.evals:admin"
     EVALS_READ = "llm.evals:read"
-    DELEGATED_CREATE = "llm.delegated:create"
 
     ALL = (
         CHAT_INVOKE,
@@ -38,5 +37,4 @@ class Scopes:
         METRICS_READ,
         EVALS_ADMIN,
         EVALS_READ,
-        DELEGATED_CREATE,
     )
