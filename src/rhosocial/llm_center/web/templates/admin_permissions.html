@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Permissions") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Permissions") }}</h1>
+<p class="muted">
+  {{ _("What this application can be asked to do, and what each permission means. The same table is published machine-readably in the application manifest.") }}
+</p>
+<p class="muted">
+  {{ _("Who may view this page: signed-in callers holding any of %(scopes)s, the same gate as /admin. Read-only, no database lookup and no secret.", scopes=admin_scopes | sort | join(", ")) }}
+</p>
+
+<section class="card">
+  <h2>{{ _("This application") }}</h2>
+  <p><strong>{{ application.id }}</strong> &mdash; {{ application.purpose }}</p>
+  {% if application.base %}
+  <p class="muted">{{ _("Base URL") }}: <code>{{ application.base }}</code></p>
+  {% endif %}
+  <p class="muted">{{ _("Scopes") }}: {{ application.scopes }}</p>
+</section>
+
+<section class="card">
+  <h2>{{ _("Scopes") }}</h2>
+  <table class="data">
+    <thead>
+      <tr>
+        <th>{{ _("Scope") }}</th>
+        <th>{{ _("What it allows") }}</th>
+        <th>{{ _("Suggested holder") }}</th>
+        <th>{{ _("Risk") }}</th>
+        <th>{{ _("Enforced on") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td><code>{{ row.scope }}</code></td>
+        <td>{{ row.allows }}</td>
+        <td>{{ _(row.holder) }}</td>
+        <td>{{ _(row.risk) }}</td>
+        <td>
+          {% for point in row.enforced_on %}<code>{{ point }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}
+          {% for surface in row.surfaces %}<br><span class="muted">{{ surface }}</span>{% endfor %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>{{ _("Related systems") }}</h2>
+  {% if related %}
+  <table class="data">
+    <tbody>
+      {% for name, value in related.items() %}
+      <tr><th>{{ _(name) }}</th><td><code>{{ value }}</code></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">{{ _("No related systems are configured.") }}</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>{{ _("Other applications") }}</h2>
+  {% if other_apps %}
+  <table class="data">
+    <tbody>
+      {% for app in other_apps %}
+      <tr><th>{{ app.name }}</th><td>{{ app.purpose }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">{{ _("Not enumerated by this application") }}</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -21,8 +21,7 @@ called *with* the deployment schema, so their statements name ``llm`` explicitly
 Tables are grouped by the step that introduced them: ``BASE_MODELS`` is the
 operational state, ``CONTENT_MODELS`` the optional governed content retention,
 ``POLICY_MODELS`` the provider key versions and quota policies,
-``EVAL_MODELS`` the evaluation scores, ``DELEGATION_MODELS`` the delegated
-access links and their use audit, ``ATTEMPT_MODELS`` the per-attempt facts
+``EVAL_MODELS`` the evaluation scores, ``ATTEMPT_MODELS`` the per-attempt facts
 behind provider health, ``USER_MODELS`` the local users with their lifecycle
 audit, ``SETTINGS_MODELS`` the stored deployment settings, their audit trail and
 the CLI-started configuration sessions and ``PLAYGROUND_MODELS`` the Playground
@@ -50,8 +49,6 @@ from .records import (
     AsyncConfigSessionRecord,
     AsyncContentAuditRecord,
     AsyncContentRecord,
-    AsyncDelegatedLinkRecord,
-    AsyncDelegatedUseRecord,
     AsyncEvalScoreRecord,
     AsyncIdempotencyRecord,
     AsyncLocalUserAuditRecord,
@@ -113,12 +110,6 @@ class LlmSchema:
     #: Migration 5: evaluation scores (quality feedback, no content).
     EVAL_MODELS: tuple[Any, ...] = (AsyncEvalScoreRecord,)
 
-    #: Migration 7: delegated access links (hash only) and their use audit.
-    DELEGATION_MODELS: tuple[Any, ...] = (
-        AsyncDelegatedLinkRecord,
-        AsyncDelegatedUseRecord,
-    )
-
     #: Migration 8: per-attempt facts behind provider health.
     ATTEMPT_MODELS: tuple[Any, ...] = (AsyncRequestAttemptRecord,)
 
@@ -156,7 +147,6 @@ class LlmSchema:
         + CONTENT_MODELS
         + POLICY_MODELS
         + EVAL_MODELS
-        + DELEGATION_MODELS
         + ATTEMPT_MODELS
         + USER_MODELS
         + SETTINGS_MODELS
@@ -202,10 +192,6 @@ class LlmSchema:
     @classmethod
     def eval_table_names(cls) -> tuple[str, ...]:
         return tuple(model.table_name() for model in cls.EVAL_MODELS)
-
-    @classmethod
-    def delegation_table_names(cls) -> tuple[str, ...]:
-        return tuple(model.table_name() for model in cls.DELEGATION_MODELS)
 
     @classmethod
     def attempt_table_names(cls) -> tuple[str, ...]:

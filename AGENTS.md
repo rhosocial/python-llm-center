@@ -8,8 +8,9 @@ Independent private project: provider-neutral LLM access center. It is **not** p
 - App identity: `app_id="llm"`, permissions `llm.chat:invoke`, `llm.embeddings:invoke`,
   `llm.models:read`, `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`,
   `llm.usage:read`, `llm.quota:admin`, `llm.content:read`, `llm.content:admin`,
-  `llm.evals:admin`, `llm.evals:read`, `llm.metrics:read`, `llm.delegated:create`;
-  Keycloak client/audience default `llm-center`.
+  `llm.evals:admin`, `llm.evals:read`, `llm.metrics:read`;
+  Keycloak client/audience default `llm-center`. Every permission has a declaration
+  (`app/declarations.py`) and is presented at `/admin/permissions` (see below).
 - CLI entry points: `python -m rhosocial.llm_center` and console script
   `llm-center-demo` (both map to `cli/__main__.py:main`).
 - Knowledge base: `.claude/rules/`, `.claude/commands/`, `.claude/skills/`,
@@ -35,10 +36,9 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   The request log pages show metadata only (the caller's own principal unless
   `llm.usage:read`, and a principal filter without that scope is refused, not ignored).
   `/admin/usage` aggregates the same rows into UTC buckets with server-rendered SVG
-  charts and a provider-health table derived from the attempt rows. `/delegated/{token}`
-  is the login-free read-only page of a delegated link: it consumes one use and renders
-  that principal's usage, using our own route (agentplane's delegated pages model an
-  approve/deny/execute flow, not a one-shot read). `/config` is the Web end of the CLI bootstrap: a rotating code gate, the session's
+  charts and a provider-health table derived from the attempt rows. `/admin/permissions`
+  is the human-readable permission declaration (below); it reads the mounted action
+  declarations, no database and no secret. `/config` is the Web end of the CLI bootstrap: a rotating code gate, the session's
   IP allowlist, a short-lived signed cookie and CSRF-checked settings forms that write
   `llm_system_settings` with an audit row. Styles come from the shared `rhosocial-webui`
   design system, mounted at `/static/webui` (or a CDN base from
@@ -251,10 +251,61 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   is HttpOnly, `SameSite=Lax`, `Secure` under an https public base URL, and carries no
   access token, provider secret or content. The ID token is verified locally and then
   dropped; no token is forwarded to any service.
-- Delegated access tokens are high-entropy, short-lived and stored only as SHA-256; a
-  listing, error, log or template never carries one. Delegated scopes exclude every
-  `llm.content:*` scope and `llm.delegated:create`, and every redemption is audited in
-  `llm_delegated_uses` without the token.
+- **No capability-authorization links.** The organization's HITL norm allows a
+  one-time/limited capability link only for cross-person delegation (A authorizes B to act
+  as A within a window); this application has no such relationship, so it ships none, and
+  the former delegated-link machinery (contracts, service, tables, tools, page, scope) has
+  been removed rather than renamed. A caller reads its own usage through its own session or
+  token, and a shared read link is not a supported shape.
+- **No User Task surface either, and that is deliberate.** A User Task exists to let a
+  person perform one sensitive action in their own session when the Agent must not hold the
+  secret (for example entering a raw PAT). Here no action accepts a credential value:
+  provider keys cross every boundary as a secret-store *reference* plus fingerprint and
+  version, and the admin surfaces take references only. Inventing a task layer without such
+  an action would be an empty mechanism, so administration stays direct ActionSpec access
+  under its scopes.
+
+## 权限申告（强制的两半）
+
+The application defines permissions, so it declares them twice, from one vocabulary:
+
+1. **Machine-readable**: `AppManifest.permissions`, generated from `Scopes.ALL` and the
+   English labels in `app/manifest.py`. `ManifestDoctor.permission_check` fails the build
+   when a scope has no label or a label names no scope.
+2. **Human-readable**: `/admin/permissions`, rendered from `app/declarations.py` by the same
+   scope order. Each row carries what the scope allows, the suggested holder
+   (`user` / `operator` / `agent`), the risk (`low` / `medium` / `high`), and the enforcement
+   points derived from the mounted `ActionSpec`s (MCP tool, REST route, CLI command) plus the
+   Web pages that check it. **Effective access rule**: the page is gated by the same
+   `WebRoutes.ADMIN_SCOPES` check as `/admin` — a signed-in caller holding any of those
+   administration scopes may view it (anonymous → 303 to login; a signed-in caller without
+   one of them → 403); no `*.permissions:read` scope is invented for it. The page states
+   this rule in one line, shows the application, its public base URL and the related
+   systems it actually has (issuer, sign-in); it performs no database lookup, shows
+   no secret, and states that it does not enumerate other applications of the deployment.
+3. **Guards** (`tests/test_permissions_page.py`): every scope is declared exactly once,
+   every action's scopes are declared, every declaration applies somewhere, every MCP tool
+   maps to a declared scope, and the five shipped catalogs carry the page's strings
+   (Arabic renders `dir="rtl"`).
+4. **Deployment consistency**: an identity provider's client-scope catalogue is generated
+   from this manifest; no realm or deploy script keeps a second scope list.
+
+## Dependency direction and identity
+
+- `rhosocial.user` (identity library) and `rhosocial.agentplane` (framework) are the layers
+  below this application; nothing here is imported by them, and neither is imported by
+  `contracts` / `providers` / `services` core logic beyond the agentplane seams already used.
+- Sibling dependencies are `git+https` direct references in `pyproject.toml` (core and the
+  postgres extra on `feature/backend-suggestions`, agentplane and `agentplane-webui` on
+  `main`). `rhosocial-user` is private: a CI job installing this package needs the
+  `secrets.RHOSOCIAL_READ_TOKEN` URL rewrite (now there is no workflow in the repository).
+- Identity is the application's own switch (`LLM_CENTER_IDENTITY_SYSTEM`): `agentplane`
+  verifies Keycloak JWTs locally via JWKS, `local` verifies opaque tokens and browser
+  sessions against this deployment's own identity tables. The credential is verified
+  locally in both modes; no request path asks the console or the issuer whether a
+  credential is valid. `rhosocial-user` is declared directly by this repository only
+  because the framework's `local-identity` extra does not ship yet; when it does, this
+  declaration moves there and the application stops declaring it.
 
 ## Code style (project-specific summary; full rules in `.claude/rules/`)
 
@@ -300,13 +351,11 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   `providers.get`, `providers.known`, `providers.disable`, `providers.delete`,
   `providers.keys.list/add/activate/retire`, `models.upsert`, `prices.upsert`,
   `usage.summary`, `quota.policies.list/upsert/disable`, `evals.record`,
-  `evals.summary`, `content.read`, `delegated.create/list/revoke`, `delegated.usage`)
-  guarded by `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`,
-  `llm.usage:read`, `llm.quota:admin`, `llm.evals:admin`, `llm.evals:read`,
-  `llm.content:read` (plus `llm.content:admin` for cross-principal reads) and
-  `llm.delegated:create`; `delegated.usage` is deliberately anonymous
-  (`credential="none"`, no scopes) because its body token is the credential. Without
-  storage the actions answer 503; never let them pass.
+  `evals.summary`, `content.read`) guarded by `llm.providers:read`,
+  `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`, `llm.quota:admin`,
+  `llm.evals:admin`, `llm.evals:read` and `llm.content:read` (plus `llm.content:admin`
+  for cross-principal reads). No action carries or returns a credential value; key
+  material is a reference. Without storage the actions answer 503; never let them pass.
 - Read-only administration queries take an exact, bounded principal filter
   (`principal_issuer` / `principal_subject`: equality against the stored opaque key, at
   most 200 characters, no wildcard) on usage summaries, the request log and content

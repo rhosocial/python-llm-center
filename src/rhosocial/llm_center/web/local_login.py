@@ -268,7 +268,6 @@ class LocalLoginMount:
             "static_prefix": WebRoutes.STATIC_PREFIX,
             "webui_base": self._config.web_asset_base_url or WebRoutes.WEBUI_PREFIX,
             "admin_scopes": WebRoutes.ADMIN_SCOPES,
-            "delegated_page": False,
         }
 
     def mount(self, app: FastAPI) -> None:

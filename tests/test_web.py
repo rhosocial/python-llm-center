@@ -562,7 +562,8 @@ def test_language_switch_sets_the_cookie() -> None:
 
 
 @pytest.mark.parametrize(
-    "path", ["/", "/models", "/docs", "/playground", "/admin", "/admin/providers"]
+    "path",
+    ["/", "/models", "/docs", "/playground", "/admin", "/admin/providers", "/admin/permissions"],
 )
 def test_anonymous_pages_redirect_to_login(path: str) -> None:
     client = TestClient(
@@ -593,6 +594,25 @@ def test_page_authorization_matrix(path: str, scope: str | None, expected: int) 
     session = make_session(identity, scopes={scope} if scope else set())
     client = signed_in_client(app, session)
     assert client.get(path).status_code == expected
+
+
+@pytest.mark.parametrize(
+    ("scope", "expected"),
+    [
+        (None, 403),
+        (Scopes.CHAT_INVOKE, 403),
+        (Scopes.PROVIDERS_READ, 200),
+        (Scopes.USAGE_READ, 200),
+    ],
+)
+def test_permissions_page_uses_the_same_admin_gate(scope: str | None, expected: int) -> None:
+    identity = make_identity()
+    app = build_app(identity_provider=FakeIdentityProvider(identity))
+    client = signed_in_client(app, make_session(identity, scopes={scope} if scope else set()))
+    response = client.get("/admin/permissions")
+    assert response.status_code == expected
+    if expected == 200:
+        assert "Who may view this page:" in response.text
 
 
 def test_forbidden_page_renders_the_scope() -> None:

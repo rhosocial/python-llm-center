@@ -25,8 +25,6 @@ from .records import (
     AsyncConfigSessionRecord,
     AsyncContentAuditRecord,
     AsyncContentRecord,
-    AsyncDelegatedLinkRecord,
-    AsyncDelegatedUseRecord,
     AsyncEvalScoreRecord,
     AsyncIdempotencyRecord,
     AsyncLocalUserAuditRecord,
@@ -47,7 +45,6 @@ from .records import (
 )
 from .repositories import (
     AsyncCatalogRepository,
-    AsyncDelegatedLinkRepository,
     AsyncEvalScoreRepository,
     AsyncIdempotencyRepository,
     AsyncProviderKeyRepository,
@@ -65,9 +62,6 @@ __all__ = [
     "AsyncContentAuditRecord",
     "AsyncContentRecord",
     "AsyncContentRepository",
-    "AsyncDelegatedLinkRecord",
-    "AsyncDelegatedLinkRepository",
-    "AsyncDelegatedUseRecord",
     "AsyncEvalScoreRecord",
     "AsyncEvalScoreRepository",
     "AsyncIdempotencyRecord",

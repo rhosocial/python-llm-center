@@ -354,9 +354,6 @@ def test_every_mounted_tool_has_its_declared_scope() -> None:
     assert mapping["llm_chat"] == Scopes.CHAT_INVOKE
     assert mapping["llm_models_list"] == Scopes.MODELS_READ
     assert mapping["llm_embeddings"] == Scopes.EMBEDDINGS_INVOKE
-    # The delegated token in the arguments is the credential, so this tool
-    # deliberately requires no scope.
-    assert mapping["llm_delegated_usage"] == ""
     assert {scope for scope in mapping.values() if scope} == MCP_USED_SCOPES
 
 
@@ -457,7 +454,6 @@ def test_the_fourth_surface_exposes_only_the_caller_scoped_tools() -> None:
         "llm_providers_list",
         "llm_models_upsert",
         "llm_evals_record",
-        "llm_delegated_usage",
     }
     assert forbidden & tools == set()
 

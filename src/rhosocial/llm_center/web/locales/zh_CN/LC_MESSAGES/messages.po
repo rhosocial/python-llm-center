@@ -430,14 +430,6 @@ msgstr "价格版本"
 msgid "Your requests, newest first. Content is never shown here."
 msgstr "您的请求，最新在前。此处从不显示内容。"
 
-msgid "Delegated access"
-msgstr "委托访问"
-
-msgid ""
-"This read-only page was opened with a one-time delegated link. It shows one "
-"principal's usage and never any request content."
-msgstr "此只读页面通过一次性委托链接打开。它显示一个主体的用量，从不显示任何请求内容。"
-
 msgid "Issuer"
 msgstr "签发者"
 
@@ -452,15 +444,6 @@ msgstr "用量汇总"
 
 msgid "Recent requests"
 msgstr "最近请求"
-
-msgid "Delegated link unavailable"
-msgstr "委托链接不可用"
-
-msgid "This link is invalid, expired, revoked or already used."
-msgstr "此链接无效、已过期、已撤销或已使用。"
-
-msgid "Ask the person who issued the link for a new one."
-msgstr "请向签发链接的人索取新链接。"
 
 
 msgid "Provider health"
@@ -1200,3 +1183,66 @@ msgstr "精简"
 
 msgid "Check accessibility"
 msgstr "检查无障碍"
+
+msgid "Permissions"
+msgstr "权限"
+
+msgid ""
+"What this application can be asked to do, and what each permission "
+"means. The same table is published machine-readably in the application "
+"manifest."
+msgstr "本应用可以被要求做什么，以及每项权限的含义。同一张表也以机器可读形式发布在应用清单中。"
+
+msgid "This application"
+msgstr "本应用"
+
+msgid "Scopes"
+msgstr "权限范围"
+
+msgid "What it allows"
+msgstr "允许的操作"
+
+msgid "Suggested holder"
+msgstr "建议持有人"
+
+msgid "Risk"
+msgstr "风险"
+
+msgid "Enforced on"
+msgstr "生效位置"
+
+msgid "Related systems"
+msgstr "关联系统"
+
+msgid "Other applications"
+msgstr "其它应用"
+
+msgid "No related systems are configured."
+msgstr "未配置关联系统。"
+
+msgid "Not enumerated by this application"
+msgstr "本应用不枚举部署中的应用"
+
+msgid "Who may view this page: signed-in callers holding any of %(scopes)s, the same gate as /admin. Read-only, no database lookup and no secret."
+msgstr "谁可查看本页：持有 %(scopes)s 中任意一项的已登录调用者，与 /admin 的准入规则相同。只读，不查库、不显示机密。"
+
+msgid "Sign-in"
+msgstr "登录入口"
+
+msgid "user"
+msgstr "用户"
+
+msgid "operator"
+msgstr "操作员"
+
+msgid "agent"
+msgstr "助手（Agent）"
+
+msgid "low"
+msgstr "低"
+
+msgid "medium"
+msgstr "中"
+
+msgid "high"
+msgstr "高"

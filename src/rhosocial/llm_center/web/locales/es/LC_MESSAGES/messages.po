@@ -439,14 +439,6 @@ msgstr "Versión de precio"
 msgid "Your requests, newest first. Content is never shown here."
 msgstr "Tus solicitudes, las más recientes primero. El contenido nunca se muestra aquí."
 
-msgid "Delegated access"
-msgstr "Acceso delegado"
-
-msgid ""
-"This read-only page was opened with a one-time delegated link. It shows one "
-"principal's usage and never any request content."
-msgstr "Esta página de solo lectura se abrió con un enlace delegado de un solo uso. Muestra el uso de un principal y nunca el contenido de ninguna solicitud."
-
 msgid "Issuer"
 msgstr "Emisor"
 
@@ -461,15 +453,6 @@ msgstr "Resumen de uso"
 
 msgid "Recent requests"
 msgstr "Solicitudes recientes"
-
-msgid "Delegated link unavailable"
-msgstr "Enlace delegado no disponible"
-
-msgid "This link is invalid, expired, revoked or already used."
-msgstr "Este enlace no es válido, ha expirado, ha sido revocado o ya se usó."
-
-msgid "Ask the person who issued the link for a new one."
-msgstr "Pide un enlace nuevo a quien lo emitió."
 
 
 msgid "Provider health"
@@ -1209,3 +1192,69 @@ msgstr "Sintetizar"
 
 msgid "Check accessibility"
 msgstr "Comprobar accesibilidad"
+
+msgid "Permissions"
+msgstr "Permisos"
+
+msgid ""
+"What this application can be asked to do, and what each permission "
+"means. The same table is published machine-readably in the application "
+"manifest."
+msgstr ""
+"Qué se le puede pedir a esta aplicación y qué significa cada permiso. La "
+"misma tabla se publica de forma legible por máquina en el manifiesto de "
+"la aplicación."
+
+msgid "This application"
+msgstr "Esta aplicación"
+
+msgid "Scopes"
+msgstr "Ámbitos"
+
+msgid "What it allows"
+msgstr "Qué permite"
+
+msgid "Suggested holder"
+msgstr "Titular sugerido"
+
+msgid "Risk"
+msgstr "Riesgo"
+
+msgid "Enforced on"
+msgstr "Aplicado en"
+
+msgid "Related systems"
+msgstr "Sistemas relacionados"
+
+msgid "Other applications"
+msgstr "Otras aplicaciones"
+
+msgid "No related systems are configured."
+msgstr "No hay sistemas relacionados configurados."
+
+msgid "Not enumerated by this application"
+msgstr "No enumeradas por esta aplicación"
+
+msgid "Who may view this page: signed-in callers holding any of %(scopes)s, the same gate as /admin. Read-only, no database lookup and no secret."
+msgstr "Quién puede ver esta página: usuarios con sesión iniciada que tengan alguno de %(scopes)s, la misma regla que /admin. Solo lectura, sin consultas a la base de datos ni secretos."
+
+msgid "Sign-in"
+msgstr "Inicio de sesión"
+
+msgid "user"
+msgstr "usuario"
+
+msgid "operator"
+msgstr "operador"
+
+msgid "agent"
+msgstr "agente"
+
+msgid "low"
+msgstr "bajo"
+
+msgid "medium"
+msgstr "medio"
+
+msgid "high"
+msgstr "alto"

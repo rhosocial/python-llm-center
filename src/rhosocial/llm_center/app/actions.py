@@ -39,17 +39,6 @@ from ..contracts.admin import (
     UsageSummary,
 )
 from ..contracts.content import ContentReadInput, ContentView
-from ..contracts.delegation import (
-    DelegatedChannel,
-    DelegatedLinkCreated,
-    DelegatedLinkCreateInput,
-    DelegatedLinkList,
-    DelegatedLinkQuery,
-    DelegatedLinkRevokeInput,
-    DelegatedLinkView,
-    DelegatedTokenInput,
-    DelegatedUsageView,
-)
 from ..contracts.errors import InvalidRequest
 from ..contracts.evaluation import (
     EvalScoreInput,
@@ -87,7 +76,6 @@ from ..contracts.self_service import (
 )
 from ..contracts.tracing import RequestProvenance
 from ..services.async_ import AsyncChatService
-from ..services.delegation import AsyncDelegatedAccessService
 from ..services.embeddings_async import AsyncEmbeddingsService
 from ..services.limits import InMemoryRateLimiter
 from ..services.ports import AsyncCatalogRefresher
@@ -691,71 +679,3 @@ class DisableLocalUserAction(StorageBackedAction):
         if view is None:
             raise NotFound("local user not found", details={"user_id": data.user_id})
         return view
-
-
-class CreateDelegatedLinkAction(AsyncAction):
-    """Issue one delegated link; the answer carries the only copy of the token."""
-
-    def __init__(
-        self,
-        delegation: AsyncDelegatedAccessService,
-        *,
-        web_base_url: str | None = None,
-    ) -> None:
-        self._delegation = delegation
-        self._web_base_url = web_base_url
-
-    async def run(self, ctx: ActionContext) -> DelegatedLinkCreated:
-        ctx.require_identity()
-        data = DelegatedLinkCreateInput.coerce(ctx.input)
-        return await self._delegation.create(data, web_base_url=self._web_base_url)
-
-
-class ListDelegatedLinksAction(AsyncAction):
-    """List issued links: metadata only, never a token."""
-
-    def __init__(self, delegation: AsyncDelegatedAccessService) -> None:
-        self._delegation = delegation
-
-    async def run(self, ctx: ActionContext) -> DelegatedLinkList:
-        ctx.require_identity()
-        query = DelegatedLinkQuery.coerce(ctx.input)
-        return await self._delegation.list(query)
-
-
-class RevokeDelegatedLinkAction(AsyncAction):
-    """Revoke one delegated link by id."""
-
-    def __init__(self, delegation: AsyncDelegatedAccessService) -> None:
-        self._delegation = delegation
-
-    async def run(self, ctx: ActionContext) -> DelegatedLinkView:
-        ctx.require_identity()
-        data = DelegatedLinkRevokeInput.coerce(ctx.input)
-        return await self._delegation.revoke(data.link_id)
-
-
-class DelegatedUsageAction(AsyncAction):
-    """Redeem one delegated token into that principal's usage view.
-
-    The token in the input is the credential, so the action has no identity
-    requirement of its own: an MCP client's identity (when present) is only
-    recorded as the audit actor, never required and never forwarded.
-    """
-
-    def __init__(self, delegation: AsyncDelegatedAccessService) -> None:
-        self._delegation = delegation
-
-    async def run(self, ctx: ActionContext) -> DelegatedUsageView:
-        data = DelegatedTokenInput.coerce(ctx.input)
-        actor = PrincipalKey.from_identity(ctx.identity) if ctx.identity is not None else None
-        return await self._delegation.redeem_usage(
-            data.token,
-            channel=self.channel(ctx),
-            actor=actor,
-        )
-
-    @staticmethod
-    def channel(ctx: ActionContext) -> DelegatedChannel:
-        """Which surface redeemed the token, from the transport marker."""
-        return "mcp" if str(ctx.transport.get("name") or "") == "mcp" else "rest"

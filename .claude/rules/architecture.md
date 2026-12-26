@@ -49,11 +49,20 @@ cli/        (standalone lightweight CLI; sync track only)
 - It is an adapter over the same services and repositories: pages read in-process, never
   through an HTTP round trip to the center's own REST surface. No core module imports it
   except the lazy import in `mount_web`.
-- Identity: OIDC authorization code + PKCE against Keycloak; the ID token is verified
-  locally against JWKS and reduced to a `WebIdentity`. The session is one compact
+- Identity: OIDC authorization code + PKCE against Keycloak in `agentplane` mode; in
+  `local` mode the `rhosocial.user` sign-in form at `/auth/login` and an opaque-token
+  verifier over the deployment's own identity tables. Either way the ID/credential is
+  verified locally and never forwarded; `LLM_CENTER_IDENTITY_SYSTEM` selects exactly one
+  system per deployment and the pages do not branch on the mode. The session is one compact
   HMAC-SHA256-signed cookie (`SecretStr` key, HttpOnly, SameSite=Lax, Secure under https,
   bounded max age) holding the principal key, scopes, `issued_at`, `auth_time`, CSRF token
   and language. No access token is stored or forwarded.
+- Dependency direction: `rhosocial.user` (identity library) and `rhosocial.agentplane`
+  (framework) sit below this application, and nothing here is imported by either. This
+  repository declares `rhosocial-user` directly only because the framework's
+  `local-identity` extra does not ship yet; when it does, the declaration moves there and
+  this application stops declaring it. No request path calls another application or the
+  issuer to validate a credential: JWKS and local tokens verify locally.
 - Every POST is CSRF-checked against the session-bound token (hidden form field or
   `X-CSRF-Token`), and page authorization is a server-side scope check: developers see
   their own data only; `/admin/*` requires the administration scopes.
@@ -72,14 +81,13 @@ cli/        (standalone lightweight CLI; sync track only)
   deleted by their owner. `llm_requests` and retained content are immutable per-call
   records with their own TTL; a session is a user-editable transcript, neither side
   reads the other's tables, and their retention policies never interact.
-- `/delegated/{token}` is the one page that needs no session: a delegated link is the
-  credential, one use is consumed per open, and it renders that principal's usage
-  summary and recent request metadata through `AsyncDelegatedAccessService` (the same
-  service REST and MCP use). It sends `Referrer-Policy: no-referrer`, never echoes the
-  token, and renders one 410 terminal page for unknown, expired, revoked and exhausted
-  links. It is our own route: agentplane's delegated pages model approve/deny/execute
-  with subject binding and CSRF, which a one-shot read does not have.
-- `/admin/usage` (scope `llm.usage:read`) aggregates the request rows into bounded UTC
+- `/admin/permissions` is the human-readable half of the permission declaration. Its
+  rows come from `app/declarations.py:PermissionCatalogue.rows` over the mounted
+  `ActionSpec`s: what each declared scope allows, who should hold it, the risk and the
+  tools/routes/pages that enforce it. The machine-readable half is
+  `AppManifest.permissions` from the same `Scopes.ALL` vocabulary. It performs no
+  database lookup, shows no secret and does not enumerate other applications of the
+  deployment. `/admin/usage` (scope `llm.usage:read`) aggregates the request rows into bounded UTC
   hour/day buckets (7 days by default, 90 at most) with totals, per-model/per-status
   tables, a provider-health table (attempts, failures, failure rate, average and p95
   latency per `(provider, protocol)`) and server-rendered SVG charts -- no JavaScript and
@@ -121,7 +129,8 @@ cli/        (standalone lightweight CLI; sync track only)
 - `app_id="llm"`; scopes `llm.chat:invoke`, `llm.embeddings:invoke`, `llm.models:read`,
   `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`, `llm.usage:read`,
   `llm.quota:admin`, `llm.content:read`, `llm.content:admin`, `llm.evals:admin`,
-  `llm.evals:read`, `llm.metrics:read`, `llm.delegated:create`.
+  `llm.evals:read`, `llm.metrics:read`. Every scope has a declaration in
+  `app/declarations.py` and a label in the manifest; there is no second vocabulary.
 - Auth: Keycloak-issued short-lived JWTs verified locally via JWKS
   (`AsyncKeycloakResolver`). Without issuer config, an empty in-memory directory rejects
   every token.
@@ -146,8 +155,8 @@ cli/        (standalone lightweight CLI; sync track only)
   `llm_provider_accounts`, `llm_provider_key_versions`, `llm_model_versions`,
   `llm_price_versions`, `llm_requests`, `llm_usage_ledger`, `llm_quota_windows`,
   `llm_quota_policies`, `llm_idempotency_keys`, `llm_eval_scores`,
-  `llm_content_records`, `llm_content_audit`, `llm_delegated_links`,
-  `llm_delegated_uses`, `llm_request_attempts`, `llm_users`, `llm_user_audit`,
+  `llm_content_records`, `llm_content_audit`, `llm_request_attempts`,
+  `llm_users`, `llm_user_audit`,
   `llm_system_settings`, `llm_config_audit`, `llm_config_sessions`,
   `llm_playground_sessions`, `llm_playground_messages`,
   `llm_schema_migrations`. Never store
@@ -189,12 +198,12 @@ cli/        (standalone lightweight CLI; sync track only)
   configuration into storage (key reference/fingerprint/version only, never the key).
 - Administration is ActionSpec surfaces (`providers.upsert`, `providers.keys.*`,
   `providers.list/get/known/disable/delete`, `models.upsert`, `prices.upsert`,
-  `usage.summary`, `quota.policies.*`, `evals.record`, `evals.summary`,
-  `delegated.create/list/revoke`) with explicit admin/read scopes; without storage they
-  answer 503 rather than silently succeeding. The key-version, quota-policy, eval and
-  delegated-management actions are REST-only. `delegated.usage` is the deliberate
-  exception: anonymous (`credential="none"`, no scopes), mounted on REST and MCP, because
-  the delegated token in the request body/arguments is its whole authority.
+  `usage.summary`, `quota.policies.*`, `evals.record`, `evals.summary`) with explicit
+  admin/read scopes; without storage they answer 503 rather than silently succeeding.
+  The key-version, quota-policy and eval actions are REST-only. No action accepts a
+  credential value; provider keys cross every boundary as a secret-store reference plus
+  fingerprint and version, so there is no sensitive action that needs a human
+  confirmation step or a delegated capability link.
 - Read-only admin queries accept an exact, bounded principal filter
   (`principal_issuer` / `principal_subject`, equality only, no wildcard, at most 200
   characters) on usage summaries, the request log and content reads. The filter narrows

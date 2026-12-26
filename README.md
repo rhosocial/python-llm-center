@@ -33,14 +33,14 @@ slot), the stream vocabulary includes `reasoning_delta`, and assistant history m
 reasoning back so multi-turn thinking requests stay valid. An optional server-rendered Web
 surface (Jinja, behind `RHOSOCIAL_LLM_CENTER_WEB_ENABLED`) adds a developer portal and an
 administration console with OIDC login, CSRF-checked forms, step-up content reads and
-six-language catalogs. One-time delegated access links let a user read their own usage on
-Web, REST or MCP without an account in the center; the token is stored only as its SHA-256
-hash. Each authenticated caller is also provisioned just in time into a local user row
-(an opaque principal key, never a profile) and every request propagates W3C trace context
-so a call chain stays correlatable across applications. Deployment settings can be
-persisted in the database (secrets encrypted with a master key) and edited from a Web
-configuration page that is only reachable after the CLI starts a session and prints a
-rotating code.
+six-language catalogs. Each authenticated caller is also provisioned just in time into a
+local user row (an opaque principal key, never a profile) and every request propagates
+W3C trace context, so a call chain stays correlatable across applications. Deployment
+settings can be persisted in the database (secrets encrypted with a master key) and edited
+from a Web configuration page that is only reachable after the CLI starts a session and
+prints a rotating code. Every permission this application defines is declared twice from
+one table: machine-readably in the application manifest, and for people at
+`/admin/permissions`.
 
 ## Layout
 
@@ -370,23 +370,17 @@ to the configured `ProviderSecretResolver`.
 | REST admin | `POST /v1/admin/eval-scores` | scope `llm.evals:admin`; record one Decimal score |
 | REST admin | `GET /v1/admin/eval-scores` | scope `llm.evals:read`; per-metric/source summary |
 | REST admin | `GET /v1/admin/content/{request_id}` | scope `llm.content:read`; own content, `llm.content:admin` crosses principals |
-| REST admin | `POST /v1/admin/delegated-links` | scope `llm.delegated:create`; returns the one-time token and Web URL |
-| REST admin | `GET /v1/admin/delegated-links` | scope `llm.delegated:create`; metadata only, never a token |
-| REST admin | `POST /v1/admin/delegated-links/{link_id}/revoke` | scope `llm.delegated:create`; idempotent |
-| REST | `POST /v1/delegated/usage` | no bearer: the delegated token in the body is the credential |
-| MCP | `llm_delegated_usage` | same token-in-arguments semantics; one-time delegated credential |
 | MCP admin | `llm_providers_upsert`, `llm_providers_list`, `llm_providers_get`, `llm_providers_known`, `llm_models_upsert`, `llm_prices_upsert`, `llm_usage_summary`, `llm_evals_record`, `llm_evals_summary` | same actions over MCP |
 | Manifest | `GET /.well-known/agent-app.json` | `app_id="llm"`, permissions, capabilities |
 | Probes | `/livez`, `/readyz` | mounted by the agentplane REST surface |
 | Web | `/`, `/models`, `/docs`, `/playground`, `/requests`, `/requests/{request_id}` | optional (`RHOSOCIAL_LLM_CENTER_WEB_ENABLED`); signed session cookie from OIDC login; the request log is metadata only |
 | Web | `/config` | CLI-started configuration session: rotating code -> grouped settings form; no OIDC login required |
-| Web | `/delegated/{token}` | one-time, login-free read-only usage page; consumes one use, `Referrer-Policy: no-referrer` |
-| Web admin | `/admin`, `/admin/usage`, `/admin/providers`, `/admin/content/{request_id}` | admin scopes; usage aggregation needs `llm.usage:read`; content read needs step-up and is audited |
+| Web admin | `/admin`, `/admin/usage`, `/admin/providers`, `/admin/permissions`, `/admin/content/{request_id}` | admin scopes; usage aggregation needs `llm.usage:read`; content read needs step-up and is audited; the permission declaration is readable under any administration scope |
 
 App identity: `app_id="llm"`, scopes `llm.chat:invoke`, `llm.embeddings:invoke`,
 `llm.models:read`, `llm.providers:read`, `llm.providers:admin`, `llm.models:admin`,
 `llm.usage:read`, `llm.quota:admin`, `llm.content:read`, `llm.content:admin`,
-`llm.evals:admin`, `llm.evals:read`, `llm.metrics:read`, `llm.delegated:create`.
+`llm.evals:admin`, `llm.evals:read`, `llm.metrics:read`.
 
 REST conventions: list endpoints paginate with bounded `limit`/`offset` and return `total`;
 `Idempotency-Key` may replace the body `idempotency_key` (a mismatch is 422); SSE emits
@@ -486,14 +480,12 @@ REST surface over HTTP. It needs the `web` extra (Jinja2, Babel) and a session k
   `/api/docs` (`/api/redoc`, `/api/openapi.json`) so the portal owns `/docs`.
 - **Security**: Jinja autoescaping for every page, a Content-Security-Policy header,
   `Cache-Control: no-store`, no secrets or content in logs.
-- **Delegated page**: `/delegated/{token}` is the login-free, read-only page of a
-  delegated link. It consumes one use, renders that principal's usage summary and recent
-  request metadata, sends `Referrer-Policy: no-referrer` (the token is in the path, so the
-  page neither offers the language switcher nor a login link carrying it), and answers the
-  same 410 terminal page for unknown, expired, revoked and exhausted links so it is not an
-  existence oracle. It is our own route, not agentplane's delegated confirmation pages:
-  those model an approve/deny/execute lifecycle with subject binding and CSRF, while this
-  page is a one-shot read whose only transition is "consume a use".
+- **Permissions**: `/admin/permissions` is the human-readable declaration. It lists every
+  scope with what it allows, the suggested holder, the risk and the tools, routes and pages
+  that enforce it, plus the related systems of this deployment (issuer and sign-in). The
+  rows are generated from `app/declarations.py` over the mounted actions and the labels come
+  from the manifest, so the page and `/.well-known/agent-app.json` cannot disagree. It reads
+  no database and shows no secret, and it does not enumerate other applications.
 - **Configuration page**: `/config?session=<id>` is the Web end of the CLI bootstrap. It
   renders the code form until the rotating code is verified, then the grouped settings
   form (`provider_base_url`, `provider_api_key` as a write-only secret, `provider_protocol`,
@@ -647,8 +639,6 @@ namespace.
 | `llm_content_records` | optional encrypted request/response content with TTL |
 | `llm_content_audit` | content reads and purges (never content) |
 | `llm_eval_scores` | evaluation metric name, Decimal score, source and request id |
-| `llm_delegated_links` | delegated links: SHA-256 token hash, principal key, scopes, purpose, state, uses, expiry |
-| `llm_delegated_uses` | append-only redemption audit: link, channel, outcome, actor key and time (never a token) |
 | `llm_users` | local user identity: opaque `(issuer, subject, principal_type)` key, client id, status, first/last seen |
 | `llm_user_audit` | local-user lifecycle audit: provisioned, seen or disabled, with the actor key |
 | `users` | `local` mode: the standalone account row (id, `session_epoch`), from `rhosocial.user` |
@@ -760,37 +750,29 @@ Semantics:
   deletes remaining expired rows, writing a count-only audit entry.
   `llm-center-db partitions --months-ahead N` pre-creates future months.
 
-## Delegated access
+## Permission declaration
 
-A delegated link is a one-time (or bounded-use), short-lived, scope-limited credential
-issued for one principal: the user opens it on Web, REST or MCP and sees their own usage
-information without an account in the center. It is the console-to-application handoff of
-the surfaces design, not a second login system.
+The application defines permissions, so it declares them twice from one vocabulary.
 
-- **Issue**: `POST /v1/admin/delegated-links` (scope `llm.delegated:create`) takes the
-  principal key, a scope subset, a purpose, `ttl_seconds` (60..3600, default 600) and
-  `max_uses` (1..10, default 1). The answer carries the plaintext token and the ready Web
-  URL exactly once. `GET /v1/admin/delegated-links` lists links (metadata only) and
-  `POST /v1/admin/delegated-links/{link_id}/revoke` revokes one.
-- **Token**: `secrets.token_urlsafe(32)` (256 bits), stored only as its SHA-256 hex digest
-  (unique). No listing, error or log ever carries it; acceptance compares the digest in
-  constant time as well as by index lookup.
-- **Scopes**: delegated links may carry only `llm.usage:read` and `llm.models:read`.
-  Every `llm.content:*` scope is refused at creation, and so is `llm.delegated:create`:
-  a delegated credential can neither read retained content nor mint another link.
-- **Redeem**: one transaction checks state, expiry and `used_count < max_uses`, increments
-  the count, marks the link `exhausted` at its last use and appends an audit row. A spent
-  token never works twice.
-- **Surfaces**: `POST /v1/delegated/usage` and MCP `llm_delegated_usage` take the token in
-  the body/arguments -- it is the credential, so the action declares `credential="none"`
-  and no scopes (like a password-reset link), and no end-user token is required or
-  forwarded. The Web page `/delegated/{token}` consumes one use per open.
-- **Errors**: an unknown token is `invalid_request` (422); a known link that is expired,
-  revoked or exhausted is `not_entitled` (403) with `details.reason`. The Web page
-  collapses all four into one 410 page so it is not an existence oracle.
-- **Audit**: every attempt is a row in `llm_delegated_uses` (link or none, channel
-  `web`/`rest`/`mcp`, outcome, actor key when the channel had an identity, time) -- never
-  the token.
+- **Machine-readable**: `/.well-known/agent-app.json` publishes `permissions` generated
+  from `Scopes.ALL`; `ManifestDoctor` fails when a scope lacks a label or a label names no
+  scope (or when an action uses an undeclared scope).
+- **Human-readable**: `/admin/permissions` renders every scope with what it allows, the
+  suggested holder (`user` / `operator` / `agent`), the risk (`low` / `medium` / `high`)
+  and the enforcement points (MCP tool, REST route, CLI command, Web page). The rows come
+  from `app/declarations.py` over the mounted `ActionSpec`s, so the page cannot drift from
+  what is actually exposed. It needs any administration scope, performs no database lookup,
+  shows no secret, and states that it does not enumerate other applications of the
+  deployment.
+- **Guards**: `tests/test_permissions_page.py` asserts that every scope is declared once,
+  every action scope is declared, every declaration applies somewhere, every MCP tool maps
+  to a declared scope, and the five shipped catalogs (English is the source) carry the
+  page's strings (Arabic renders `dir="rtl"`).
+
+There is no capability-authorization link and no User Task surface in this build: no action
+of this application accepts a credential value (provider keys are secret-store references
+plus fingerprint and version), so a task layer would gate nothing. A caller reads its own
+usage through its own session or token.
 
 ## Local users and trace propagation
 
