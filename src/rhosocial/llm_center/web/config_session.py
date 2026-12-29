@@ -606,7 +606,7 @@ class ConfigSessionRoutes:
             if definition.secret:
                 values[key] = ""
                 continue
-            value = getattr(stored, key)
+            value = stored.value_for(key)
             if value is None:
                 values[key] = ""
             elif isinstance(value, bool):
