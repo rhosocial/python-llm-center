@@ -256,13 +256,24 @@ class StoredSettings(BaseModel):
         """
         SettingRegistry.require(key)
         probe = cls.model_validate({key: value})
-        return getattr(probe, key)
+        return probe.value_for(key)
+
+    def value_for(self, key: str) -> Any:
+        """The value stored under one registry key; an unknown key is refused.
+
+        Every registry key is a declared field of this frozen model (the model
+        *is* the registry's schema, as its docstring says), so one accessor
+        reads the declared attribute instead of probing the model at each
+        call site.
+        """
+        SettingRegistry.require(key)
+        return getattr(self, key)
 
     def config_updates(self) -> dict[str, Any]:
         """The ``LlmCenterConfig`` fields these values override (set fields only)."""
         updates: dict[str, Any] = {}
         for stored_key, config_field in self.CONFIG_FIELDS.items():
-            value = getattr(self, stored_key)
+            value = self.value_for(stored_key)
             if value is None:
                 continue
             if isinstance(value, SecretStr) and not value.get_secret_value():
@@ -272,7 +283,7 @@ class StoredSettings(BaseModel):
 
     def configured_keys(self) -> tuple[str, ...]:
         """The stored keys that carry a value, in registry order."""
-        return tuple(key for key in SettingRegistry.keys() if getattr(self, key) is not None)
+        return tuple(key for key in SettingRegistry.keys() if self.value_for(key) is not None)
 
     def secret_fingerprints(self) -> dict[str, str]:
         """A short SHA-256 fingerprint per configured secret -- never the value."""
@@ -280,7 +291,7 @@ class StoredSettings(BaseModel):
         for definition in SettingRegistry.all():
             if not definition.secret:
                 continue
-            value = getattr(self, definition.key.value)
+            value = self.value_for(definition.key.value)
             if not isinstance(value, SecretStr):
                 continue
             material = value.get_secret_value()
