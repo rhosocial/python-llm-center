@@ -49,6 +49,7 @@ from rhosocial.llm_center.contracts.skills import (
     SkillSpec,
     SkillTool,
 )
+from rhosocial.llm_center.models.impl.postgres import schema
 from rhosocial.llm_center.providers.base import (
     ProviderCall,
     ProviderDelta,
@@ -59,7 +60,7 @@ from rhosocial.llm_center.providers.base import (
 from rhosocial.llm_center.services.async_ import AsyncChatService
 from rhosocial.llm_center.services.mcp import AsyncMcpToolDiscovery
 from rhosocial.llm_center.services.playground import AsyncPlaygroundService
-from rhosocial.llm_center.storage import LlmStorageModule, ddl
+from rhosocial.llm_center.storage import LlmStorageModule
 from rhosocial.llm_center.storage.playground import (
     AsyncPlaygroundRepository,
     AsyncPlaygroundSessionToolRepository,
@@ -602,7 +603,7 @@ async def test_skills_need_no_new_table(tmp_path: Path) -> None:
         schema=None,
     )
     try:
-        assert "llm_playground_session_tools" in ddl.TABLES
+        assert "llm_playground_session_tools" in schema.TABLES
         await SchemaApplier.provision_module(module)
         async with module.connection() as backend:
             assert await backend.introspector.table_exists("llm_playground_session_tools")

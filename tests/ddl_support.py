@@ -2,11 +2,11 @@
 
 """Apply the named-query schema definitions to a test or bootstrap database.
 
-The definitions in :mod:`rhosocial.llm_center.storage.ddl` are the single
-source of the schema, and a deployment applies them with the backend's own CLI
-(``named-procedure ... ProvisionLlmSchema``). Tests and local bootstrap apply
-the *same* definitions programmatically -- ``resolve_named_expression`` plus a
-backend execute -- so no second copy of the DDL exists. Nothing here is a
+The definitions in :mod:`rhosocial.llm_center.models.impl.postgres.schema` are
+the single source of the schema, and a deployment applies them with the backend's
+own CLI (``named-procedure ... ProvisionLlmSchema``). Tests and local bootstrap
+apply the *same* definitions programmatically -- ``resolve_named_expression``
+plus a backend execute -- so no second copy of the DDL exists. Nothing here is a
 request path: it is a fixture, and it runs only where a test asked for a schema.
 """
 
@@ -18,7 +18,8 @@ from rhosocial.activerecord.backend.named_expression import resolve_named_expres
 from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
 
-from rhosocial.llm_center.storage import ddl
+from rhosocial.llm_center.models.impl.postgres.migration import LlmSchemaPlan
+from rhosocial.llm_center.models.impl.postgres.schema import COLUMN_UPGRADES, SCHEMA
 from rhosocial.llm_center.storage.module import LlmStorageModule
 
 
@@ -51,15 +52,13 @@ class SchemaApplier:
 
     async def provision(self) -> None:
         """Apply schema, tables, column upgrades and indexes."""
-        for definition, params in ddl.LlmSchemaPlan.provision_steps(
-            schema=self._schema or ddl.SCHEMA
-        ):
+        for definition, params in LlmSchemaPlan.provision_steps(schema=self._schema or SCHEMA):
             if await self._applies(definition, params):
                 await self._execute(definition, params)
 
     async def drop(self) -> None:
         """Drop every table this application owns, in reverse order."""
-        for definition, params in ddl.LlmSchemaPlan.drop_steps(schema=self._schema):
+        for definition, params in LlmSchemaPlan.drop_steps(schema=self._schema):
             await self._execute(definition, params)
 
     async def _applies(self, definition: str, params: dict[str, Any]) -> bool:
@@ -94,7 +93,7 @@ class SchemaApplier:
     def _upgrade_targets(self, definition: str) -> tuple[str, str]:
         """The ``(table, column)`` an upgrade definition adds."""
         return next(
-            (table, column) for table, column, name in ddl.COLUMN_UPGRADES if name == definition
+            (table, column) for table, column, name in COLUMN_UPGRADES if name == definition
         )
 
     async def _execute(self, definition: str, params: dict[str, Any]) -> None:

@@ -8,11 +8,13 @@ secret and is never printed. The CLI assembles the same ``LlmStorageModule`` the
 service uses, so models resolve their connection exactly as in production.
 
 The schema is not created here: it is a set of dialect-bound named queries
-(:mod:`rhosocial.llm_center.storage.ddl`) applied by the backend's own CLI, so a
-deployment provisions and upgrades with one mechanism::
+(:mod:`rhosocial.llm_center.models.impl.postgres.schema`,
+:mod:`rhosocial.llm_center.models.impl.postgres.migration`) applied by the
+backend's own CLI, so a deployment provisions and upgrades with one mechanism::
 
     python -m rhosocial.activerecord.backend.impl.postgres named-procedure \
-        rhosocial.llm_center.storage.ddl.ProvisionLlmSchema --database llm
+        rhosocial.llm_center.models.impl.postgres.migration.ProvisionLlmSchema \
+        --database llm
 """
 
 from __future__ import annotations

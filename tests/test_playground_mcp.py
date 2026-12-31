@@ -45,6 +45,7 @@ from rhosocial.llm_center.contracts.mcp import (
 from rhosocial.llm_center.contracts.playground import PlaygroundSessionCreate
 from rhosocial.llm_center.contracts.principal import PrincipalKey
 from rhosocial.llm_center.contracts.scopes import Scopes
+from rhosocial.llm_center.models.records import AsyncPlaygroundSessionToolRecord
 from rhosocial.llm_center.providers.base import (
     ProviderCall,
     ProviderDelta,
@@ -60,7 +61,6 @@ from rhosocial.llm_center.storage.playground import (
     AsyncPlaygroundRepository,
     AsyncPlaygroundSessionToolRepository,
 )
-from rhosocial.llm_center.storage.records import AsyncPlaygroundSessionToolRecord
 from rhosocial.llm_center.web.csrf import CsrfProtector
 from rhosocial.llm_center.web.identity import WebIdentity
 from rhosocial.llm_center.web.session import SessionCodec, SessionCookie, WebSession

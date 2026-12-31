@@ -34,6 +34,7 @@ from rhosocial.llm_center.contracts.config import (
 from rhosocial.llm_center.contracts.errors import InvalidRequest
 from rhosocial.llm_center.contracts.models import AssistantMessage, TextPart, Usage
 from rhosocial.llm_center.contracts.principal import PrincipalKey
+from rhosocial.llm_center.models import AsyncConfigSessionRecord, AsyncSystemSettingRecord
 from rhosocial.llm_center.providers.base import (
     ProviderCall,
     ProviderDelta,
@@ -42,10 +43,8 @@ from rhosocial.llm_center.providers.base import (
     ProviderTextDelta,
 )
 from rhosocial.llm_center.storage import (
-    AsyncConfigSessionRecord,
     AsyncConfigSessionRepository,
     AsyncSettingsRepository,
-    AsyncSystemSettingRecord,
     LlmStorageModule,
     SettingsCipher,
 )
@@ -431,7 +430,7 @@ async def test_config_session_completion_is_idempotent(
     assert first.status is ConfigSessionStatus.COMPLETED
     assert second.completed_at == first.completed_at
     async with storage.connection():
-        from rhosocial.llm_center.storage import AsyncConfigAuditRecord
+        from rhosocial.llm_center.models import AsyncConfigAuditRecord
 
         rows = await AsyncConfigAuditRecord.query().all()
     completed_events = [row for row in rows if row.action == "session_completed"]

@@ -61,6 +61,10 @@ from rhosocial.llm_center.contracts.playground import (
 )
 from rhosocial.llm_center.contracts.principal import PrincipalKey
 from rhosocial.llm_center.contracts.scopes import Scopes
+from rhosocial.llm_center.models.records import (
+    AsyncPlaygroundMessageRecord,
+    AsyncPlaygroundSessionRecord,
+)
 from rhosocial.llm_center.providers.base import (
     ProviderCall,
     ProviderDelta,
@@ -72,10 +76,6 @@ from rhosocial.llm_center.services.async_ import AsyncChatService
 from rhosocial.llm_center.services.playground import AsyncPlaygroundService
 from rhosocial.llm_center.storage import LlmStorageModule
 from rhosocial.llm_center.storage.playground import AsyncPlaygroundRepository
-from rhosocial.llm_center.storage.records import (
-    AsyncPlaygroundMessageRecord,
-    AsyncPlaygroundSessionRecord,
-)
 from rhosocial.llm_center.storage.repositories import AsyncRepository
 from rhosocial.llm_center.web.csrf import CsrfProtector
 from rhosocial.llm_center.web.i18n import WebI18n

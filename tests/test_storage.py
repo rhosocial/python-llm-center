@@ -38,6 +38,14 @@ from rhosocial.llm_center.contracts.models import (
 )
 from rhosocial.llm_center.contracts.principal import PrincipalKey
 from rhosocial.llm_center.contracts.quota import QuotaPolicy
+from rhosocial.llm_center.models import (
+    AsyncIdempotencyRecord,
+    AsyncQuotaWindowRecord,
+    AsyncRequestRecord,
+    AsyncUsageLedgerRecord,
+    LlmSchema,
+)
+from rhosocial.llm_center.models.impl.postgres import schema
 from rhosocial.llm_center.providers.base import (
     EmbeddingsProviderCall,
     EmbeddingsProviderReply,
@@ -54,17 +62,11 @@ from rhosocial.llm_center.services.embeddings_async import AsyncEmbeddingsServic
 from rhosocial.llm_center.storage import (
     AsyncCatalogRepository,
     AsyncEvalScoreRepository,
-    AsyncIdempotencyRecord,
     AsyncIdempotencyRepository,
     AsyncQuotaRepository,
-    AsyncQuotaWindowRecord,
-    AsyncRequestRecord,
-    AsyncUsageLedgerRecord,
     AsyncUsageRepository,
     LlmStorageModule,
-    ddl,
 )
-from rhosocial.llm_center.storage.schema import LlmSchema
 from rhosocial.llm_center.storage.settings import PostgresSettings
 
 CONFIG = LlmCenterConfig.from_env(
@@ -485,8 +487,8 @@ async def test_named_schema_applies_once(tmp_path: Path) -> None:
         await SchemaApplier.provision_module(module)
         assert (await module.inspect_schema()).missing_tables == ()
         # The single source is the named-query module, not a second declaration.
-        assert len(ddl.TABLES) == len(LlmSchema.MODELS)
-        assert ddl.TABLES == LlmSchema.table_names()
+        assert len(schema.TABLES) == len(LlmSchema.MODELS)
+        assert schema.TABLES == LlmSchema.table_names()
     finally:
         await module.close()
 

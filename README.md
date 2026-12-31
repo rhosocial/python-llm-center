@@ -58,15 +58,20 @@ src/rhosocial/llm_center/
 ├── app/                agentplane AsyncApplication, manifest, config, REST/SSE/MCP/CLI mounting
 ├── web/                optional server-rendered Web surface (Jinja): signed session,
 │                       OIDC login, CSRF, i18n catalogs, developer portal and admin pages
-├── storage/            PostgreSQL operational state: records, named-query schema definitions
-│                       (dialect-bound typed DDL), repositories, governed content retention
-│                       (cipher, keyrings, redaction), stored settings (AES-GCM cipher) and
-│                       configuration sessions
+├── models/             the ActiveRecord side: records.py (async record declarations) and
+│                       schema.py (the llm table registry + inspection); impl/postgres/
+│                       owns the dialect: schema.py (named-query typed DDL) and migration.py
+│                       (the order a deployment applies it in). A second database is a
+│                       sibling package under impl and reuses the neutral pieces
+├── storage/            PostgreSQL operational state behind AsyncStorageModule: repositories,
+│                       governed content retention (cipher, keyrings, redaction), stored
+│                       settings (AES-GCM cipher) and configuration sessions
 └── cli/                standalone lightweight chat CLI and the llm-center-db CLI
 ```
 
 Dependency direction: `app` → `services` → `contracts` / `providers`; `storage` implements
-the accounting ports and depends on `contracts` (and ActiveRecord); `app` wires the two.
+the accounting ports and depends on `contracts` and `models` (the ActiveRecord side: records
+and schema); `app` wires the two.
 `cli` is the edge: it uses the sync track for the demo and the storage layer for database
 commands. The sync and async tracks never import each other.
 
@@ -322,13 +327,14 @@ CLI, then importing the environment once:
 
 ```powershell
 python -m rhosocial.activerecord.backend.impl.postgres named-procedure `
-    rhosocial.llm_center.storage.ddl.ProvisionLlmSchema --database llm
+    rhosocial.llm_center.models.impl.postgres.migration.ProvisionLlmSchema --database llm
 llm-center-db config import-env
 ```
 
-`ProvisionLlmSchema` (and `AsyncProvisionLlmSchema`) applies the application's whole schema
--- code in schema `llm`, tables, column upgrades and indexes -- from the named-query
-definitions in `storage/ddl.py`, in declaration order. It is idempotent where the backend
+`ProvisionLlmSchema` (and `AsyncProvisionLlmSchema`, from
+`models/impl/postgres/migration.py`) applies the application's whole schema -- code in
+schema `llm`, tables, column upgrades and indexes -- from the named-query definitions in
+`models/impl/postgres/schema.py`, in declaration order. It is idempotent where the backend
 supports `IF NOT EXISTS` (`CREATE SCHEMA`/`CREATE TABLE`/`CREATE INDEX`) and emits
 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` on PostgreSQL, so an existing deployment
 upgrades by rerunning it. `named-expression <definition> --dry-run [--force]` inspects a
@@ -616,7 +622,8 @@ stores prompt or response content. `evals.record` (`POST /v1/admin/eval-scores`,
 
 ## Operational state
 
-`storage/` is the PostgreSQL operational state behind `AsyncStorageModule`. Tables live in
+`storage/` is the PostgreSQL operational state behind `AsyncStorageModule`; the record
+declarations and the `llm` table registry live in `models/` (see Layout). Tables live in
 the independent schema `llm`; the deployment pins `search_path=llm,public` on the
 connection, so unqualified DDL lands in the application schema. The `local` identity tables
 are the exception: the `rhosocial.user` named queries are called with the deployment schema,
@@ -692,7 +699,8 @@ Guarantees and boundaries:
   (429 with `Retry-After`), and an impossible reservation (storage failure) is
   `service_unavailable` (503). Settling charges the real usage; releasing returns the
   reservation untouched.
-- Schema changes are named queries in `storage/ddl.py` (dialect-bound typed DDL), applied
+- Schema changes are named queries in `models/impl/postgres/schema.py` (dialect-bound typed
+  DDL), ordered by `models/impl/postgres/migration.py` and applied
   with the backend's own CLI (`named-procedure ... ProvisionLlmSchema`); the application
   never builds DDL in a request path. Tests apply the same definitions programmatically
   (`tests/ddl_support.py`), so the schema has exactly one definition.
@@ -744,7 +752,7 @@ Semantics:
   table. The monthly children come from the PostgreSQL backend's own named expression
   (`...impl.postgres.named_expressions.partition.create_range_partition_for_month`); the
   catch-all `DEFAULT` partition has **no** typed or named counterpart on the current
-  backend surface (a reported gap -- see `storage/schema.py`
+  backend surface (a reported gap -- see `models/schema.py`
   `content_default_partition_statement`).
 - Purge: `llm-center-db purge-content` drops month partitions older than the TTL and
   deletes remaining expired rows, writing a count-only audit entry.
@@ -866,7 +874,7 @@ The database CLI reads `RHOSOCIAL_LLM_CENTER_DB_HOST`, `RHOSOCIAL_LLM_CENTER_DB_
 
 ```powershell
 python -m rhosocial.activerecord.backend.impl.postgres named-procedure `
-    rhosocial.llm_center.storage.ddl.ProvisionLlmSchema --database llm
+    rhosocial.llm_center.models.impl.postgres.migration.ProvisionLlmSchema --database llm
 llm-center-db inspect
 llm-center-db partitions --months-ahead 2
 llm-center-db purge-content
@@ -874,7 +882,8 @@ llm-center-db config import-env
 ```
 
 Provisioning and teardown are the named procedures
-(`storage.ddl.ProvisionLlmSchema` / `storage.ddl.DropLlmSchema`); everything else in
+(`models.impl.postgres.migration.ProvisionLlmSchema` /
+`models.impl.postgres.migration.DropLlmSchema`); everything else in
 `llm-center-db` inspects or maintains the state a provisioned database holds.
 
 ## Development checks

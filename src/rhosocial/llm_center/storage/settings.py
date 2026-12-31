@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from .schema import LlmSchema
+from ..models.schema import LlmSchema
 
 if TYPE_CHECKING:
     from ..app.config import DeploymentNames

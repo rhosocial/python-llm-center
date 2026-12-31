@@ -38,8 +38,8 @@ from ..contracts.models import (
     ToolCall,
 )
 from ..contracts.principal import PrincipalFilter, PrincipalKey
+from ..models.records import AsyncContentAuditRecord, AsyncContentRecord
 from .module import LlmStorageModule
-from .records import AsyncContentAuditRecord, AsyncContentRecord
 from .repositories import AsyncRepository
 
 logger = logging.getLogger(__name__)

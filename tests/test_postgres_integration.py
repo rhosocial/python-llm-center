@@ -43,6 +43,7 @@ from rhosocial.llm_center.contracts.models import (
 )
 from rhosocial.llm_center.contracts.principal import PrincipalKey
 from rhosocial.llm_center.contracts.quota import QuotaPolicy
+from rhosocial.llm_center.models import LlmSchema
 from rhosocial.llm_center.providers.base import ProviderCall, ProviderReply
 from rhosocial.llm_center.services.accounting import AsyncRequestAccounting
 from rhosocial.llm_center.services.async_ import AsyncChatService
@@ -54,7 +55,6 @@ from rhosocial.llm_center.storage import (
     AsyncUsageRepository,
     ContentCipher,
     EnvContentKeyProvider,
-    LlmSchema,
     LlmStorageModule,
 )
 from rhosocial.llm_center.storage.settings import PostgresSettings

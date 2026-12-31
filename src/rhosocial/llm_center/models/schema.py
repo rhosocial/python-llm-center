@@ -1,13 +1,14 @@
-# src/rhosocial/llm_center/storage/schema.py
+# src/rhosocial/llm_center/models/schema.py
 
 """Inspection of the ``llm`` operational state.
 
 The DDL itself is *not* here: the schema is defined as named queries in
-:mod:`rhosocial.llm_center.storage.ddl`, because a table's DDL is the backend's
-answer -- index spelling, generated keys and partition clauses are dialect
-decisions, and ActiveRecord deliberately has no cross-backend ``create_table``
-convenience. This module keeps only the read-only half: which tables exist, and
-which monthly content partitions a deployment has.
+:mod:`rhosocial.llm_center.models.impl.postgres.schema`, because a table's DDL is
+the backend's answer -- index spelling, generated keys and partition clauses are
+dialect decisions, and ActiveRecord deliberately has no cross-backend
+``create_table`` convenience. This module keeps the registry of the record models
+and the read-only half: which tables exist, and which monthly content partitions
+a deployment has.
 
 The models declare no schema of their own: a PostgreSQL deployment pins
 ``search_path=llm,public`` on the connection, so unqualified DDL lands in the
@@ -16,7 +17,7 @@ SQLite ignores the schema entirely, which is what makes the same models
 testable locally. The ``local`` identity tables are the one exception and are
 not declared here at all: the ``rhosocial.user`` library's named queries are
 called *with* the deployment schema, so their statements name ``llm`` explicitly
-(see :class:`~rhosocial.llm_center.storage.ddl.LlmLocalIdentityDdl`).
+(see :class:`~rhosocial.llm_center.models.impl.postgres.schema.LlmLocalIdentityDdl`).
 
 Tables are grouped by the step that introduced them: ``BASE_MODELS`` is the
 operational state, ``CONTENT_MODELS`` the optional governed content retention,
@@ -43,7 +44,7 @@ from typing import Any
 from rhosocial.activerecord.backend.named_expression import resolve_named_expression
 from rhosocial.agentplane.core.storage.base import SchemaState
 
-from .ddl import CONTENT_TABLE, LOCAL_IDENTITY_TABLES, drop_llm_content_partition
+from .impl.postgres.schema import CONTENT_TABLE, LOCAL_IDENTITY_TABLES, drop_llm_content_partition
 from .records import (
     AsyncConfigAuditRecord,
     AsyncConfigSessionRecord,
@@ -164,7 +165,7 @@ class LlmSchema:
         """The ``local`` identity tables, which this application provisions but does not declare.
 
         They belong to the ``rhosocial.user`` library (see
-        :class:`~rhosocial.llm_center.storage.ddl.LlmLocalIdentityDdl`): the
+        :class:`~rhosocial.llm_center.models.impl.postgres.schema.LlmLocalIdentityDdl`): the
         account row, its login profile, the password credential and the opaque
         token. They are listed separately so "which tables of ours" keeps one
         answer, while readiness still reports them missing when they were never
