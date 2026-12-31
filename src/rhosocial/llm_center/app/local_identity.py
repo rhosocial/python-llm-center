@@ -49,10 +49,10 @@ from typing import Any
 from mcp.server.auth.provider import AccessToken
 from rhosocial.agentplane.errors import ServiceUnavailable
 from rhosocial.agentplane.security.base import Principal
-from rhosocial.user.identity.password import check_password_async, verify_secret
-from rhosocial.user.identity.profile import AsyncUserInfo
+from rhosocial.user.models.identity.password import check_password_async, verify_secret
+from rhosocial.user.models.identity.profile import AsyncUserInfo
 from rhosocial.user.identity.session import AccountState, AsyncUserAccountSource
-from rhosocial.user.identity.token import (
+from rhosocial.user.models.identity.token import (
     LOCAL_ISSUER,
     SELF_ISSUED,
     AsyncLocalTokenVerifier,
@@ -148,7 +148,7 @@ class LocalAccountSeams:
 class LocalTokenCredentialSource:
     """The one credential verifier REST and both MCP surfaces of ``local`` mode share.
 
-    ``rhosocial.user.identity.token.AsyncLocalTokenVerifier`` does the work
+    ``rhosocial.user.models.identity.token.AsyncLocalTokenVerifier`` does the work
     (digest lookup, expiry, revocation, account state); this class supplies the
     pooled connection it needs, projects its answer onto the framework's
     :class:`Principal`, and narrows the token's scopes to this center's closed

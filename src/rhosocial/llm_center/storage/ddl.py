@@ -1877,7 +1877,7 @@ LOCAL_IDENTITY_INDEXES: tuple[tuple[str, str], ...] = (
 )
 
 #: The library module whose named queries define those tables.
-LOCAL_IDENTITY_QUERIES = "rhosocial.user.ddl.queries"
+LOCAL_IDENTITY_QUERIES = "rhosocial.user.models.impl.postgres.schema"
 
 
 class LlmLocalIdentityDdl:
@@ -1938,7 +1938,7 @@ class LlmLocalIdentityDdl:
         gets it, one that does not (an unversioned dialect, for instance) keeps
         the plain form and is guarded by the caller's introspection.
         """
-        from rhosocial.user.ddl.queries import create_table
+        from rhosocial.user.models.impl.postgres.schema import create_table
 
         cls.register()
         emit = (
@@ -1961,7 +1961,7 @@ class LlmLocalIdentityDdl:
         without the clause refuses the statement instead of silently repeating a
         non-idempotent one.
         """
-        from rhosocial.user.ddl.queries import create_index
+        from rhosocial.user.models.impl.postgres.schema import create_index
 
         cls.register()
         statement = create_index(
@@ -1976,7 +1976,7 @@ class LlmLocalIdentityDdl:
     @classmethod
     def drop(cls, dialect: Any, table: str, schema: str | None = None) -> Any:
         """The library's ``DROP TABLE`` for one identity table."""
-        from rhosocial.user.ddl.queries import drop_table
+        from rhosocial.user.models.impl.postgres.schema import drop_table
 
         cls.register()
         return drop_table(
