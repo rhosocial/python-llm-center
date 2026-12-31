@@ -1,0 +1,144 @@
+# .github/workflows/test.yml
+#
+# The test suite on the interpreter this project develops on, with a PostgreSQL
+# service container for the opt-in round trip.
+#
+# Triggers:
+#   push            main and release/**          automatic
+#   pull_request    against main and release/**  automatic
+#   workflow_dispatch                            manual, any branch
+#
+# A feature/* or fix/* branch is never tested by a push (the refs above do not
+# match); it runs here when a person dispatches the workflow on it.
+#
+# Dependency sources live in requirements-ci.txt, not in this file: the siblings
+# are public repositories but no release carries the branches this application
+# is written against.
+#
+# Two test steps, split by what they own:
+#   the suite        the SQLite-backed storage tests and everything else. The
+#                    in-process database needs no service, so this step touches
+#                    none.
+#   the round trip   tests/test_postgres_integration.py only. The service
+#                    container is a bare server; the test creates and drops its
+#                    own throwaway schema on it, so it never touches an existing
+#                    application schema.
+
+name: Test
+
+on:
+  push:
+    branches:
+      - main
+      - 'release/**'
+  pull_request:
+    branches:
+      - main
+      - 'release/**'
+  workflow_dispatch:
+
+concurrency:
+  # A newer push supersedes an in-flight run: the old one is testing code that
+  # no longer exists.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Show skip reasons: a suite that skips silently is how a job reports green
+  # while covering nothing. The PostgreSQL round trip is opt-in, so its skip is
+  # the one that must stay visible.
+  PYTEST_ADDOPTS: -rs
+
+jobs:
+  test:
+    name: Tests (Python 3.14, PostgreSQL 18)
+    # One job: the suite runs on the one interpreter this project develops on.
+    # pyproject.toml declares >=3.10 for anyone who installs the package; that
+    # floor is a promise about installation, not a matrix to exercise here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: test_db
+          POSTGRES_USER: root
+          POSTGRES_PASSWORD: password
+        ports:
+          - 5432:5432
+        # GitHub waits for this before the first step runs, so the round trip
+        # never races the server's startup.
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+
+      - name: Install the sibling sources
+        # The dependency list lives in requirements-ci.txt, never in this file.
+        # The pins go in on their own: pip refuses to resolve two different
+        # direct URLs for one distribution in a single pass, so the branch
+        # source has to be installed before the project that also names it.
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-ci.txt
+
+      - name: Install the package with the extras the suite exercises
+        # dev has the test tools and aiosqlite, web the Web shell's jinja2 and
+        # babel, content the cryptography the retention tests import, postgres
+        # the ActiveRecord backend the storage and DDL tests run on.
+        run: python -m pip install -e ".[dev,web,content,postgres]"
+
+      - name: Run the suite (in-process SQLite, no database service)
+        # Storage tests run the real repositories against an in-memory SQLite
+        # database, which is the local test backend. Nothing here needs or
+        # touches the PostgreSQL container.
+        run: python -m pytest tests -q --ignore=tests/test_postgres_integration.py
+
+      - name: Write the PostgreSQL scenario file
+        # Generated for this run and exported through $GITHUB_ENV; nothing is
+        # committed and no real credential is involved. The test reads the
+        # LLM_CENTER_TEST_POSTGRES_* block itself, so the file holds exactly
+        # those values and no second configuration format.
+        run: |
+          {
+            echo 'LLM_CENTER_TEST_POSTGRES_HOST=127.0.0.1'
+            echo 'LLM_CENTER_TEST_POSTGRES_PORT=5432'
+            echo 'LLM_CENTER_TEST_POSTGRES_USERNAME=root'
+            echo 'LLM_CENTER_TEST_POSTGRES_PASSWORD=password'
+            echo 'LLM_CENTER_TEST_POSTGRES_DATABASE=test_db'
+            # The service container serves plain TCP; the test's default sslmode
+            # is "require", which a container without TLS cannot satisfy.
+            echo 'LLM_CENTER_TEST_POSTGRES_SSLMODE=disable'
+          } > "$RUNNER_TEMP/postgres-scenario.env"
+          cat "$RUNNER_TEMP/postgres-scenario.env" >> "$GITHUB_ENV"
+
+      - name: Install the PostgreSQL client and wait for the service
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+          until pg_isready -h 127.0.0.1 -p 5432 -U root; do
+            echo "Waiting for postgres..."
+            sleep 2
+          done
+          echo "postgres is ready!"
+
+      - name: Run the PostgreSQL round trip
+        # The address arrives through the environment the previous step wrote,
+        # so the test cannot quietly skip here.
+        run: python -m pytest tests/test_postgres_integration.py -q

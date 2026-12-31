@@ -1,0 +1,39 @@
+# requirements-ci.txt
+#
+# The sibling sources the CI test job installs, pinned to the refs this
+# application is developed against. No release carries those branches yet, so
+# every pin is a public repository URL (never a local path), which is the same
+# source a developer and the image build resolve.
+#
+# Install order matters and is driven by the workflow:
+#
+#     python -m pip install -r requirements-ci.txt
+#     python -m pip install -e ".[dev,web,content,postgres]"
+#
+# The pins go in first so the branch source is what the environment holds. The
+# project's own dependencies in pyproject.toml pin the same repositories (the
+# framework there still says @main); pip refuses to resolve two different
+# direct URLs for one distribution in a single pass, and it treats an already
+# installed distribution of the same version as satisfied. Keeping the pins in
+# their own step is what makes that work.
+#
+# The core and its PostgreSQL backend must move together: a core/postgres ref
+# mismatch fails at import time.
+rhosocial-activerecord @ git+https://github.com/rhosocial/python-activerecord.git@feature/backend-suggestions
+rhosocial-activerecord-postgres @ git+https://github.com/rhosocial/python-activerecord-postgres.git@feature/backend-suggestions
+# The framework. Its [mcp] extra brings the MCP SDK, PyJWT and httpx; the
+# [pydantic] extra the InputModel implementation. This application is written
+# against the framework's task-space line.
+rhosocial-agentplane[mcp,pydantic] @ git+https://github.com/rhosocial/python-agentplane.git@feature/task-space
+# Shared design tokens and element styles of the Web surface.
+rhosocial-webui @ git+https://github.com/rhosocial/agentplane-webui.git@main
+# The standalone (``local``) identity system: the account row, the password
+# credential and the opaque API token. The application imports it at module
+# import time.
+rhosocial-user @ git+https://github.com/rhosocial/python-user.git@main
+#
+# The package's extras, installed by the workflow's second step:
+#   dev      pytest, pytest-asyncio, pytest-cov, aiosqlite, the static tools
+#   web      jinja2 and babel -- the Web shell and the shipped catalogs
+#   content  cryptography -- the retention tests import it directly
+#   postgres the ActiveRecord PostgreSQL backend the storage and DDL tests use
