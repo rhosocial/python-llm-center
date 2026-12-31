@@ -45,11 +45,8 @@ from rhosocial.llm_center.contracts.observability import (
 )
 from rhosocial.llm_center.contracts.principal import PrincipalKey
 from rhosocial.llm_center.contracts.scopes import Scopes
-from rhosocial.llm_center.storage import (
-    AsyncRequestRecord,
-    AsyncUsageRepository,
-    LlmStorageModule,
-)
+from rhosocial.llm_center.models import AsyncRequestRecord
+from rhosocial.llm_center.storage import AsyncUsageRepository, LlmStorageModule
 from rhosocial.llm_center.web.charts import Chart, ChartDatum, UsageCharts
 from rhosocial.llm_center.web.csrf import CsrfProtector
 from rhosocial.llm_center.web.i18n import WebI18n

@@ -38,6 +38,11 @@ from rhosocial.llm_center.contracts.models import (
     Usage,
 )
 from rhosocial.llm_center.contracts.principal import PrincipalKey
+from rhosocial.llm_center.models import (
+    AsyncContentAuditRecord,
+    AsyncContentRecord,
+    AsyncRequestRecord,
+)
 from rhosocial.llm_center.providers.base import (
     ProviderCall,
     ProviderFinished,
@@ -47,11 +52,8 @@ from rhosocial.llm_center.providers.base import (
 from rhosocial.llm_center.services.accounting import AsyncRequestAccounting
 from rhosocial.llm_center.services.async_ import AsyncChatService
 from rhosocial.llm_center.storage import (
-    AsyncContentAuditRecord,
-    AsyncContentRecord,
     AsyncContentRepository,
     AsyncIdempotencyRepository,
-    AsyncRequestRecord,
     AsyncUsageRepository,
     ContentCipher,
     ContentRedactor,

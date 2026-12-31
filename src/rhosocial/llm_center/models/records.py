@@ -1,4 +1,4 @@
-# src/rhosocial/llm_center/storage/records.py
+# src/rhosocial/llm_center/models/records.py
 
 """Persistent operational state: accounts, key versions, catalog, requests,
 usage, idempotency and quota policies.

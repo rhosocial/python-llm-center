@@ -7,8 +7,8 @@ acquired backend on a ``ContextVar`` that the record classes read, so
 concurrent requests cannot overwrite each other's connection.
 
 The module owns no DDL: the schema is defined as dialect-bound named queries in
-:mod:`rhosocial.llm_center.storage.ddl` and applied by the backend's own CLI
-(``named-procedure ... ProvisionLlmSchema``) or, in tests, by
+:mod:`rhosocial.llm_center.models.impl.postgres.schema` and applied by the
+backend's own CLI (``named-procedure ... ProvisionLlmSchema``) or, in tests, by
 ``tests/ddl_support.py``. What stays here is readiness inspection and the
 PostgreSQL content-partition maintenance a deployment runs on a schedule.
 """
@@ -26,7 +26,7 @@ from rhosocial.agentplane.core.connection.async_ import DEFAULT_ACQUIRE_TIMEOUT_
 from rhosocial.agentplane.core.storage.async_ import AsyncStorageModule
 from rhosocial.agentplane.core.storage.base import SchemaState, TablePrefix
 
-from .schema import LlmSchema
+from ..models.schema import LlmSchema
 
 
 class LlmStorageModule(AsyncStorageModule):

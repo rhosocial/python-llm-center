@@ -32,8 +32,8 @@ from ..contracts.admin import (
 )
 from ..contracts.principal import PrincipalKey
 from ..contracts.quota import QuotaPolicy, QuotaPolicyScope, WindowKind
+from ..models.records import AsyncQuotaPolicyRecord
 from .module import LlmStorageModule
-from .records import AsyncQuotaPolicyRecord
 from .repositories import AsyncRepository
 
 

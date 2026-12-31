@@ -31,6 +31,12 @@ from rhosocial.llm_center.app.config import LlmCenterConfig
 from rhosocial.llm_center.app.import_env import EnvironmentConfigImporter
 from rhosocial.llm_center.cli.database import DatabaseCli
 from rhosocial.llm_center.contracts.models import AssistantMessage, TextPart, Usage
+from rhosocial.llm_center.models import (
+    AsyncModelVersionRecord,
+    AsyncPriceVersionRecord,
+    AsyncProviderAccountRecord,
+    AsyncProviderKeyVersionRecord,
+)
 from rhosocial.llm_center.providers.base import (
     ProviderCall,
     ProviderDelta,
@@ -43,12 +49,6 @@ from rhosocial.llm_center.storage import (
     AsyncCatalogRepository,
     AsyncProviderKeyRepository,
     LlmStorageModule,
-)
-from rhosocial.llm_center.storage.records import (
-    AsyncModelVersionRecord,
-    AsyncPriceVersionRecord,
-    AsyncProviderAccountRecord,
-    AsyncProviderKeyVersionRecord,
 )
 
 SECRET = "sk-super-secret-value"
