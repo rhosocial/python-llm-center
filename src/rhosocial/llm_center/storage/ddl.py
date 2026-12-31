@@ -42,13 +42,12 @@ without connecting::
     python -m rhosocial.activerecord.backend.impl.postgres named-procedure \
         rhosocial.llm_center.storage.ddl.ProvisionLlmSchema --describe
 
-The single-definition path is the ``named-expression`` command, but the current
-backend CLI refuses DDL there: every statement of this module is a typed DDL
-expression, and ``named-expression`` only executes expressions that implement
-the ``Executable`` protocol (DQL/DML). Applying or inspecting one definition on
-its own therefore goes through the procedures, or programmatically through
-``resolve_named_expression`` + ``to_sql()`` (what the tests do). This is a
-surface gap of the backend CLI, not something this application can paper over.
+The single-definition path is the ``named-expression`` command: every statement
+of this module is a typed DDL expression, and a DDL statement implements the
+``Executable`` protocol by declaring ``statement_type = DDL``, so one definition
+can be applied or previewed on its own. The whole schema is applied by the
+procedures below, or programmatically through ``resolve_named_expression`` +
+``to_sql()`` (what the tests do).
 Tests apply the *same* definitions through ``SchemaApplier``
 (``tests/ddl_support.py``), so the schema never has a second definition.
 
