@@ -50,7 +50,7 @@ from rhosocial.llm_center.app.local_identity import (
 from rhosocial.llm_center.app.verification import LlmCenterVerifier
 from rhosocial.llm_center.contracts.principal import PrincipalKey
 from rhosocial.llm_center.contracts.scopes import Scopes
-from rhosocial.llm_center.storage import ddl
+from rhosocial.llm_center.models.impl.postgres import migration, schema
 from rhosocial.llm_center.storage.module import LlmStorageModule
 
 PUBLIC = "https://llm.example.test"
@@ -239,14 +239,14 @@ SQLITE = SQLiteDialect()
 QUALIFIED_USERS = re.compile(r'(?:"llm"|llm)\."users"')
 
 #: What the provisioning plan hands every identity statement.
-IDENTITY_SCHEMA = ddl.SCHEMA
+IDENTITY_SCHEMA = schema.SCHEMA
 
 
 async def test_the_provisioning_plan_creates_the_local_identity_tables(
     storage: LlmStorageModule,
 ) -> None:
     async with storage.connection() as backend:
-        for table in ddl.LOCAL_IDENTITY_TABLES:
+        for table in schema.LOCAL_IDENTITY_TABLES:
             assert await backend.introspector.table_exists(table), table
         token_indexes = {
             info.name for info in await backend.introspector.list_indexes("local_tokens")
@@ -257,7 +257,7 @@ async def test_the_provisioning_plan_creates_the_local_identity_tables(
     assert {"idx_local_tokens_user"} <= token_indexes
     assert {"idx_user_infos_status"} <= profile_indexes
     # They are the library's declarations, not a second copy in this module.
-    assert ddl.LlmLocalIdentityDdl.TABLES == (
+    assert schema.LlmLocalIdentityDdl.TABLES == (
         "users",
         "user_infos",
         "password_auths",
@@ -275,7 +275,7 @@ def test_the_provisioning_plan_qualifies_the_identity_statements() -> None:
     """
     planned = {
         params["table"]: params
-        for definition, params in ddl.LlmSchemaPlan.provision_steps(schema=IDENTITY_SCHEMA)
+        for definition, params in migration.LlmSchemaPlan.provision_steps(schema=IDENTITY_SCHEMA)
         if definition.endswith(".create_local_identity_table")
     }
     assert planned["user_infos"] == {"table": "user_infos", "schema": IDENTITY_SCHEMA}
@@ -283,7 +283,7 @@ def test_the_provisioning_plan_qualifies_the_identity_statements() -> None:
     def rendered(definition: str, **params: Any) -> str:
         """The statement the provisioning plan emits, as PostgreSQL renders it."""
         return resolve_named_expression(
-            ddl.LlmSchemaPlan.qualify(definition),
+            migration.LlmSchemaPlan.qualify(definition),
             POSTGRES,
             {**params, "schema": IDENTITY_SCHEMA},
         ).to_sql()[0]
@@ -310,7 +310,7 @@ def test_the_provisioning_plan_qualifies_the_identity_statements() -> None:
 
     # A dialect with no schema namespace keeps the plain name: SQLite refuses a
     # qualified one, and there the database *is* the namespace.
-    plain = ddl.create_local_identity_table(
+    plain = schema.create_local_identity_table(
         SQLITE, table="user_infos", schema=IDENTITY_SCHEMA
     ).to_sql()[0]
     assert plain.startswith('CREATE TABLE IF NOT EXISTS "user_infos"')
@@ -319,7 +319,7 @@ def test_the_provisioning_plan_qualifies_the_identity_statements() -> None:
 
 def test_the_identity_ddl_without_a_schema_leaves_the_names_unqualified() -> None:
     """``schema=None`` is the previous statement: the caller's own resolution."""
-    plain = ddl.create_local_identity_table(POSTGRES, table="users").to_sql()[0]
+    plain = schema.create_local_identity_table(POSTGRES, table="users").to_sql()[0]
     assert plain.startswith('CREATE TABLE IF NOT EXISTS "users"')
     assert QUALIFIED_USERS.search(plain) is None
 

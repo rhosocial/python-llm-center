@@ -66,8 +66,7 @@ from ..contracts.observability import (
 from ..contracts.principal import PrincipalKey
 from ..contracts.quota import QuotaPolicy, QuotaReservation, QuotaWindowUsage
 from ..contracts.tracing import RequestProvenance
-from .module import LlmStorageModule
-from .records import (
+from ..models.records import (
     AsyncEvalScoreRecord,
     AsyncIdempotencyRecord,
     AsyncModelVersionRecord,
@@ -79,6 +78,7 @@ from .records import (
     AsyncRequestRecord,
     AsyncUsageLedgerRecord,
 )
+from .module import LlmStorageModule
 
 logger = logging.getLogger(__name__)
 

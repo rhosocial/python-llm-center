@@ -26,8 +26,8 @@ from ..contracts.identity import (
     LocalUserView,
 )
 from ..contracts.principal import PrincipalKey, PrincipalType
+from ..models.records import AsyncLocalUserAuditRecord, AsyncLocalUserRecord
 from .module import LlmStorageModule
-from .records import AsyncLocalUserAuditRecord, AsyncLocalUserRecord
 from .repositories import AsyncRepository
 
 

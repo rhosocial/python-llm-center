@@ -32,6 +32,11 @@ from rhosocial.llm_center.contracts.models import (
 )
 from rhosocial.llm_center.contracts.principal import PrincipalKey
 from rhosocial.llm_center.contracts.tracing import TraceContext
+from rhosocial.llm_center.models import (
+    AsyncLocalUserAuditRecord,
+    AsyncLocalUserRecord,
+    AsyncRequestRecord,
+)
 from rhosocial.llm_center.providers.base import (
     ProviderCall,
     ProviderDelta,
@@ -39,13 +44,7 @@ from rhosocial.llm_center.providers.base import (
     ProviderReply,
     ProviderTextDelta,
 )
-from rhosocial.llm_center.storage import (
-    AsyncLocalUserAuditRecord,
-    AsyncLocalUserRecord,
-    AsyncRequestRecord,
-    AsyncUserRepository,
-    LlmStorageModule,
-)
+from rhosocial.llm_center.storage import AsyncUserRepository, LlmStorageModule
 
 ISSUER = "https://id.example"
 PRINCIPALS = {

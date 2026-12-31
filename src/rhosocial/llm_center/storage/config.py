@@ -44,12 +44,12 @@ from ..contracts.config import (
 )
 from ..contracts.errors import InvalidRequest
 from ..contracts.principal import PrincipalKey
-from .module import LlmStorageModule
-from .records import (
+from ..models.records import (
     AsyncConfigAuditRecord,
     AsyncConfigSessionRecord,
     AsyncSystemSettingRecord,
 )
+from .module import LlmStorageModule
 from .repositories import AsyncRepository
 
 #: AES-256 needs exactly this many key bytes.

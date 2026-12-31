@@ -1,6 +1,13 @@
 # src/rhosocial/llm_center/storage/__init__.py
 
-"""PostgreSQL operational state behind the agentplane storage seam."""
+"""PostgreSQL operational state behind the agentplane storage seam.
+
+The repository half of the storage: units of work, encryption and the pooled
+connection module. The record models and the ``llm`` table registry they
+describe live in :mod:`rhosocial.llm_center.models` (the ActiveRecord side), and
+the dialect declarations of the schema in
+:mod:`rhosocial.llm_center.models.impl.postgres`.
+"""
 
 from __future__ import annotations
 
@@ -15,34 +22,10 @@ from .content import (
     EnvContentKeyProvider,
     VersionedKeyring,
 )
-from .ddl import AsyncProvisionLlmSchema, LlmSchemaPlan, ProvisionLlmSchema
 from .kms import ContentKeyClient, KmsContentKeyProvider
 from .module import LlmStorageModule
 from .playground import AsyncPlaygroundRepository
 from .quota import AsyncQuotaPolicyRepository, QuotaPolicyResolver
-from .records import (
-    AsyncConfigAuditRecord,
-    AsyncConfigSessionRecord,
-    AsyncContentAuditRecord,
-    AsyncContentRecord,
-    AsyncEvalScoreRecord,
-    AsyncIdempotencyRecord,
-    AsyncLocalUserAuditRecord,
-    AsyncLocalUserRecord,
-    AsyncModelVersionRecord,
-    AsyncPlaygroundMessageRecord,
-    AsyncPlaygroundSessionRecord,
-    AsyncPriceVersionRecord,
-    AsyncProviderAccountRecord,
-    AsyncProviderKeyVersionRecord,
-    AsyncQuotaPolicyRecord,
-    AsyncQuotaWindowRecord,
-    AsyncRequestAttemptRecord,
-    AsyncRequestRecord,
-    AsyncSchemaMigrationRecord,
-    AsyncSystemSettingRecord,
-    AsyncUsageLedgerRecord,
-)
 from .repositories import (
     AsyncCatalogRepository,
     AsyncEvalScoreRepository,
@@ -51,56 +34,30 @@ from .repositories import (
     AsyncQuotaRepository,
     AsyncUsageRepository,
 )
-from .schema import LlmSchema
 from .users import AsyncUserRepository
 
 __all__ = [
     "AsyncCatalogRepository",
-    "AsyncConfigAuditRecord",
-    "AsyncConfigSessionRecord",
     "AsyncConfigSessionRepository",
-    "AsyncContentAuditRecord",
-    "AsyncContentRecord",
     "AsyncContentRepository",
-    "AsyncEvalScoreRecord",
     "AsyncEvalScoreRepository",
-    "AsyncIdempotencyRecord",
     "AsyncIdempotencyRepository",
-    "AsyncLocalUserAuditRecord",
-    "AsyncLocalUserRecord",
-    "AsyncModelVersionRecord",
-    "AsyncPlaygroundMessageRecord",
     "AsyncPlaygroundRepository",
-    "AsyncPlaygroundSessionRecord",
-    "AsyncPriceVersionRecord",
-    "AsyncProviderAccountRecord",
     "AsyncProviderKeyRepository",
-    "AsyncProviderKeyVersionRecord",
-    "AsyncQuotaPolicyRecord",
     "AsyncQuotaPolicyRepository",
     "AsyncQuotaRepository",
-    "AsyncQuotaWindowRecord",
-    "AsyncRequestAttemptRecord",
-    "AsyncRequestRecord",
-    "AsyncSchemaMigrationRecord",
     "AsyncSettingsRepository",
-    "AsyncSystemSettingRecord",
-    "AsyncUsageLedgerRecord",
     "AsyncUsageRepository",
     "AsyncUserRepository",
     "ContentCipher",
     "ContentKey",
-    "ContentKeyProvider",
     "ContentKeyClient",
+    "ContentKeyProvider",
     "ContentRedactor",
     "EncryptedPayload",
     "EnvContentKeyProvider",
     "KmsContentKeyProvider",
-    "LlmSchema",
-    "LlmSchemaPlan",
     "LlmStorageModule",
-    "ProvisionLlmSchema",
-    "AsyncProvisionLlmSchema",
     "QuotaPolicyResolver",
     "SettingsCipher",
     "VersionedKeyring",

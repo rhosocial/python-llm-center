@@ -103,7 +103,12 @@ Independent private project: provider-neutral LLM access center. It is **not** p
   generate it. The response `trace_id` keeps the earlier semantics (W3C trace id >
   inbound request id > generated).
 - Production storage: PostgreSQL in independent schema `llm` (`storage/`), behind
-  `AsyncStorageModule`. Provider secrets live in KMS/secret store; the DB stores only
+  `AsyncStorageModule`. The ActiveRecord side is `models/`: `records.py` declares the async
+  record classes and `models/schema.py` keeps the `llm` table registry and inspection;
+  `models/impl/postgres/` owns what the dialect decides (`schema.py` the named queries,
+  `migration.py` the order a deployment applies them in), and a second database is a
+  sibling package under `models/impl` reusing the neutral pieces. Provider secrets live in
+  KMS/secret store; the DB stores only
   references/fingerprints/versions. Request/response content is not persisted by default;
   governed retention can store encrypted payloads with a TTL when enabled. The default
   deployment (and the lightweight CLI) still runs with no database at all.
@@ -364,8 +369,9 @@ The application defines permissions, so it declares them twice, from one vocabul
   `llm.content:admin`; a caller without the scope is refused (403), never silently
   narrowed. User profiles are still never read: the filter matches only the opaque key
   in `llm` tables.
-- Schema changes are named queries in `storage/ddl.py` (dialect-bound typed DDL: per-table
-  create/drop, per-index create, per-column upgrade), applied by the backend's own CLI
+- Schema changes are named queries in `models/impl/postgres/schema.py` (dialect-bound typed
+  DDL: per-table create/drop, per-index create, per-column upgrade), ordered by
+  `models/impl/postgres/migration.py` and applied by the backend's own CLI
   (`named-procedure ... ProvisionLlmSchema`) and by tests through `tests/ddl_support.py`.
   Never ad-hoc DDL in a request path; the application authors no DDL at all.
 - Content retention is governed and off by default (`LLM_CENTER_CONTENT_RETENTION=off`;
