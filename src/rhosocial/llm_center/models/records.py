@@ -30,14 +30,12 @@ from rhosocial.activerecord.backend.expression.types import (
     TextType,
     VarCharType,
 )
-from rhosocial.activerecord.backend.type_adapter import JSONAdapter
 from rhosocial.activerecord.base import (
     FieldProxy,
     IdentityAttribute,
     UseColumnAttributes,
     UseSqlType,
 )
-from rhosocial.activerecord.base.fields import UseAdapter
 from rhosocial.activerecord.field import (
     CompositePKMixin,
     DefaultTimestampMixin,
@@ -723,13 +721,16 @@ class AsyncPlaygroundMessageRecord(UtcTimestampMixin, AsyncActiveRecord):
     session_id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
     seq: int = 0
     role: Annotated[str, UseSqlType(VarCharType(length=20))] = "user"
-    # The driver must receive JSON text, not a Python list: PostgreSQL's JSONB
-    # adapter only claims dicts, so a list would reach psycopg unadapted
-    # ("cannot adapt type 'dict'"). JSONAdapter serializes on write and parses
-    # back on read, on every backend; the column stays JSONB.
+    # A JSON-typed container is a document, not an array: ``UseSqlType(JsonBType())``
+    # makes the field select the JSON adapter on both the insert and the bulk-update
+    # path, so ``parts`` reaches the driver as JSON text and never as an array
+    # literal or a Python list. The framework guards this in
+    # ``feature/basic/update_all_json/test_update_all_json_list.py`` (list columns
+    # through ``update_all``) and
+    # ``feature/backend/adapters/test_adapters_field_type_adapters.py`` (a JSON
+    # declaration routes a ``list`` field to the JSON adapter).
     parts: Annotated[
         list[Any],
-        UseAdapter(JSONAdapter(), str),
         UseSqlType(JsonBType()),
     ] = []
     model: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
@@ -740,10 +741,10 @@ class AsyncPlaygroundMessageRecord(UtcTimestampMixin, AsyncActiveRecord):
     cost: Annotated[str, UseSqlType(VarCharType(length=512))] = ""
     # The turn's context accounting (estimated segments + actual usage), or
     # NULL for a message that was never accounted (older rows, simulations).
-    # Same JSON-text-in-JSONB handling as parts: the driver gets text.
+    # The JSON-typed declaration is what makes the field a serialized document;
+    # no adapter has to be named on the field.
     context_usage: Annotated[
         dict[str, Any] | None,
-        UseAdapter(JSONAdapter(), str),
         UseSqlType(JsonBType()),
     ] = None
     trace_id: Annotated[str, UseSqlType(VarCharType(length=100))] = ""
@@ -877,11 +878,10 @@ class AsyncPlaygroundTurnEventRecord(CompositePKMixin, AsyncActiveRecord):
     turn_id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
     session_id: Annotated[str, UseSqlType(VarCharType(length=36))] = ""
     seq: int = 0
-    # Same JSON-text-in-JSONB handling as the message parts: PostgreSQL's
-    # adapter only claims dicts, so JSONAdapter serializes on write.
+    # Same document rule as the message parts: the ``JsonBType`` declaration
+    # selects the JSON adapter, so ``event`` is stored as a JSON object.
     event: Annotated[
         dict[str, Any],
-        UseAdapter(JSONAdapter(), str),
         UseSqlType(JsonBType()),
     ] = field(default_factory=dict)
     created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None

@@ -20,7 +20,6 @@ from pydantic import SecretStr, ValidationError
 from rhosocial.activerecord.backend.errors import DatabaseError
 from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
 from rhosocial.activerecord.backend.impl.sqlite.config import SQLiteConnectionConfig
-from rhosocial.activerecord.backend.type_adapter import JSONAdapter
 from rhosocial.agentplane.assist import (
     ChangeCard,
     ChangePart,
@@ -64,6 +63,7 @@ from rhosocial.llm_center.contracts.scopes import Scopes
 from rhosocial.llm_center.models.records import (
     AsyncPlaygroundMessageRecord,
     AsyncPlaygroundSessionRecord,
+    AsyncPlaygroundTurnEventRecord,
 )
 from rhosocial.llm_center.providers.base import (
     ProviderCall,
@@ -367,21 +367,39 @@ async def test_duplicate_sequence_is_refused_by_the_database(
 async def test_parts_are_bound_as_json_text_not_a_python_list(
     storage: LlmStorageModule,
 ) -> None:
-    """The driver must receive JSON text, never the list of part dicts.
+    """The driver receives JSON text, never the Python container.
 
-    PostgreSQL's JSONB adapter only claims ``dict``; a ``list`` is claimed by
-    the list (array) adapter, so the part dicts reached psycopg unadapted and
-    the append failed with "cannot adapt type 'dict'". The record forces the
-    core JSON adapter on the field, which is what this asserts.
+    A ``JsonBType`` column is a JSON document, so the framework routes a
+    ``list``/``dict`` field to the JSON adapter from the declaration alone: the
+    selected driver type is ``str``, not the list an array adapter would claim.
+    The records name no field adapter of their own, and the backend's JSON
+    adapter (the core one on PostgreSQL, its own on SQLite) is what does the
+    conversion.
     """
     async with storage.connection():
-        adapter, target = AsyncPlaygroundMessageRecord.get_field_type_adapters()["parts"]
-        assert isinstance(adapter, JSONAdapter)
-        assert target is str
+        for model, field_names in (
+            (AsyncPlaygroundMessageRecord, ("parts", "context_usage")),
+            (AsyncPlaygroundTurnEventRecord, ("event",)),
+        ):
+            declared = getattr(model, "__field_adapters__", None) or {}
+            adapters = model.get_field_type_adapters()
+            for field_name in field_names:
+                assert field_name not in declared, field_name
+                _, target = adapters[field_name]
+                assert target is str, field_name
+
         encoded = PlaygroundParts.encode((TextPart(id="t", text="hi"),))
+        adapter, target = AsyncPlaygroundMessageRecord.get_field_type_adapters()["parts"]
         bound = adapter.to_database(encoded, target)
         assert isinstance(bound, str)
         assert json.loads(bound) == encoded
+
+        event_adapter, event_target = AsyncPlaygroundTurnEventRecord.get_field_type_adapters()[
+            "event"
+        ]
+        event_bound = event_adapter.to_database({"kind": "text"}, event_target)
+        assert isinstance(event_bound, str)
+        assert json.loads(event_bound) == {"kind": "text"}
 
 
 def test_parts_round_trip_every_kind() -> None:
